@@ -1,7 +1,7 @@
 // The scan page the fridge card's QR opens: <page>#c=<capability>. The door serves it at its root; the GitHub Pages
 // copy (site/) reads the door's URL from config.json and POSTs across origins (the door allows the family's origins).
-// Nothing here needs the network to show 911, the binder link or the phone-tree message. No imports, so the Pages copy
-// stands alone.
+// Nothing here needs the network to show 911, the binder link or the phone-tree message, and the Pages copy keeps itself
+// for offline use after one visit (site/sw.js). No imports, so the Pages copy stands alone.
 
 /** Waits before the 2nd, 3rd and 4th tries (BUILD_SPEC §5 W4); after TREE_AFTER_MS without an answer, the phone tree. */
 export const RETRY_DELAYS_MS = [1000, 2000, 4000];
@@ -102,4 +102,15 @@ function boot() {
   });
 }
 
-if (typeof document !== "undefined") boot();
+/** The Pages copy keeps itself for offline use (site/sw.js); the door's own copy never registers a worker. */
+function keepOffline() {
+  if (!document.body.dataset.config || !("serviceWorker" in navigator)) return;
+  navigator.serviceWorker.register("sw.js").catch(() => {
+    /* no worker (a private window, an old browser): the page still works online */
+  });
+}
+
+if (typeof document !== "undefined") {
+  boot();
+  keepOffline();
+}

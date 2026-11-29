@@ -108,3 +108,20 @@ someone records a real demo there.
 
 Commit af1d80e, synced with `git archive HEAD` to `~/dev-w4` (Bun 1.4.4): 220 pass, 0 fail, 2857 `expect()` calls,
 tsc exit 0, at 10:35 UTC. hg-dev's `~/.agent/ledger.db` was last modified at 10:32:50, before the run.
+
+### The Pages scan page offline (site/sw.js)
+
+Checked at 10:38 UTC with `site/` on a local static server (port 18095, standing in for GitHub Pages), Chromium
+headless.
+
+- The first visit registered `sw.js` (scope `/`) and cached exactly the seven shell files: `/`, `index.html`,
+  `favicon.svg`, `config.json`, `css/base.css`, `css/page.css`, `js/scan.js`.
+- With the static server stopped, a reload still rendered the page from the cache: the `tel:911` link, the label from
+  the cached `config.json`, and the styles.
+- A PIN submitted with no door reachable gave "The door did not answer." and showed the phone tree.
+- The four tries were 1.2, 2.2 and 4.2 s apart (1, 2 and 4 s plus request time).
+- Those tries went to `door_url` in `site/config.json`, which is `https://bg-door-b642d.sprites.app`. Each stopped at
+  the CORS preflight: `OPTIONS` got no `access-control-allow-origin`. So the browser never sent a POST body: neither
+  the fake door's test capability nor its PIN left the page.
+- Consequence for Setup A: the Pages copy can reach the door only once the bg-door URL is public and the door itself
+  answers `OPTIONS /api/scan` with the family's origin. Today the Sprites URL proxy answers the preflight first.

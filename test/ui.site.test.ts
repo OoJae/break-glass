@@ -161,6 +161,22 @@ describe("the scan page (M4)", () => {
 });
 
 describe("site/ (M4)", () => {
+  test("the Pages copy keeps the scan page for offline use: the worker holds exactly the page's own files", () => {
+    const sw = read(join(SITE, "sw.js"));
+    const shell = JSON.parse(/const SHELL = (\[[^\]]*\])/.exec(sw)![1]!.replaceAll("'", '"')) as string[];
+    const html = read(join(SITE, "index.html"));
+    const refs = [...html.matchAll(/(?:href|src)="([^"#:]+)"/g)].map((m) => m[1]!);
+    expect(refs.length).toBeGreaterThan(2);
+    for (const r of refs) expect(shell).toContain(r);
+    expect(shell).toContain("config.json");
+    expect(shell).toContain("index.html");
+    expect(sw).toContain('e.request.method !== "GET"');
+    expect(sw).toContain("url.origin !== self.location.origin");
+    const scan = read(join(PUBLIC, "js/scan.js"));
+    expect(scan).toMatch(/if \(!document\.body\.dataset\.config \|\| !\("serviceWorker" in navigator\)\) return;/);
+    expect(read(join(PUBLIC, "index.html"))).not.toContain("data-config");
+  });
+
   test("config.json passes V.siteConfig", () => {
     const checked = V.siteConfig.check(JSON.parse(read(join(SITE, "config.json"))));
     expect(checked.issues).toEqual([]);
