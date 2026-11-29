@@ -30,7 +30,7 @@ import {
 } from "../src/shared/contracts.ts";
 import { eventContext } from "../src/glass/timeline.ts";
 import { current, loadIncident, loadSeed, withVersion } from "./fixtures/glass/fixtures.ts";
-import { memoryBox, type MemoryBox } from "./fixtures/glass/memory-box.ts";
+import { memoryBox } from "./fixtures/glass/memory-box.ts";
 
 const OPENED = Date.parse(loadIncident().opened_at);
 const handles: GlassHandle[] = [];
