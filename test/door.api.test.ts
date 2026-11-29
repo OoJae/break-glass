@@ -264,3 +264,22 @@ describe("demos and session routes", () => {
     expect((await s.call("POST", `/api/incidents/${id}/edit`, { token, edit_id: "ada_first_tonight" }))?.status).toBe(200);
   });
 });
+
+describe("computers (I-27)", () => {
+  test("the door, the desk and demo glasses for everyone; a drill's glass only with its token", async () => {
+    const s = setup();
+    const drill = await s.call("POST", "/api/scan", scan(TEST_PIN, { drill: true }));
+    const id = drill!.body.incident_id as string;
+    const glass = `bgx-glass-r-${id}`;
+    await s.fake.fleet.create(glass);
+    transition(s.ops, id, "birthing", { glass });
+    const pub = await s.call("GET", "/api/computers");
+    expect(validate(API_SCHEMAS.ComputerRows, pub?.body)).toEqual([]);
+    expect((pub?.body as unknown as Array<{ name: string; role: string; state: string }>).map((r) => [r.name, r.role])).toEqual([
+      ["laptop", "door"],
+      ["hg-dev", "desk"],
+    ]);
+    const mine = (await s.call("GET", `/api/computers?token=${drill!.body.token}`))?.body as unknown as Array<{ name: string; state: string; can_read: string; box_status: number | null }>;
+    expect(mine.at(-1)).toMatchObject({ name: glass, state: "locked", can_read: "nothing", box_status: null });
+  });
+});

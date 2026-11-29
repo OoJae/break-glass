@@ -13,6 +13,7 @@
 import { timingSafeEqual } from "node:crypto";
 import { ledger } from "../core/ledger.ts";
 import {
+  GLASS_ANY_PREFIX,
   MODE_RULES,
   PAGE_TEMPLATES,
   audienceFor,
@@ -37,6 +38,7 @@ import {
 } from "../shared/contracts.ts";
 import type { DoorPager } from "./pager/index.ts";
 import { capabilityMatches, type PinGate } from "./auth.ts";
+import { computerRows } from "./computers.ts";
 import { familyFor, renderContextOf, type DoorConfig, type Families } from "./config.ts";
 import type { Courier } from "./courier.ts";
 import { isLive, liveIncidents, openIncident, summaryOf, transition } from "./incidents.ts";
@@ -302,6 +304,12 @@ export function createDoorApi(ctx: DoorContext) {
     if (!MODE_RULES[s.row.mode].fake_edits || ctx.cfg.backends.box !== "fake" || !s.row.glass) return fail(503, "not_available");
     await ctx.courier.writeGlass(s.row.incident_id, "fake_edit", { edit_id: body.edit_id });
     return json(200, { ok: true });
+  });
+
+  on("GET", /^\/api\/computers$/, async (_req, url) => {
+    const desk = ctx.cfg.backends.desk;
+    const [glasses, deskInfo] = await Promise.all([ctx.fleet.list(GLASS_ANY_PREFIX), desk.startsWith("local:") ? null : ctx.fleet.get(desk).catch(() => null)]);
+    return json(200, computerRows({ cfg: ctx.cfg, incidents: ctx.ops.incidents(), glasses, deskStatus: deskInfo?.status ?? null, viewer: viewerOf(url), now: ctx.now() }));
   });
 
   on("GET", /^\/api\/incidents$/, async (_req, url) => {
