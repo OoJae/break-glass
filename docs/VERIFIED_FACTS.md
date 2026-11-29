@@ -18,6 +18,9 @@ Measured, not taken from docs. Build agents: trust this file over research repor
 - **`/.sprite/checkpoints/` is an EMPTY tmpfs. Past checkpoints are NOT mounted read-only**, even after a restart,
   and on-demand paths (`/.sprite/checkpoints/v3`) do not exist. The REST API has no "read a file from a checkpoint" endpoint.
   => Any design that "reads past selves from /.sprite/checkpoints" must use a workaround.
+- Re-tested on a FRESH Sprite (`hg-probe`, env 0.0.5): still empty after a checkpoint AND after a cold boot
+  (status went cold → woken by exec). The docs (docs.fly.io/sprites/concepts/checkpoints.md) claim
+  "The last five checkpoints are mounted read-only at /.sprite/checkpoints/". **Not true on env 0.0.5 as of 2026-11-29.**
 - Golden checkpoint: **v4** = "golden: ollama 0.40.19 + qwen3:4b + nomic-embed-text".
 
 ## Connector gateway (from inside the Sprite, no keys on the box)
@@ -46,3 +49,15 @@ Connection IDs (org o-o-jae), all `access_policy: allow_all`:
 ## Local dev loop
 - Sync code: `COPYFILE_DISABLE=1 tar --no-xattrs czf - . | sprite exec --stdin -s hg-dev -- bash -c 'mkdir -p ~/app && tar xzf - -C ~/app'`
 - Run: `sprite exec --no-stdin -s hg-dev -- bash -lc 'cd ~/app && bun run ...'`
+
+## Admin API (via local `sprite api <path>` = unrestricted org token on the dev Mac — never put it on a Sprite)
+- Connector access policy (PATCH /v1/oauth/connections/{id}): `{access_policy:{allow_all?, name_prefix?, sprite_labels?[], allowed_endpoints?[], blocked_endpoints?[]}}`.
+  Labels required = ALL listed. Endpoint lists support trailing `*`. Blocks are checked before allows. Lists apply per connector, not per Sprite.
+- Labels are set at creation: `sprite create --label X --label Y name` (CreateSpriteRequest in the API has only name + url_settings).
+- Privileges policy: `{profile: minimal|standard|privileged, noNewPrivileges, devices[]}`. Resources: `{memory:{limit_mb, autoscale}}`.
+- /v1/usage needs `start=<ISO8601>`, otherwise it returns invalid_time_range.
+
+## Submission form (Google Form) fields
+Required: name, email, agent name, "what does your agent do" (1–2 sentences), connectors used, code link, demo link,
+link to the social post (X/Bluesky/LinkedIn/Reddit) tagging @flydotio. Optional: Fly account email if different, and "anything else for judges".
+Due 11:59 PM Pacific, Sun Nov 29 (= Mon 08:59 WAT). Winners announced Tue Dec 1.

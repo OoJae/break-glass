@@ -115,6 +115,10 @@ export interface CallOptions {
   raw?: boolean;
   /** Don't throw on these statuses; return them to the caller. */
   allowStatus?: number[];
+  /** Override which HTTP statuses are retried (default: 408,409,425,429,500,502,503,504,529). */
+  retryOn?: number[];
+  /** Small structured payload for the ledger row (e.g. units consumed). Never secrets. */
+  data?: (parsed: unknown) => unknown;
 }
 
 export interface CallResult<T = unknown> {
@@ -159,7 +163,7 @@ export async function callUrl<T = unknown>(
     res = await fetchWithRetry(
       u.toString(),
       { method, headers, body },
-      { retries: opts.retries ?? 3, timeoutMs: opts.timeoutMs ?? 110_000 },
+      { retries: opts.retries ?? 3, timeoutMs: opts.timeoutMs ?? 110_000, retryOn: opts.retryOn },
     );
   } catch (err) {
     const ms = performance.now() - t0;
@@ -221,6 +225,7 @@ export async function callUrl<T = unknown>(
     bytesIn,
     costUsd,
     summary,
+    data: ok && opts.data ? safe(() => opts.data!(parsed), undefined) : undefined,
   });
   if (!ok) {
     throw new GatewayError(
@@ -239,8 +244,9 @@ const RETRY_STATUS = new Set([408, 409, 425, 429, 500, 502, 503, 504, 529]);
 export async function fetchWithRetry(
   url: string,
   init: RequestInit,
-  { retries = 3, timeoutMs = 110_000 }: { retries?: number; timeoutMs?: number } = {},
+  { retries = 3, timeoutMs = 110_000, retryOn }: { retries?: number; timeoutMs?: number; retryOn?: number[] } = {},
 ): Promise<Response> {
+  const retrySet = retryOn ? new Set(retryOn) : RETRY_STATUS;
   let attempt = 0;
   let lastErr: unknown;
   while (attempt <= retries) {
@@ -249,7 +255,7 @@ export async function fetchWithRetry(
     try {
       const res = await fetch(url, { ...init, signal: ctrl.signal });
       clearTimeout(timer);
-      if (!RETRY_STATUS.has(res.status) || attempt === retries) return res;
+      if (!retrySet.has(res.status) || attempt === retries) return res;
       const ra = Number(res.headers.get("retry-after"));
       await sleep(Number.isFinite(ra) && ra > 0 ? Math.min(ra * 1000, 30_000) : backoff(attempt));
     } catch (err) {
