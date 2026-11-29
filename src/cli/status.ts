@@ -1,7 +1,7 @@
-/** `./break-glass status`: the Sprites the org has, what each one is, the slot lock, the dev door home and its /health. */
+/** `./break-glass status`: the Sprites the org has, what each one is, the services this CLI deploys, the slot lock, the dev door home and its /health. */
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { DESK_SPRITE, DEV_DESK_SPRITE, DOOR_SPRITE, GLASS_ANY_PREFIX, parseGlassName, TEST_INCIDENT_RE, type SpriteInfo } from "../shared/contracts.ts";
+import { DESK_SPRITE, DEV_DESK_SERVICE, DEV_DESK_SPRITE, DOOR_SPRITE, GLASS_ANY_PREFIX, parseGlassName, TEST_INCIDENT_RE, type Fleet, type SpriteInfo } from "../shared/contracts.ts";
 import { devHomePaths } from "./devhome.ts";
 import { doorHome, type CliIo, type Command } from "./io.ts";
 import { ageS } from "./reap.ts";
@@ -49,13 +49,33 @@ async function healthLine(url: string): Promise<string> {
   }
 }
 
+/** The services this CLI deploys: the door on bg-door, the desk on hg-dev and bgx-desk (when the Fleet can read them). */
+const SERVICES: ReadonlyArray<{ sprite: string; service: string }> = [
+  { sprite: DOOR_SPRITE, service: "door" },
+  { sprite: DEV_DESK_SPRITE, service: DEV_DESK_SERVICE },
+  { sprite: DESK_SPRITE, service: DEV_DESK_SERVICE },
+];
+
+export async function serviceLines(fleet: Fleet, present: ReadonlySet<string>): Promise<string[]> {
+  if (!fleet.serviceStatus) return [];
+  const wanted = SERVICES.filter((s) => present.has(s.sprite));
+  return Promise.all(
+    wanted.map(async ({ sprite, service }) => {
+      const s = await fleet.serviceStatus!(sprite, service).catch((e: unknown) => (e instanceof Error ? e.message : String(e)));
+      const text = s === null ? "not defined" : typeof s === "string" ? `no answer (${s.slice(0, 80)})` : `${s.status}${s.pid ? ` pid ${s.pid}` : ""}, ${s.hardened ? "hardened" : "NOT hardened"}`;
+      return `service ${service} on ${sprite}: ${text}`;
+    }),
+  );
+}
+
 export const statusCommand: Command = {
-  summary: "Sprites and their roles, the slot lock, the dev door home and the door's /health",
+  summary: "Sprites and their roles, the services the CLI deploys, the slot lock, the dev door home and its /health",
   usage: "status",
   async run(_args, io) {
     const sprites = await io.fleet().list("");
     io.out(`${sprites.length} Sprites:`);
     for (const l of spriteLines(sprites, io.now())) io.out(l);
+    for (const l of await serviceLines(io.fleet(), new Set(sprites.map((s) => s.name)))) io.out(l);
     io.out(slotLine());
     io.out(homeLine(io));
     io.out(await healthLine(io.env.BG_DOOR_URL ?? "http://127.0.0.1:8080"));

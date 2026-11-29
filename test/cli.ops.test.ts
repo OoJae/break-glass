@@ -2,8 +2,8 @@ import { describe, expect, test } from "bun:test";
 import { accessLines, accessRows, CLEAR, findGlass } from "../src/cli/access.ts";
 import { main } from "../src/cli/main.ts";
 import { reap, reapPlan } from "../src/cli/reap.ts";
-import { roleOf, spriteLines } from "../src/cli/status.ts";
-import { FIXED_COMMANDS, validateApi } from "../src/shared/contracts.ts";
+import { roleOf, serviceLines, spriteLines } from "../src/cli/status.ts";
+import { FIXED_COMMANDS, hardenedService, validateApi } from "../src/shared/contracts.ts";
 import { execOk, fakeFleet, memIo, sprite } from "./fixtures/cli/fakes.ts";
 
 const NOW = new Date("2026-11-29T12:00:00.000Z");
@@ -59,6 +59,16 @@ describe("reapPlan", () => {
     expect(await reap(fleet, NOW, true, (l) => real.push(l))).toBe(0);
     expect(fleet.calls.filter((c) => c.op === "destroy").map((c) => c.name)).toEqual(["bgx-glass-d-800123"]);
     expect(real.join("\n")).toContain("GET 404 confirmed");
+  });
+});
+
+describe("status: services", () => {
+  test("the door and desk services, read through serviceStatus; a Sprite that does not exist is skipped", async () => {
+    const fleet = fakeFleet({ sprites: [sprite("bg-door"), sprite("hg-dev")], serviceStatus: true });
+    await fleet.putService("bg-door", "door", hardenedService("bash", ["-c", "true"]));
+    const lines = await serviceLines(fleet, new Set(["bg-door", "hg-dev"]));
+    expect(lines).toEqual(["service door on bg-door: running pid 101, hardened", "service bg-desk on hg-dev: not defined"]);
+    expect(await serviceLines(fakeFleet(), new Set(["bg-door"]))).toEqual([]);
   });
 });
 
