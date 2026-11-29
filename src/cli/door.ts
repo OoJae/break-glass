@@ -8,6 +8,8 @@
  *   box     the gateway only once BG_BOX_CONNECTIONS holds a connection id; else the fake Box
  *   shelf   push only once the shelf manifest on bg-door validates (`shelf build --prod`); else off
  *   desk    always bgx-desk: until `init --prod` creates it, the door runs with its desk courier off
+ * `--demo-max-age <s>` writes BG_DEMO_MAX_AGE_S (1800 while filming, so a demo glass is not reaped mid-take); without it
+ * the door keeps its default, MODE_RULES.demo.max_age_s (600 s). Each deploy writes door.env whole, so pass it every time.
  * hmac.key is not deployed: the door makes it on first start (0400) and keeps it, so signed links survive a redeploy.
  */
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
@@ -17,7 +19,10 @@ import {
   BOX_BACKENDS,
   DESK_SPRITE,
   DOOR_SPRITE,
+  ENV,
   hardenedService,
+  maxAgeS,
+  MODE_RULES,
   PAGER_BACKENDS,
   parseBoxConnections,
   PATHS,
@@ -30,7 +35,7 @@ import {
   type ServiceDef,
   type ShelfBackend,
 } from "../shared/contracts.ts";
-import { UsageError } from "./args.ts";
+import { intFlag, UsageError, type Args } from "./args.ts";
 import { parseFamily } from "./devhome.ts";
 import { deployApp, envFileText, type AppFile, type Check, type DeployOptions, type DeployResult } from "./deploy.ts";
 
@@ -52,10 +57,25 @@ export interface DoorBackendChoice {
   family: boolean;
   doorUrl: string;
   maxGlasses: number;
+  /** BG_DEMO_MAX_AGE_S (`--demo-max-age`, 1800 while filming); null or absent: the door's default, MODE_RULES.demo.max_age_s. */
+  demoMaxAgeS?: number | null;
+}
+
+/**
+ * `--demo-max-age <s>`: checked as the door checks BG_DEMO_MAX_AGE_S (src/door/config.ts), an integer in
+ * 120..MODE_RULES.demo.max_age_cap_s, then maxAgeS("demo", s), so a value the door would refuse at start never reaches
+ * door.env. null when the flag is not given.
+ */
+export function demoMaxAgeFlag(args: Args): number | null {
+  if (!args.flags.has("demo-max-age")) return null;
+  const s = intFlag(args, "demo-max-age", 120, MODE_RULES.demo.max_age_cap_s);
+  maxAgeS("demo", s);
+  return s;
 }
 
 /** The door service's environment. Nothing in it is secret: the token stays in its file. */
 export function doorEnv(c: DoorBackendChoice): Record<string, string> {
+  if (c.demoMaxAgeS !== undefined && c.demoMaxAgeS !== null) maxAgeS("demo", c.demoMaxAgeS);
   const env: Record<string, string> = {
     BG_MODE: "prod",
     BG_TRANSPORT: "token",
@@ -72,6 +92,7 @@ export function doorEnv(c: DoorBackendChoice): Record<string, string> {
     AGENT_HOME: PATHS.door.agentHome,
     ...(c.family ? { BG_FAMILY: PATHS.door.family } : {}),
     ...(c.boxConnections ? { BG_BOX_CONNECTIONS: c.boxConnections } : {}),
+    ...(c.demoMaxAgeS ? { [ENV.demoMaxAge]: String(c.demoMaxAgeS) } : {}),
   };
   backendsFromEnv(env); // throws on a combination the door would refuse
   if (c.box === "gateway" && !c.boxConnections) throw new UsageError("--box gateway needs BG_BOX_CONNECTIONS (binder=<id>,demo=<id>)");
@@ -189,7 +210,7 @@ export function pick<T extends string>(value: string | undefined, allowed: reado
 }
 
 /** The door's backends from the flags and what exists now (see the header). */
-export async function chooseBackends(fleet: Fleet, o: { pager?: string; box?: string; shelf?: string; boxConnections?: string; family: boolean; maxGlasses: number }): Promise<DoorBackendChoice> {
+export async function chooseBackends(fleet: Fleet, o: { pager?: string; box?: string; shelf?: string; boxConnections?: string; family: boolean; maxGlasses: number; demoMaxAgeS?: number | null }): Promise<DoorBackendChoice> {
   const door = await fleet.get(DOOR_SPRITE);
   if (!door?.url) throw new Error(`${DOOR_SPRITE} does not exist or has no URL`);
   const conns = o.boxConnections ? parseBoxConnections(o.boxConnections) : null;
@@ -202,13 +223,15 @@ export async function chooseBackends(fleet: Fleet, o: { pager?: string; box?: st
     family: o.family,
     doorUrl: door.url.replace(/\/+$/, ""),
     maxGlasses: o.maxGlasses,
+    demoMaxAgeS: o.demoMaxAgeS ?? null,
   };
 }
 
 export async function deployDoor(fleet: Fleet, d: { bundle: Uint8Array; sources: DoorSources; backends: DoorBackendChoice; health?: () => Promise<Check> }, o: DeployOptions): Promise<DeployResult> {
   const env = doorEnv(d.backends);
   const files = [...doorFiles(d.sources), { path: DOOR_ENV_FILE, data: enc(envFileText(env)) }];
-  o.log(`${DOOR_SPRITE}: pager ${env.BG_PAGER}, box ${env.BG_BOX}, shelf ${env.BG_SHELF}, desk ${env.BG_DESK}, ${d.backends.family ? "the real family" : "no real family (/api/scan answers 503)"}, ${files.length} files`);
+  const demoAge = env[ENV.demoMaxAge] ? `${env[ENV.demoMaxAge]} s (--demo-max-age)` : `${MODE_RULES.demo.max_age_s} s (the door's default)`;
+  o.log(`${DOOR_SPRITE}: pager ${env.BG_PAGER}, box ${env.BG_BOX}, shelf ${env.BG_SHELF}, desk ${env.BG_DESK}, demo max age ${demoAge}, ${d.backends.family ? "the real family" : "no real family (/api/scan answers 503)"}, ${files.length} files`);
   return deployApp(
     fleet,
     { sprite: DOOR_SPRITE, service: DOOR_SERVICE, bundlePath: PATHS.door.bundle, def: doorServiceDef(), files, probe: d.health ?? (() => doorHealth(fleet)) },

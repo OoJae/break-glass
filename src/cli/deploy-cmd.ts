@@ -6,7 +6,7 @@ import { buildBundle } from "./bundle.ts";
 import type { DeployResult } from "./deploy.ts";
 import { DESK_CITIES, deployDesk, deployDeskFromHome, type DeskSettings } from "./desk.ts";
 import { DEMO_FAMILY_SOURCE, DEMO_SEED_SOURCE, loadFamily } from "./devhome.ts";
-import { chooseBackends, deployDoor, pick, withBoxUsers } from "./door.ts";
+import { chooseBackends, demoMaxAgeFlag, deployDoor, pick, withBoxUsers } from "./door.ts";
 import { userPath, type CliIo, type Command } from "./io.ts";
 
 export function printDeploy(io: CliIo, r: DeployResult): number {
@@ -42,6 +42,7 @@ export async function deskProd(args: Args, io: CliIo): Promise<DeployResult> {
 }
 
 async function doorProd(args: Args, io: CliIo): Promise<DeployResult> {
+  const demoMaxAgeS = demoMaxAgeFlag(args); // a bad value stops here, before any call
   const families = prodFamilies(args, io);
   const boxUsers = flagValue(args, "box-users");
   const demo = boxUsers ? withBoxUsers(families.demo, boxUsers) : families.demo;
@@ -58,6 +59,7 @@ async function doorProd(args: Args, io: CliIo): Promise<DeployResult> {
     ...(conns ? { boxConnections: conns } : {}),
     family: real !== null,
     maxGlasses: intFlag(args, "max-glasses", 1, 4, 1),
+    demoMaxAgeS,
   });
   const glass = await buildBundle("glass");
   const door = await bundleBytes(args, io, "door");
@@ -68,7 +70,7 @@ async function doorProd(args: Args, io: CliIo): Promise<DeployResult> {
 
 export const deployCommand: Command = {
   summary: "bundle + files → the desk (hg-dev or bgx-desk) or the door (bg-door), restart the hardened service, check, roll back on failure",
-  usage: "deploy desk --dev|--prod [--family <family.json>] [--bundle <desk.js>] [--jev fixtures|live] [--city pinecone|off] | deploy door --prod [--pager webphones|pushover] [--box fake|gateway] [--shelf off|push] [--family <family.json>] [--box-users <role>=<id>,…] [--max-glasses <n>]",
+  usage: "deploy desk --dev|--prod [--family <family.json>] [--bundle <desk.js>] [--jev fixtures|live] [--city pinecone|off] | deploy door --prod [--pager webphones|pushover] [--box fake|gateway] [--shelf off|push] [--family <family.json>] [--box-users <role>=<id>,…] [--max-glasses <n>] [--demo-max-age <s>]",
   async run(args, io) {
     const what = args.positional[0];
     const mode = targetMode(args);

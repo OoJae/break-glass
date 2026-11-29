@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   chooseBackends,
+  demoMaxAgeFlag,
   deployDoor,
   DOOR_ENV_FILE,
   doorEnv,
@@ -17,15 +18,18 @@ import {
   type DoorBackendChoice,
   type DoorSources,
 } from "../src/cli/door.ts";
+import { parseArgs } from "../src/cli/args.ts";
 import { envFileText } from "../src/cli/deploy.ts";
 import { DEMO_SEED_SOURCE, loadFamily } from "../src/cli/devhome.ts";
 import { REPO_ROOT } from "../src/cli/io.ts";
-import { backendsFromEnv, isHardened, PATHS, type ExecResult } from "../src/shared/contracts.ts";
-import { execOk, fakeFleet, sprite } from "./fixtures/cli/fakes.ts";
+import { main } from "../src/cli/main.ts";
+import { doorConfigFromEnv } from "../src/door/config.ts";
+import { backendsFromEnv, isHardened, MODE_RULES, PATHS, type ExecResult } from "../src/shared/contracts.ts";
+import { execOk, fakeFleet, memIo, sprite } from "./fixtures/cli/fakes.ts";
 
 const DEMO = loadFamily(join(REPO_ROOT, "test/fixtures/cli/family.demo.json"));
 const DOOR_URL = "https://bg-door-b642d.sprites.app";
-const TODAY: DoorBackendChoice = { pager: "webphones", box: "fake", shelf: "off", boxConnections: null, family: false, doorUrl: DOOR_URL, maxGlasses: 1 };
+const TODAY: DoorBackendChoice = { pager: "webphones", box: "fake", shelf: "off", boxConnections: null, family: false, doorUrl: DOOR_URL, maxGlasses: 1, demoMaxAgeS: null };
 const CONN = "AbCdEfGh12345678";
 const enc = (s: string) => new TextEncoder().encode(s);
 const HEALTHY = `${JSON.stringify({ ok: true, role: "door", mode: "prod", version: "2.1.0", uptime_s: 3, ledger_ok: true })}\n200`;
@@ -90,6 +94,46 @@ describe("the door service", () => {
     expect(files.find((f) => f.path === PATHS.door.demoFamily)?.mode).toBe("0600");
     expect(() => doorFiles({ ...sources(), family: DEMO })).toThrow("must be a real family");
     expect(() => doorFiles({ ...sources(), demoFamily: { ...DEMO, family_id: "fam-x" } })).toThrow("is family fam-x");
+  });
+});
+
+/** door.env's text back into an env record, as `set -a && . door.env` gives the door. */
+const envOf = (text: string) => Object.fromEntries(text.trimEnd().split("\n").map((l) => [l.slice(0, l.indexOf("=")), l.slice(l.indexOf("=") + 1)]));
+
+describe("--demo-max-age (BG_DEMO_MAX_AGE_S: 1800 while filming)", () => {
+  const flags = new Set(["prod"]);
+  test("the flag is checked as the door checks the variable: an integer in 120..3600; absent means the door's default", () => {
+    expect(demoMaxAgeFlag(parseArgs(["door", "--prod", "--demo-max-age", "1800"], flags))).toBe(1800);
+    expect(demoMaxAgeFlag(parseArgs(["door", "--prod"], flags))).toBeNull();
+    for (const bad of ["60", "99999", "119", "3601", "1800.5", "half"]) expect(() => demoMaxAgeFlag(parseArgs(["door", "--prod", "--demo-max-age", bad], flags))).toThrow(`--demo-max-age must be an integer in 120..${MODE_RULES.demo.max_age_cap_s}`);
+    expect(doorEnv({ ...TODAY, demoMaxAgeS: 1800 }).BG_DEMO_MAX_AGE_S).toBe("1800");
+    expect(doorEnv(TODAY).BG_DEMO_MAX_AGE_S).toBeUndefined();
+    expect(() => doorEnv({ ...TODAY, demoMaxAgeS: 60 })).toThrow("expected an integer in 120..3600");
+  });
+
+  test("deploy door writes it into door.env, and the door's own config reads 1800 s from that file", async () => {
+    const fleet = doorFleet();
+    const lines: string[] = [];
+    const r = await deployDoor(fleet, { bundle: enc("DOOR"), sources: sources(), backends: { ...TODAY, demoMaxAgeS: 1800 } }, { ...quiet, log: (l) => lines.push(l) });
+    expect(r.ok).toBe(true);
+    const env = envOf(new TextDecoder().decode(fleet.files.get(`bg-door:${DOOR_ENV_FILE}`)));
+    expect(env.BG_DEMO_MAX_AGE_S).toBe("1800");
+    expect(doorConfigFromEnv(env).demoMaxAgeS).toBe(1800);
+    expect(lines[0]).toContain("demo max age 1800 s (--demo-max-age)");
+    // a deploy without the flag leaves the variable out: the door's default, 600 s
+    const plain = doorFleet();
+    await deployDoor(plain, { bundle: enc("DOOR"), sources: sources(), backends: TODAY }, quiet);
+    expect(doorConfigFromEnv(envOf(new TextDecoder().decode(plain.files.get(`bg-door:${DOOR_ENV_FILE}`)))).demoMaxAgeS).toBe(MODE_RULES.demo.max_age_s);
+  });
+
+  test("deploy door --prod refuses 60 and 99999 before any call", async () => {
+    for (const bad of ["60", "99999"]) {
+      const fleet = doorFleet();
+      const io = memIo({ HOME: "/nonexistent-home" }, { fleet });
+      expect(await main(["deploy", "door", "--prod", "--demo-max-age", bad], io)).toBe(2);
+      expect(io.errors.join("\n")).toContain("--demo-max-age must be an integer in 120..3600");
+      expect(fleet.calls).toEqual([]);
+    }
   });
 });
 
