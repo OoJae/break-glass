@@ -16,6 +16,7 @@ Measured by running W6's acceptance commands on hg-dev (Linux, Bun 1.4.4) in `~/
 | ~10:15, `b883ad8` | `bun run src/demo/seed.ts check` | exit 0. Both seeds byte-identical, the same sizes and hashes as at 08:11 |
 | ~10:15, `b883ad8` | `bun run src/demo/decks.ts check` | exit 0. deck-01 44,235 bytes (sha256 `ea993658be0063b5…`), deck-02 25,171 (`61810f944cf42b69…`), deck-03 25,347 (`13f49d75afe7e856…`), labels-synthetic 12,363 (`a1a39e22a5f4f8ff…`). Each deck grew by its two new header lines, `namespace` and `p_source` |
 | ~10:15, `b883ad8` | `bun run src/demo/seed.ts check-real demo/real-family-template` | exit 1, as intended: "5 problem(s)", one per file the glass reads, each the template's SYNTHETIC line. No parse issue |
+| 10:18:28–10:18:53, `377ea55` (final; one doc change since `b883ad8`) | the test and tsc command, then `seed.ts check` and `decks.ts check` | exit 0 each. 211 pass, 0 fail, 2515 `expect()` calls, 1.93 s; both seeds and all decks byte-identical |
 
 What this shows:
 - The seeds and decks rebuild byte for byte on Linux from a tree with no `.git`, the same as on the laptop (Bun 1.4.5, macOS).
