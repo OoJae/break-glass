@@ -30,7 +30,7 @@ import { heartbeat, isSprite } from "../core/sprite.ts";
 import { upsertRecords, warmGateway, type PineconeRecord } from "../partners/pinecone.ts";
 import { JEV_BACKENDS, PATHS, backendsFromEnv, type JevBackend } from "../shared/contracts.ts";
 import { AUDIT_REPORT, dropCanariesFile, pineconeAudit, readCanaries, runAudit, type AuditReport } from "./audit.ts";
-import { HOLD_NAME, awakeHold, ioFullReader, stallOf, stallRows, stallSummary, type StartHold } from "./awake.ts";
+import { HOLD_NAME, awakeHold, ioFullReader, startLagMonitor, stallRows, stallSummary, type StartHold } from "./awake.ts";
 import { pineconeCity } from "./city.ts";
 import { deskConfigs, loadDeskConfig } from "./config.ts";
 import { createJev } from "./jev-backend.ts";
@@ -147,7 +147,7 @@ export function defaultHold(root: string): StartHold | null {
  * for the tick in progress and background work, at most SERVE_STOP_GRACE_MS (out/ writes are tmp + rename, so a forced
  * exit is safe; a live run the desk stops waiting on is settled by the next desk, judgments.ts).
  * At start it discovers the gateway once (pinecone.ts warmGateway), so the first incident does not pay for it. While it
- * has work it holds the Sprite awake, and a sleep that overran is logged as a stall (awake.ts).
+ * has work it holds the Sprite awake, and a lag monitor logs any second the process did not run (awake.ts).
  */
 async function serve(opts: DeskOptions, hold: StartHold | null = defaultHold(opts.root)): Promise<number> {
   const desk = await openDesk(opts);
@@ -167,25 +167,25 @@ async function serve(opts: DeskOptions, hold: StartHold | null = defaultHold(opt
     );
   }
   const awake = hold ? awakeHold(hold, record) : null;
-  const ioFull = ioFullReader();
   const stallRow = stallRows();
+  const stopLag = startLagMonitor(
+    (s) => {
+      const row = stallRow(Date.now());
+      if (row.write) record(stallSummary(s, awake?.held() ?? false, row.more), { ...s, held: awake?.held() ?? null, more: row.more });
+    },
+    { ioFull: ioFullReader(), jobs: () => desk.pending() },
+  );
   while (!stop) {
     try {
       const r = await desk.tick();
       awake?.update(Date.now(), r.processed.length > 0 || r.wrote.length > 0 || desk.pending() > 0);
-      const w0 = Date.now();
-      const m0 = performance.now();
-      const io0 = ioFull();
       await Bun.sleep(SERVE_POLL_MS);
-      const io1 = ioFull();
-      const stall = stallOf(SERVE_POLL_MS, Date.now() - w0, performance.now() - m0, desk.pending(), io0 === null || io1 === null ? null : io1 - io0);
-      const row = stall ? stallRow(Date.now()) : null;
-      if (stall && row?.write) record(stallSummary(stall, awake?.held() ?? false, row.more), { ...stall, held: awake?.held() ?? null, more: row.more });
     } catch (err) {
       record(`desk tick failed: ${(err as Error).message}`);
       await Bun.sleep(SERVE_ERROR_BACKOFF_MS);
     }
   }
+  stopLag();
   await desk.idle();
   await awake?.release();
   desk.close();
