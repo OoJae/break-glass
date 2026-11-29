@@ -43,6 +43,7 @@ import {
 import type { DoorPager } from "./pager/index.ts";
 import { runProof } from "./proof.ts";
 import { capabilityMatches, type PinGate } from "./auth.ts";
+import { buildBill, readUsage } from "./bill.ts";
 import { computerRows, phoneRows, type PhoneRegistry } from "./computers.ts";
 import { doorPaths, familyFor, renderContextOf, type DoorConfig, type Families } from "./config.ts";
 import type { Courier } from "./courier.ts";
@@ -429,6 +430,12 @@ export function createDoorApi(ctx: DoorContext) {
     if (p.k !== body.deck_id || !ctx.ops.deck(body.deck_id)) return fail(404, "not_found");
     await ctx.courier.writeDesk("labels", null, { deck_id: body.deck_id, by: p.r, labels: body.labels });
     return json(200, { ok: true });
+  });
+
+  on("GET", /^\/api\/bill$/, async () => {
+    const usageText = await Bun.file(doorPaths(ctx.cfg.doorHome).usage).text().catch(() => null);
+    const since = `${ctx.now().toISOString().slice(0, 10)}T00:00:00Z`;
+    return json(200, buildBill({ ledger: ledger(), since, usage: readUsage(usageText), estimateUsd: ctx.ops.totalCost(), glassToProvidersBytes: ctx.ops.totalProviderBytes(), now: ctx.now() }));
   });
 
   on("GET", /^\/api\/metrics$/, async () => {

@@ -68,6 +68,12 @@ export interface Ops extends PinStore {
   /** Label decks from the desk (served blind: GET /api/decks/:id drops p). */
   deck(deckId: string): DeckBody | null;
   putDeck(deck: DeckBody): void;
+  /** Keep the largest provider_bytes_out a glass reported; totalProviderBytes() sums them (the bill, I-19). */
+  noteProviderBytes(incidentId: string, bytes: number): void;
+  totalProviderBytes(): number;
+  /** The cpu.stat cost estimate of a deleted glass (USD); totalCost() sums them, null if none. */
+  putCost(incidentId: string, usd: number): void;
+  totalCost(): number | null;
   /** Next page id: p-<incident>-NNN, or p-sys-NNN for pages outside an incident. */
   nextPageId(incidentId: string | null): string;
   /** Next id in a per-incident sequence (decisions d-<id>-NNN, logistics queries l-<id>-NNN). */
@@ -98,6 +104,8 @@ CREATE TABLE IF NOT EXISTS rosters (incident_id TEXT PRIMARY KEY, on_call TEXT N
 CREATE TABLE IF NOT EXISTS needs (incident_id TEXT PRIMARY KEY, body TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS answers (query_id TEXT PRIMARY KEY, body TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS decks (deck_id TEXT PRIMARY KEY, body TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS provider_bytes (incident_id TEXT PRIMARY KEY, bytes INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS costs (incident_id TEXT PRIMARY KEY, usd REAL NOT NULL);
 `;
 
 const INCIDENT_COLS = ["mode", "family_id", "situation", "state", "opened_at", "resolved_at", "glass", "max_age_s", "t_er_sheet_ms"] as const;
@@ -182,6 +190,11 @@ export function openOps(path: string): Ops {
       return r ? (JSON.parse(r.body) as DeckBody) : null;
     },
     putDeck: (d) => void run("INSERT INTO decks (deck_id, body) VALUES (?, ?) ON CONFLICT(deck_id) DO UPDATE SET body = excluded.body", d.deck_id, JSON.stringify(d)),
+    noteProviderBytes: (incidentId, bytes) =>
+      void run("INSERT INTO provider_bytes (incident_id, bytes) VALUES (?, ?) ON CONFLICT(incident_id) DO UPDATE SET bytes = MAX(bytes, excluded.bytes)", incidentId, bytes),
+    totalProviderBytes: () => one<{ n: number | null }>("SELECT SUM(bytes) AS n FROM provider_bytes")?.n ?? 0,
+    putCost: (incidentId, usd) => void run("INSERT INTO costs (incident_id, usd) VALUES (?, ?) ON CONFLICT(incident_id) DO UPDATE SET usd = excluded.usd", incidentId, usd),
+    totalCost: () => one<{ n: number | null }>("SELECT SUM(usd) AS n FROM costs")?.n ?? null,
     nextPageId: (incidentId) => `p-${incidentId ?? "sys"}-${String(bump(`page:${incidentId ?? "sys"}`)).padStart(3, "0")}`,
     nextSeq: (scope) => bump(scope),
     putAsk: (a) =>

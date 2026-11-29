@@ -155,6 +155,7 @@ export function createRuntime(ctx: DoorContext, input: RuntimeInput): Runtime {
     async onGlass(incident, env: AnyEnvelope<"glass_out">) {
       const audience = audienceFor(incident.mode, incident.incident_id);
       if (env.kind === "status") {
+        ops.noteProviderBytes(incident.incident_id, env.body.provider_bytes_out);
         ctx.emit("glass_status", { incident_id: incident.incident_id, status: env.body }, audience);
         if (env.body.phase === "er_sheet" && incident.state === "birthing") {
           const t = ctx.now().getTime() - Date.parse(incident.opened_at);

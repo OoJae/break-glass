@@ -70,6 +70,7 @@ export async function resolveIncident(incident: IncidentRow, reason: ResolveBody
   const end = deps.now();
   const minutes = Math.max(0, Math.round((end.getTime() - Date.parse(incident.opened_at)) / 60_000));
   const cost = cpu === null ? null : (cpu / 3_600_000_000) * CPU_USD_PER_HOUR;
+  if (cost !== null) ops.putCost(id, cost);
   const scope = ledgerScopeFor(incident.mode);
   if (!confirmed404) {
     const failed = transition(ops, id, "failed");

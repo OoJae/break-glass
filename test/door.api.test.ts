@@ -5,7 +5,7 @@
  * streams (I-27), and the question never persisted on the door (I-8).
  */
 import { describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync, readdirSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fleetFs } from "../src/core/fleet.ts";
@@ -377,13 +377,31 @@ describe("logistics, info cards and blind label decks", () => {
 });
 
 describe("route coverage", () => {
-  /** Built in later milestones (M3: the bill; M4: the demo replay export). Every other W1 route must have a handler. */
-  const LATER = new Set(["GET /api/bill", "GET /api/incidents/:id/replay"]);
+  /** Built in a later milestone (M4: the demo replay export). Every other W1 route must have a handler. */
+  const LATER = new Set(["GET /api/incidents/:id/replay"]);
   test("every W1 route in API_ROUTES has a handler, and GETs of /a and /q are left to W4's confirm pages", () => {
     const s = setup();
     const sample = (path: string) => path.replace(":token", "abc.def").replace(":id", "800123").replace("/api/decks/800123", "/api/decks/deck-01");
     const missing = API_ROUTES.filter((r) => r.owner === "W1" && !LATER.has(`${r.method} ${r.path}`)).filter((r) => !s.api.routes.some((h) => h.method === r.method && h.re.test(sample(r.path))));
     expect(missing.map((r) => `${r.method} ${r.path}`)).toEqual([]);
     expect(s.api.routes.some((h) => h.method === "GET" && (h.re.test("/a/abc.def") || h.re.test("/q/abc.def")))).toBe(false);
+  });
+});
+
+describe("the bill", () => {
+  test("public call rows only; Sprites cost from usage.json, else the cpu.stat estimates, else unavailable; glass bytes from statuses", async () => {
+    const s = setup();
+    const first = (await s.call("GET", "/api/bill"))?.body;
+    expect(validate(API_SCHEMAS.Bill, first)).toEqual([]);
+    expect(first).toMatchObject({ sprites: { source: "unavailable", compute_usd: null }, glass_to_providers_bytes: 0 });
+    s.ops.putCost("800123", 0.0015);
+    s.ops.noteProviderBytes("800123", 0);
+    s.ops.noteProviderBytes("800123", 0);
+    expect((await s.call("GET", "/api/bill"))?.body).toMatchObject({ sprites: { source: "estimate", compute_usd: 0.0015 }, glass_to_providers_bytes: 0 });
+    mkdirSync(join(home, "state"), { recursive: true });
+    writeFileSync(join(home, "state", "usage.json"), JSON.stringify({ v: 1, as_of: "2026-11-29T08:00:00Z", start: "2026-11-29T00:00:00Z", cpu_time_sec: 3600, storage_byte_sec: 0, note: null }));
+    const bill = (await s.call("GET", "/api/bill"))?.body;
+    expect(validate(API_SCHEMAS.Bill, bill)).toEqual([]);
+    expect(bill).toMatchObject({ sprites: { source: "usage_api", compute_usd: 0.0385, as_of: "2026-11-29T08:00:00Z" } });
   });
 });
