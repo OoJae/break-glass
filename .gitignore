@@ -1,0 +1,9 @@
+node_modules/
+.agent/
+*.db
+*.db-*
+.env
+.env.*
+dist/
+.DS_Store
+scratch/
