@@ -5,7 +5,8 @@
  *
  *   - Copy-proof (MEASURED 30/30 files right, docs/facts/model-bench.md): member IDs and strengths may only be strings
  *     code found in the human's file, offered as JSON-schema enums (candidateSchema), so the model chooses and never
- *     retypes digits. Code checks it again: every kept value must appear verbatim in the file.
+ *     retypes digits. Code checks it again: every kept value must be found word for word in the file (a whole phrase,
+ *     not part of a longer word or number: foundWordForWord).
  *   - I-32: a proposal counts as approved only when its current version has the ticked box AND was made by someone
  *     other than the agent (modified_by.id ≠ the agent's Box user id). An agent-made tick is never an approval.
  *   - Only additions are proposed. A line the human removed is shown on the ER sheet under Removed; the glass never
@@ -148,8 +149,20 @@ export function applyProposal(recordText: string, p: ParsedProposal, source: { t
 }
 
 /**
- * A proposal for what the human's file says now and the verified record lacks. Values are kept only if they appear
- * verbatim in the file (IDs and strengths exactly; names case-insensitively). null when there is nothing to add.
+ * A value found word for word in a file: the whole phrase (names in any case), with no letter, digit, "-" or "_" right
+ * before or after it. So "iron" is not found in "environment", "5 mg" not in "25 mg", and an ID not inside a longer one.
+ */
+export function foundWordForWord(text: string, value: string, ignoreCase = false): boolean {
+  const v = value.trim();
+  if (v === "") return false;
+  const escaped = v.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(`(?<![\\p{L}\\p{N}_-])${escaped}(?![\\p{L}\\p{N}_-])`, ignoreCase ? "iu" : "u").test(text);
+}
+
+/**
+ * A proposal for what the human's file says now and the verified record lacks. Values are kept only if they are found
+ * word for word in the file (foundWordForWord: IDs and strengths exactly, names in any case). null when there is
+ * nothing to add.
  */
 export function renderProposal(input: {
   id: string;
@@ -160,11 +173,11 @@ export function renderProposal(input: {
   draft: MedicalDraft;
 }): string | null {
   const { medical, record, draft } = input;
-  const inText = (s: string) => s.trim() !== "" && medical.text.toLowerCase().includes(s.trim().toLowerCase());
+  const inText = (s: string) => foundWordForWord(medical.text, s, true);
   const have = (section: RecordSection) => new Set((record?.sections[section] ?? []).map((e) => e.head.toLowerCase()));
   const fresh = (section: RecordSection, names: readonly string[]) => [...new Set(names.filter(inText).map((n) => n.trim()))].filter((n) => !have(section).has(n.toLowerCase()));
-  const meds = draft.medications.filter((m) => inText(m.name) && (m.strength === "" || medical.text.includes(m.strength)) && !have("Medications").has(m.name.trim().toLowerCase()));
-  const ids = draft.insurance_member_ids.filter((id) => medical.text.includes(id) && !(record?.sections.Insurance ?? []).some((e) => e.fields.member_id === id));
+  const meds = draft.medications.filter((m) => inText(m.name) && (m.strength === "" || foundWordForWord(medical.text, m.strength)) && !have("Medications").has(m.name.trim().toLowerCase()));
+  const ids = draft.insurance_member_ids.filter((id) => foundWordForWord(medical.text, id) && !(record?.sections.Insurance ?? []).some((e) => e.fields.member_id === id));
   const add: Array<[RecordSection, string[]]> = [
     ["Medications", meds.map((m) => `- ${m.name.trim()}${m.strength ? ` | dose: ${m.strength}` : ""}`)],
     ["Allergies", fresh("Allergies", draft.allergies).map((a) => `- ${a}`)],

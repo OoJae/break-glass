@@ -12,7 +12,7 @@ import { Ledger } from "../src/core/ledger.ts";
 import { createFakeBox } from "../src/demo/fakebox.ts";
 import { startGlass, type GlassHandle } from "../src/glass/main.ts";
 import type { GlassModel } from "../src/glass/model.ts";
-import { applyProposal, candidateSchema, idCandidates, nextProposalId, parseProposal, proposalApproved, renderProposal, strengthCandidates, type MedicalDraft } from "../src/glass/proposals.ts";
+import { applyProposal, candidateSchema, foundWordForWord, idCandidates, nextProposalId, parseProposal, proposalApproved, renderProposal, strengthCandidates, type MedicalDraft } from "../src/glass/proposals.ts";
 import type { Shelf, ShelfOptions } from "../src/glass/shelf.ts";
 import { createOutbox, nodeFs } from "../src/shared/airlock-io.ts";
 import { parseRecordMd, type BoxEntry, type BoxPort, type FakeBoxSeed, type IncidentFile } from "../src/shared/contracts.ts";
@@ -81,6 +81,33 @@ describe("W6's demo proposal, parsed and applied", () => {
 });
 
 describe("renderProposal: only what the file says verbatim, and only what the record lacks", () => {
+  test("V2P2S-11: 'found word for word' means a whole phrase: no name inside a longer word, no strength or ID inside a longer one", () => {
+    const medical = "## Medicines\n- Lisinopril 25 mg once a day. (Mom)\n- Ferrous sulfate for low iron, 65 mg.\n\n## Insurance\n- Member 0MX4-KD2-PL19\n\n## Home\n- Keep the environment calm.\n";
+    expect(foundWordForWord(medical, "iron", true)).toBe(true);
+    expect(foundWordForWord(medical, "environ", true)).toBe(false);
+    expect(foundWordForWord(medical, "5 mg")).toBe(false);
+    expect(foundWordForWord(medical, "0MX4-KD2-PL1")).toBe(false);
+    expect(foundWordForWord(medical, "0MX4-KD2-PL19")).toBe(true);
+    const draft: MedicalDraft = {
+      allergies: [],
+      conditions: ["environ", "low iron"],
+      doctors: [],
+      insurance_member_ids: ["0MX4-KD2-PL1", "0MX4-KD2-PL19"],
+      medications: [
+        { name: "Lisinopril", strength: "5 mg" },
+        { name: "lisinopril", strength: "25 mg" },
+        { name: "sulfa", strength: "" },
+      ],
+    };
+    const text = renderProposal({ id: "P-0006", incident: loadIncident(), person: "dad", medical: { text: medical, entry: entry("u-mom", 4) }, record: null, draft })!;
+    expect(parseProposal("Proposals/P-0006-dad.md", text)!.add).toEqual({
+      Medications: ["- lisinopril | dose: 25 mg"],
+      Conditions: ["- low iron"],
+      Insurance: ["- member ID | member_id: 0MX4-KD2-PL19"],
+    });
+  });
+
+
   test("a retyped ID, a strength not in the file, and a name not in the file are dropped; known entries are not re-proposed", () => {
     const seed = demoSeed();
     const medical = latest(seed, "medical/dad.md");
