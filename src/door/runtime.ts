@@ -4,17 +4,22 @@
  *   timeline  every §3.4 event goes to ops.db, the UI (`timeline`, audience by mode) and, while the glass is up and
  *             has not sent its postmortem, to glass_in (one Box file each). Events from before the glass wait in ops.db.
  *   birth     after the scan's pages: the glass slot (a real or drill scan preempts this door's demo glass, a real
- *             scan its drill glass; a busy slot is retried until the birth deadline), then birth() in §6 order. The
- *             glass is attached to the courier as soon as its service is PUT; the queued events follow in order.
+ *             scan its drill glass; a busy slot, or a glass list that fails, is retried until the birth deadline), then
+ *             birth() in §6 order. The glass is attached to the courier as soon as its service is PUT; the queued
+ *             events follow in order. A glass with no status by the first-status deadline fails its incident (§3.2,
+ *             D35). An attempt whose delete did not confirm gets a banner and the reaper (I-12).
  *             Each glass change is a `computer` UI row: born → locked → ready → dying → gone.
  *   glass     the first status and er_sheet get birth ledger rows; er_sheet → live, er_sheet_ready to #1 and the
  *             access probe "during" · expired → resolve · failed → failed and the glass deleted · postmortem_ready →
  *             the waiting resolve and the UI · roster → roster rules · answer_ready → the UI.
- *   desk      decisions → pages (AUTO: the action page; ASK: recorded and sent with yes/no links) · logistics
- *             answers · lessons_stored → the UI · decks · dial_state.
+ *   desk      decisions → pages (AUTO: the action page; ASK: recorded and sent with yes/no links; an action page with
+ *             yes/no links gets a door decision id, D36) · logistics answers · lessons_stored → the UI · decks · dial_state.
  *   pager     W6's onEvent: page and ack ledger rows, `ack` and `phone` UI events, page_sent/page_acked/page_escalated.
- *   shelf     push (§4.5, 8 streams) when the door has a valid manifest; registry-phase (demos only) locks egress
- *             once the model loads or after REGISTRY_LOCK_MS.
+ *   shelf     push (§4.5, 8 streams) when the door has a valid manifest; registry-phase (demos only, and only with the
+ *             fake Box or a demo connection of their own, §2.7) locks egress once the model loads or after REGISTRY_LOCK_MS.
+ *   restart   resume() attaches each live glass to the courier again, re-arms its egress lock and first-status deadline,
+ *             finishes a resolve the restart cut off (in/resolve again, the postmortem, the delete), and fails an
+ *             incident whose birth the restart cut off.
  */
 import { ledger } from "../core/ledger.ts";
 import {
@@ -30,6 +35,7 @@ import {
   parseGlassName,
   renderEventText,
   type AnyEnvelope,
+  type BirthError,
   type BirthStep,
   type ComputerState,
   type DecisionRecord,
@@ -58,6 +64,11 @@ import { currentOnCall, onRoster, type RosterDeps } from "./roster.ts";
 import { pushShelf, readManifest } from "./shelf.ts";
 
 export const SLOT_RETRY_MS = 2_000;
+/**
+ * A glass's first status is due by the birth deadline (BIRTH_DEADLINE_MS from the PIN), and never sooner than this
+ * after its service PUT (MEASURED in Setup B: 0.7 to 9.9 s from the PUT to the first status, docs/facts/w7-beats.md).
+ */
+export const FIRST_STATUS_MARGIN_MS = 30_000;
 /** Registry-phase (demos only, §4.5 step 5): lock egress once the model is loading, ready or failed, or after this. */
 export const REGISTRY_LOCK_MS = 150_000;
 /** Timeline events are numbered 1..999 per incident (the NNN of their Box file). */
@@ -70,8 +81,8 @@ export interface RuntimeInput {
   /** glass.js (W5 bundle, or the stub glass) and the fake Box seed (demo + fake Box only). */
   bundle: () => Uint8Array;
   fakeSeed: () => Uint8Array | null;
-  /** The reaper must run again: after a create, and after a delete that was not confirmed. */
-  pokeReaper?: () => void;
+  /** The reaper must run again within delayMs (default its interval): after a birth, and after a delete that was not confirmed. */
+  pokeReaper?: (delayMs?: number) => void;
   /** Keep the door's own Sprite awake while any glass exists (bg-door: the Tasks API); returns the release. */
   holdAwake?: () => () => Promise<void>;
   /** The model shelf to push (PATHS.door.shelf on bg-door); null: none. */
@@ -92,6 +103,8 @@ export interface Runtime {
   accessSeen(computer: string): AccessSeen | null;
   /** W6's PagerDeps.onEvent. */
   onPagerEvent(e: PagerEvent): void;
+  /** After a restart, before the courier and the reaper start: pick up the live incidents (see the header). */
+  resume(): void;
   /** Births, pushes and cleanups in flight (tests and stop()). */
   pending(): Promise<void>;
 }
@@ -114,6 +127,8 @@ export function createRuntime(ctx: DoorContext, input: RuntimeInput): Runtime {
   const ackLatency = new Map<string, number>();
   const failedRoles = new Map<string, RoleId[]>();
   const registryLocks = new Map<string, ReturnType<typeof setTimeout>>();
+  /** When each glass's first status is due (ms), and the timer that checks it. */
+  const firstStatusDue = new Map<string, { at: number; timer: ReturnType<typeof setTimeout> }>();
   let awake: (() => Promise<void>) | null = null;
 
   const familyOf = (row: IncidentRow) => familyFor(input.families, row.mode)!;
@@ -175,11 +190,36 @@ export function createRuntime(ctx: DoorContext, input: RuntimeInput): Runtime {
     }
   }
 
-  function birthRow(incident: IncidentRow, step: BirthStep, ok: boolean): void {
+  function birthRow(incident: IncidentRow, step: BirthStep, error: BirthError | null): void {
     const sprite = incident.glass;
     if (!sprite) return;
     const since = serviceAt.get(incident.incident_id);
-    recordBirthRow(incident.mode, { incident_id: incident.incident_id, sprite, step, attempt: parseGlassName(sprite)?.attempt ?? 1, ms: since ? Math.max(0, ctx.now().getTime() - since) : 0, t_ms: sinceOpen(incident), ok, error: ok ? null : "other" });
+    recordBirthRow(incident.mode, { incident_id: incident.incident_id, sprite, step, attempt: parseGlassName(sprite)?.attempt ?? 1, ms: since ? Math.max(0, ctx.now().getTime() - since) : 0, t_ms: sinceOpen(incident), ok: error === null, error });
+  }
+
+  function clearFirstStatus(id: string): void {
+    clearTimeout(firstStatusDue.get(id)?.timer);
+    firstStatusDue.delete(id);
+  }
+
+  /** Expect the glass's first status by `at` (ms). checkFirstStatus runs then, and on every poll of the glass. */
+  function armFirstStatus(id: string, at: number): void {
+    clearTimeout(firstStatusDue.get(id)?.timer);
+    const timer = setTimeout(() => checkFirstStatus(id, true), Math.max(0, at - ctx.now().getTime()));
+    timer.unref?.();
+    firstStatusDue.set(id, { at, timer });
+  }
+
+  /** Past the deadline with no status accepted: a first_status birth row (timeout) and the incident fails (§3.2, D35). */
+  function checkFirstStatus(id: string, fromTimer = false): void {
+    const due = firstStatusDue.get(id);
+    if (!due) return;
+    if (ctx.now().getTime() < due.at) return fromTimer ? armFirstStatus(id, due.at) : undefined;
+    clearFirstStatus(id);
+    const row = ops.incident(id);
+    if (!row || !isLive(row) || ops.glassOut(id, "status").n > 0) return;
+    birthRow(row, "first_status", "timeout");
+    failIncident(row, `the glass sent no status within ${Math.round((due.at - Date.parse(row.opened_at)) / 1000)} s of the PIN`);
   }
 
   async function probe(incident: IncidentRow, phase: "before" | "during" | "after"): Promise<void> {
@@ -230,6 +270,7 @@ export function createRuntime(ctx: DoorContext, input: RuntimeInput): Runtime {
     ctx.emit("banner", { text: `incident ${failed.incident_id}: ${why}`.slice(0, 200), level: "warn" }, audienceOf(failed));
     ledger().record({ kind: "incident", actor: "door", summary: `incident ${failed.incident_id} failed: ${why}`.slice(0, 240), data: ledgerData(ledgerScopeFor(failed.mode), { incident_id: failed.incident_id, mode: failed.mode, event: "failed", situation: failed.situation, t_ms: null }) });
     clearTimeout(registryLocks.get(failed.incident_id));
+    clearFirstStatus(failed.incident_id);
     if (failed.mode !== "real") void closePages(failed).catch(logError(`pager close ${failed.incident_id}`));
     void cleanup(failed);
   }
@@ -241,6 +282,7 @@ export function createRuntime(ctx: DoorContext, input: RuntimeInput): Runtime {
     const running = resolving.get(id);
     if (running) return running;
     clearTimeout(registryLocks.get(id));
+    clearFirstStatus(id);
     const p = track(
       resolveIncident(incident, reason, by, {
         ops,
@@ -252,6 +294,8 @@ export function createRuntime(ctx: DoorContext, input: RuntimeInput): Runtime {
         onCall: (i) => currentOnCall(ops, i, familyOf(i)),
         postmortem: (id, timeoutMs) =>
           new Promise<boolean>((done) => {
+            // It may already be here: a write whose answer stalled can return after the glass read it and answered.
+            if (ops.postmortem(id)) return done(true);
             const timer = setTimeout(() => (waiters.delete(id), done(false)), timeoutMs);
             waiters.set(id, () => (clearTimeout(timer), waiters.delete(id), done(true)));
           }),
@@ -271,17 +315,30 @@ export function createRuntime(ctx: DoorContext, input: RuntimeInput): Runtime {
     return p;
   };
 
-  /** Wait for a glass slot. A real or drill incident preempts this door's demo glass, a real one its drill glass. */
+  /** A glass of one of this door's closed incidents: a delete that did not confirm, which the reaper deletes. */
+  const isOwnLeftover = (sprite: string): boolean => {
+    const name = parseGlassName(sprite);
+    const row = name ? ops.incident(name.incident_id) : null;
+    return row !== null && !isLive(row);
+  };
+
+  /**
+   * Wait for a glass slot. A real or drill incident preempts this door's demo glass, a real one its drill glass. A
+   * list that fails (MEASURED stalls of 9 to 11.5 s, spike-fleet.md) counts as a busy slot; a slot held by this door's
+   * own leftover has the reaper run now.
+   */
   async function slotFor(incident: IncidentRow, deadline: number): Promise<boolean> {
     for (;;) {
-      const plan = planSlot(ops, incident.mode, await fleet.list(GLASS_ANY_PREFIX), ctx.cfg.maxGlasses);
-      if (plan.kind === "free") return true;
-      if (plan.kind === "preempt") {
+      const glasses = await fleet.list(GLASS_ANY_PREFIX).catch((err: unknown) => (logError(`glass slot for ${incident.incident_id}: the glass list`)(err), null));
+      const plan = glasses ? planSlot(ops, incident.mode, glasses, ctx.cfg.maxGlasses) : null;
+      if (plan?.kind === "free") return true;
+      if (plan?.kind === "preempt") {
         const victim = ops.incident(plan.incident_id)!;
         ctx.emit("banner", { text: `This ${victim.mode === "demo" ? "demo" : "drill"} was stopped early to free the glass slot. Please start another later.`, level: "info" }, audienceOf(victim));
         await resolve(victim, "preempted", null);
         continue;
       }
+      if (plan?.glasses.some(isOwnLeftover)) input.pokeReaper?.(0);
       if (ctx.now().getTime() + SLOT_RETRY_MS > deadline) return false;
       await Bun.sleep(SLOT_RETRY_MS);
     }
@@ -291,9 +348,21 @@ export function createRuntime(ctx: DoorContext, input: RuntimeInput): Runtime {
    * The shelf an incident gets: BG_SHELF if its mode allows it (I-30), and push only when W5's `shelf build` left a
    * valid manifest on this door (else incident.json would promise a shelf_ready that never comes).
    */
+  let saidRegistryBox = false;
+  /** §2.7: a demo glass in registry-phase only with the fake Box or a demo Box connection of its own. */
+  const registryBoxOk = (): boolean => {
+    const { box } = ctx.cfg.backends;
+    const { demo, binder } = ctx.cfg.boxConnections;
+    return box === "fake" || (demo !== null && demo !== binder);
+  };
   async function shelfFor(mode: IncidentMode): Promise<{ backend: ShelfBackend; manifest: ShelfManifest | null }> {
     const want = ctx.cfg.backends.shelf;
     if (!MODE_RULES[mode].shelves.includes(want)) return { backend: "off", manifest: null };
+    if (want === "registry-phase" && !registryBoxOk()) {
+      if (!saidRegistryBox) console.error("door: BG_SHELF=registry-phase needs the fake Box or a demo Box connection of its own (§2.7); demo glasses get no shelf");
+      saidRegistryBox = true;
+      return { backend: "off", manifest: null };
+    }
     if (want !== "push") return { backend: want, manifest: null };
     const manifest = input.shelfDir ? await readManifest(input.shelfDir).catch((err: unknown) => (logError("shelf manifest")(err), null)) : null;
     return manifest ? { backend: "push", manifest } : { backend: "off", manifest: null };
@@ -336,6 +405,14 @@ export function createRuntime(ctx: DoorContext, input: RuntimeInput): Runtime {
     if (!ok) return failIncident(row, "egress could not be locked and read back after the model pull");
     computer(row, sprite, "locked");
     timeline(row, "egress_locked");
+    // In registry-phase the first-status deadline starts here (the glass may wait for its model before it reports).
+    if (isLive(row) && ops.glassOut(row.incident_id, "status").n === 0) armFirstStatus(row.incident_id, ctx.now().getTime() + BIRTH_DEADLINE_MS);
+  }
+
+  /** Banner and reaper for attempts whose delete did not confirm: they hold the org's glass slot (I-12). */
+  function leftoversOf(incident: IncidentRow, leftovers: readonly string[]): void {
+    for (const sprite of leftovers) ctx.emit("banner", { text: `glass ${sprite} is not confirmed deleted; the reaper will retry`, level: "warn" }, audienceOf(incident));
+    input.pokeReaper?.(leftovers.length ? 0 : undefined);
   }
 
   async function birthFor(incident: IncidentRow): Promise<void> {
@@ -356,9 +433,9 @@ export function createRuntime(ctx: DoorContext, input: RuntimeInput): Runtime {
       },
       { fleet, now: ctx.now, onStep: stepper(birthing) },
     );
+    leftoversOf(birthing, result.leftovers);
     if (!result.ok) return failIncident(birthing, `${result.error}: ${result.detail}`);
     const current = ops.incident(id)!;
-    input.pokeReaper?.();
     if (!isLive(current)) return void (await cleanup({ ...current, glass: result.sprite }));
     ops.updateIncident(id, { glass: result.sprite });
     serviceAt.set(id, result.serviceAtMs);
@@ -367,6 +444,7 @@ export function createRuntime(ctx: DoorContext, input: RuntimeInput): Runtime {
     syncAwake();
     if (manifest && input.shelfDir) void track(pushTo(current, result.sprite, input.shelfDir, manifest).catch(logError(`shelf ${id}`)));
     if (shelf === "registry-phase") registryLocks.set(id, setTimeout(() => void lockRegistry(current, result.sprite), REGISTRY_LOCK_MS));
+    else armFirstStatus(id, Math.max(pinAtMs + BIRTH_DEADLINE_MS, result.serviceAtMs + FIRST_STATUS_MARGIN_MS));
   }
 
   async function onStatus(incident: IncidentRow, status: GlassStatus): Promise<void> {
@@ -375,16 +453,19 @@ export function createRuntime(ctx: DoorContext, input: RuntimeInput): Runtime {
     ops.noteProviderBytes(id, status.provider_bytes_out);
     ops.putStatus(id, status);
     ctx.emit("glass_status", { incident_id: id, status }, audience);
-    if (ops.glassOut(id, "status").n === 1) birthRow(incident, "first_status", status.phase !== "failed");
+    if (ops.glassOut(id, "status").n === 1) {
+      clearFirstStatus(id);
+      birthRow(incident, "first_status", status.phase === "failed" ? "other" : null);
+    }
     if (status.model === "ready" && ops.nextSeq(`model_ready:${id}`) === 1) {
-      birthRow(incident, "model_ready", true);
+      birthRow(incident, "model_ready", null);
       timeline(incident, "model_ready");
     }
     if (incident.glass && MODEL_LOCK_STATES.has(status.model)) await lockRegistry(incident, incident.glass);
     if (status.phase === "er_sheet" && incident.state === "birthing") {
       const live = transition(ops, id, "live", { t_er_sheet_ms: sinceOpen(incident) });
       ctx.emit("incident", { incident: summary(live) }, audience);
-      birthRow(live, "er_sheet", true);
+      birthRow(live, "er_sheet", null);
       if (live.glass) computer(live, live.glass, "ready");
       timeline(live, "er_sheet_written", { latency_s: Math.round(live.t_er_sheet_ms! / 1000) });
       const fileId = status.box.er_sheet_file_id;
@@ -439,8 +520,9 @@ export function createRuntime(ctx: DoorContext, input: RuntimeInput): Runtime {
         if (d.decision === "skip" || !d.template_id) continue;
         const links = d.query_id ? { query_id: d.query_id } : {};
         if (d.decision === "auto") {
-          await Promise.allSettled(d.to.map((role) => pages.send(incident, role, d.template_id!, d.slots, links)));
-          timeline(incident, "decision_auto", { step: d.step });
+          const sent = await Promise.allSettled(d.to.map((role) => pages.action(incident, role, d.template_id!, d.slots, links, d)));
+          // "Done automatically" only if a page was made (a refused one is logged with a banner by the sender).
+          if (sent.some((r) => r.status === "fulfilled" && r.value !== null)) timeline(incident, "decision_auto", { step: d.step });
           continue;
         }
         const to = d.to[0]!;
@@ -449,6 +531,7 @@ export function createRuntime(ctx: DoorContext, input: RuntimeInput): Runtime {
         timeline(incident, "ask_sent", { role: to, step: d.step });
       }
     },
+    onPolled: (incident) => checkFirstStatus(incident.incident_id),
   };
 
   function onPagerEvent(e: PagerEvent): void {
@@ -513,10 +596,33 @@ export function createRuntime(ctx: DoorContext, input: RuntimeInput): Runtime {
     return true;
   }
 
+  function resume(): void {
+    for (const row of liveIncidents(ops)) {
+      const id = row.incident_id;
+      const glass = row.glass;
+      if (!glass) {
+        failIncident(row, "the door restarted during its birth");
+        continue;
+      }
+      ctx.courier.attachGlass(id, glass);
+      if (row.state === "resolving") {
+        void resolve(row, "resolved", null).catch(logError(`resolve of ${id} after the restart`));
+        continue;
+      }
+      const events = ops.events(id);
+      if (!events.some((e) => e.type === "egress_locked")) {
+        const born = Date.parse(events.find((e) => e.type === "glass_born")?.at ?? row.opened_at);
+        registryLocks.set(id, setTimeout(() => void lockRegistry(row, glass), Math.max(0, born + REGISTRY_LOCK_MS - ctx.now().getTime())));
+      } else if (ops.glassOut(id, "status").n === 0) armFirstStatus(id, Math.max(Date.parse(row.opened_at) + BIRTH_DEADLINE_MS, ctx.now().getTime() + FIRST_STATUS_MARGIN_MS));
+    }
+    syncAwake();
+  }
+
   return {
     startBirth(incident) {
       void track(birthFor(incident).catch((err: unknown) => failIncident(incident, (err as Error).message)));
     },
+    resume,
     handlers,
     resolve,
     rosterDeps,

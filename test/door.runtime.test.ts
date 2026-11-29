@@ -10,91 +10,14 @@ import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fleetFs } from "../src/core/fleet.ts";
-import { createDoorApi, createPageSender, type DoorContext } from "../src/door/api.ts";
-import { createPhoneRegistry } from "../src/door/computers.ts";
-import { createPinGate } from "../src/door/auth.ts";
-import { familyFor, type DoorConfig } from "../src/door/config.ts";
-import { createCourier } from "../src/door/courier.ts";
 import { openIncident, transition } from "../src/door/incidents.ts";
-import { attachRuntime, createRuntime, type Runtime } from "../src/door/runtime.ts";
-import { openOps } from "../src/door/opslog.ts";
-import { createPager } from "../src/door/pager/index.ts";
 import { usageUsec } from "../src/door/resolve.ts";
-import { createTokens } from "../src/door/tokens.ts";
-import { createInbox, createOutbox, memFs } from "../src/shared/airlock-io.ts";
+import { createInbox, createOutbox } from "../src/shared/airlock-io.ts";
 import { validate } from "../src/core/schema.ts";
 import { ledger } from "../src/core/ledger.ts";
-import { API_SCHEMAS, DEV_PRESET, GLASS_EGRESS, PATHS, newEpoch, validateLedgerData, validateUiEvent, type BodiesByDirection, type DecisionRecord, type UiAudience } from "../src/shared/contracts.ts";
-import { TEST_CAPABILITY, TEST_PIN, demoFamily, testFamily } from "./fixtures/door/families.ts";
-import { fakeFleet } from "./fixtures/door/fake-fleet.ts";
-
-process.env.AGENT_HOME ??= mkdtempSync(join(tmpdir(), "bg-runtime-ledger-"));
-const T0 = new Date("2026-11-29T08:07:16Z");
-
-const status = (phase: BodiesByDirection["glass_out"]["status"]["phase"]): BodiesByDirection["glass_out"]["status"] => ({
-  phase,
-  egress_ok: true,
-  binder: { files: 9, bytes: 18_234, skipped: 0 },
-  box: { reads: 12, writes: 3, bytes_out: 4096, er_sheet_file_id: null },
-  provider_bytes_out: 0,
-  model: "off",
-  model_id: null,
-  timings_ms: { self_check: 310, mount: 2100, er_sheet: 3900, model_ready: null },
-  error: null,
-});
-
-function setup(o: { shelf?: DoorConfig["backends"]["shelf"]; shelfDir?: string; holdAwake?: () => () => Promise<void> } = {}) {
-  const ops = openOps(join(mkdtempSync(join(tmpdir(), "bg-runtime-")), "ops.db"));
-  const families = { real: testFamily(), demo: demoFamily() };
-  const cfg: DoorConfig = {
-    mode: "dev",
-    idKind: "dev",
-    backends: { ...DEV_PRESET, shelf: o.shelf ?? "off" },
-    doorHome: "/nonexistent",
-    doorUrl: "http://door.test",
-    doorId: "laptop:test",
-    port: 0,
-    maxGlasses: 1,
-    demoMaxAgeS: 600,
-    boxConnections: { binder: null, demo: null },
-    familyPath: null,
-    demoFamilyPath: "demo/family.demo.json",
-  };
-  let nowMs = T0.getTime();
-  const now = () => new Date(nowMs);
-  const events: Array<{ type: string; payload: Record<string, unknown>; audience: UiAudience }> = [];
-  const emit = (type: string, payload: Record<string, unknown>, audience: UiAudience = "public") => void events.push({ type, payload, audience });
-  const fake = fakeFleet({ now, exec: () => ({ stdout: "usage_usec 140927\nuser_usec 33394\n", stderr: "", exitCode: 0, ms: 1 }) });
-  const deskFs = memFs(now);
-  const tokens = createTokens(new Uint8Array(32).fill(5), now);
-  const ctx = { cfg, ops, families, tokens, fleet: fake.fleet, emit, now, phones: createPhoneRegistry() } as DoorContext;
-  const ref: { r?: Runtime } = {};
-  const pager = createPager("webphones", { emit, family: (m) => familyFor(families, m)!, modeOf: (id) => ops.incident(id)?.mode ?? null, now, escalationPage: (id, to, slots) => createPageSender(ctx).build(ops.incident(id)!, to, "escalation", slots), onEvent: (e) => ref.r?.onPagerEvent(e) });
-  const courier = createCourier({ ops, families, link: "off", glassFs: (s) => fleetFs(fake.fleet, s), deskFs, emit, now, handlers: { onGlass: (i, e) => ref.r!.handlers.onGlass(i, e), onDesk: (e, i, d) => ref.r!.handlers.onDesk(e, i, d) } });
-  Object.assign(ctx, { pins: createPinGate({ store: ops, onLockout: () => undefined }), pager, courier });
-  const probes: string[] = [];
-  const probe = async (_f: unknown, c: { incident_id: string | null; caller: "door" | "desk" | "glass"; sprite: string | null; phase: "before" | "during" | "after" }) => {
-    probes.push(`${c.phase}:${c.caller}`);
-    return { incident_id: c.incident_id, caller: c.caller, sprite: c.sprite, phase: c.phase, status: c.caller === "door" ? 0 : 404, body: c.caller === "door" ? "laptop: not a Sprite" : "no box connection configured for this organization", at: now().toISOString() };
-  };
-  const reaperPokes: number[] = [];
-  const runtime = createRuntime(ctx, { cfg, families, bundle: () => new TextEncoder().encode("// glass"), fakeSeed: () => new TextEncoder().encode("{}"), probe, pokeReaper: () => void reaperPokes.push(nowMs), holdAwake: o.holdAwake, shelfDir: o.shelfDir ?? null });
-  ref.r = runtime;
-  attachRuntime(ctx, runtime);
-  const api = createDoorApi(ctx);
-  const get = async (path: string) => {
-    const url = new URL(path, "http://door.test");
-    return (await (await api.handle(new Request(url), url))!.json()) as Record<string, unknown>;
-  };
-  const post = async (path: string, body: unknown) => {
-    const url = new URL(path, "http://door.test");
-    const res = await api.handle(new Request(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }), url);
-    return (await res!.json()) as Record<string, unknown>;
-  };
-  const glassOut = (glass: string) => createOutbox({ fs: fleetFs(fake.fleet, glass), dir: PATHS.glass.out, direction: "glass_out", epoch: newEpoch(nowMs, () => 0.4), now });
-  const deskIn = async () => (await createInbox({ fs: deskFs, dir: PATHS.desk.in, direction: "desk_in" }).poll()).items.map((i) => i.kind);
-  return { ops, fake, deskFs, courier, runtime, pager, events, probes, reaperPokes, tokens, get, post, glassOut, deskIn, tick: (ms: number) => (nowMs += ms) };
-}
+import { API_SCHEMAS, GLASS_EGRESS, PATHS, newEpoch, validateLedgerData, validateUiEvent, type DecisionRecord, type UiAudience } from "../src/shared/contracts.ts";
+import { TEST_CAPABILITY, TEST_PIN } from "./fixtures/door/families.ts";
+import { T0, setup, status } from "./fixtures/door/runtime.ts";
 
 describe("the incident flow", () => {
   test("a real scan preempts this door's demo glass, births its own, and goes live on the ER sheet", async () => {
@@ -167,9 +90,10 @@ describe("the incident flow", () => {
     expect((view.airlock as Array<{ kind: string }>).map((c) => c.kind)).toContain("decisions");
     expect(view.glass_status).toMatchObject({ phase: "er_sheet" });
     const resolving = s.runtime.resolve(s.ops.incident(id)!, "resolved", "child_b");
-    await Bun.sleep(5);
-    const glassIn = await createInbox({ fs: fleetFs(s.fake.fleet, glass), dir: PATHS.glass.in, direction: "glass_in" }).poll();
-    expect(glassIn.items.at(-1)?.kind).toBe("resolve");
+    const onGlass = async () => (await createInbox({ fs: fleetFs(s.fake.fleet, glass), dir: PATHS.glass.in, direction: "glass_in" }).poll()).items.map((i) => (i.result.ok && i.result.value.kind === "event" ? (i.result.value.body as { type: string }).type : i.kind));
+    for (let i = 0; i < 100 && !(await onGlass()).includes("resolve"); i++) await Bun.sleep(5);
+    // The glass reads nothing after in/resolve, so it comes after every event, resolve_requested included (V2R-01).
+    expect((await onGlass()).slice(-2)).toEqual(["resolve_requested", "resolve"]);
     s.tick(2_000);
     await out.write("postmortem_ready", id, { ok: true, files: ["postmortem", "review"], box_writes_total: 9, box_writes_outside_window: 0, error: null });
     await s.courier.pollGlass(s.ops.incident(id)!);
@@ -222,6 +146,9 @@ describe("pass 2: what the UI, the ledger and the desk see", () => {
     s.tick(30_000);
     const verdict = s.tokens.issue("verdict", { i: id, d: `d-${id}-001`, r: "child_b" });
     expect(await s.post(`/q/${verdict}`, { v: "yes" })).toEqual({ ok: true });
+    // The yes sends the ASK's action page (pet_care has yes/no links: a door decision id, D36; V2S-04).
+    const petCare = s.pager.views(id).find((v) => v.template_id === "pet_care");
+    expect(petCare).toMatchObject({ role: "child_b", decision_id: `d-${id}-901`, drill: true });
     expect((await s.post(`/api/incidents/${id}/ask`, { token, question: "Is the dog fed?" })).q_id).toBe("q01");
     s.tick(2_100);
     await out.write("answer_ready", id, { q_id: "q01", ok: true, ms: 4200, version: 1, box_file_id: null, model_id: "qwen3:4b-instruct", cited_files: 1, error: null });
@@ -235,7 +162,7 @@ describe("pass 2: what the UI, the ledger and the desk see", () => {
 
     const types = ofType(s.events, "timeline").map((e) => (e.payload.event as { type: string }).type);
     expect(types).toEqual([
-      "incident_opened", "page_sent", "page_sent", "page_sent", "glass_born", "egress_locked", "er_sheet_written", "ask_sent", "ask_answered",
+      "incident_opened", "page_sent", "page_sent", "page_sent", "glass_born", "egress_locked", "er_sheet_written", "ask_sent", "ask_answered", "ask_sent",
       "question_asked", "question_answered", "resolve_requested", "postmortem_written",
     ]);
     const answered = ofType(s.events, "timeline").find((e) => (e.payload.event as { type: string }).type === "ask_answered")!.payload.event;

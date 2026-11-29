@@ -4,7 +4,8 @@
  *   initial, plan_edit  adopted at once, then forwarded to desk_in.roster. A changed order goes to the pager first
  *                       (setOnCall: the new #1 is responsible from now) and re-sorts the phones panel. If #1 changed,
  *                       the new #1 gets on_call_changed (an ack page) and every unanswered ASK is re-sent to them. Both
- *                       sets of links stay valid and the first answer wins (ops.answerAsk). This is the Ada beat.
+ *                       sets of links stay valid and the first answer wins (ops.answerAsk). This is the Ada beat. The
+ *                       door's own action pages (below) are not re-sent: they ask a helper, not #1.
  *   model_proposal      the local model compiled plan.md prose. Not adopted: roster_confirm (yes/no) goes to the editor
  *                       (or the owner), and the order is adopted, paged and forwarded only on yes.
  */
@@ -38,9 +39,23 @@ export interface RosterDeps {
 
 export type RosterOutcome = { adopted: true; newFirst: RoleId | null; resent: string[] } | { adopted: false; confirm_id: string };
 
-/** A verdict for d-<id>-9NN answers one of the door's own roster confirms (DOOR_DECISION_SEQ_MIN, D36). */
-export function isRosterConfirm(decisionId: string): boolean {
+/**
+ * The door's own yes/no decisions (D36), d-<id>-900…999 from one counter per incident: roster confirms, and the
+ * action pages whose text has yes/no links (pet_care, school_pickup, overnight_bag), which are kept as asks.
+ */
+export function isDoorDecision(decisionId: string): boolean {
   return (decisionSeq(decisionId) ?? 0) >= DOOR_DECISION_SEQ_MIN;
+}
+
+/** The incident's next door decision id, or null once the 100 ids are used. */
+export function nextDoorDecisionId(ops: Ops, incidentId: string): string | null {
+  const seq = DOOR_DECISION_SEQ_MIN + ops.nextSeq(`door_decision:${incidentId}`);
+  return seq <= 999 ? `d-${incidentId}-${seq}` : null;
+}
+
+/** A verdict for a door decision that is not an action page answers a roster confirm. */
+export function isRosterConfirm(ops: Ops, decisionId: string): boolean {
+  return isDoorDecision(decisionId) && ops.ask(decisionId) === null;
 }
 
 /** The incident's place for pages: plan.md's er from the latest needs, else the family's first hospital. */
@@ -64,7 +79,7 @@ async function adopt(incident: IncidentRow, body: RosterBody, deps: RosterDeps):
   if (first !== before[0]) {
     newFirst = first;
     await deps.pages.send(incident, first, "on_call_changed", { rank: 1, place: placeOf(ops, incident, deps.family) });
-    for (const a of ops.openAsks(incident.incident_id)) {
+    for (const a of ops.openAsks(incident.incident_id).filter((x) => !isDoorDecision(x.decision_id))) {
       const pageId = await deps.pages.send(incident, first, "ask_yes_no", { step: a.step }, { decision_id: a.decision_id });
       ops.readdressAsk(a.decision_id, first, pageId);
       resent.push(a.decision_id);
@@ -80,7 +95,8 @@ export async function onRoster(incident: IncidentRow, body: RosterBody, deps: Ro
   if (body.source !== "model_proposal") return adopt(incident, body, deps);
   const { ops } = deps;
   const current = ops.roster(incident.incident_id);
-  const confirm_id = `d-${incident.incident_id}-${DOOR_DECISION_SEQ_MIN + ops.nextSeq(`confirm:${incident.incident_id}`)}`;
+  const confirm_id = nextDoorDecisionId(ops, incident.incident_id);
+  if (!confirm_id) throw new Error(`incident ${incident.incident_id} has used its door decision ids; the proposal is not confirmed`);
   ops.putRoster({
     incident_id: incident.incident_id,
     on_call: current?.on_call ?? onCallOf(deps.family),

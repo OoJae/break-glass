@@ -35,6 +35,7 @@ import {
   type Fleet,
   type AccessRow,
   type AirlockCrossing,
+  type DecisionRecord,
   type LinkAction,
   type OutgoingPage,
   type PageView,
@@ -58,7 +59,7 @@ import type { Courier } from "./courier.ts";
 import { sessionBody } from "./desk.ts";
 import { isLive, liveIncidents, openIncident, summaryOf, transition } from "./incidents.ts";
 import type { IncidentRow, Ops } from "./opslog.ts";
-import { currentOnCall, isRosterConfirm, onRosterConfirm, type PageLinks, type PageSender, type RosterDeps } from "./roster.ts";
+import { currentOnCall, isDoorDecision, isRosterConfirm, nextDoorDecisionId, onRosterConfirm, type PageLinks, type PageSender, type RosterDeps } from "./roster.ts";
 import type { Tokens } from "./tokens.ts";
 
 export const MAX_BODY_BYTES = 64 * 1024;
@@ -73,6 +74,11 @@ export const MAX_DOOR_QUERY_SEQ = 899;
 export const MAX_SUMMARIES = 200;
 /** fleet.list() behind GET /api/computers is reused this long (on the laptop each call is a `sprite api` spawn). */
 export const LIST_CACHE_MS = 2_000;
+/** Proofs and plan edits per incident (each is Fleet work; one of each check, and one edit, in flight at a time). */
+export const MAX_PROOFS = 30;
+export const MAX_EDITS = 10;
+/** /health's ledger_ok is checked again at most this often (verifyChain reads every row, on the event loop). */
+export const LEDGER_CHECK_MS = 60_000;
 
 /** A route's path with its parameters as :x, for logs: a link route's path is its signed token (I-26). */
 export function routeLabel(re: RegExp): string {
@@ -161,11 +167,25 @@ async function bodyOf<T>(req: Request, schema: ApiSchemaName): Promise<T | Respo
   return issues.length ? fail(400, "bad_request", { issues: sanitizeIssues(issues) }) : (value as T);
 }
 
+/** A template whose text has yes/no links (ask_yes_no, roster_confirm and the T2 action pages). */
+const hasVerdictLinks = (template: TemplateId) => /\{(yes|no)_url\}/.test(PAGE_TEMPLATES[template].text);
+
+export interface DoorPages extends PageSender {
+  build(incident: IncidentRow, to: RoleId, template: TemplateId, slots: PageSlots, link?: PageLinks): OutgoingPage;
+  /**
+   * An action page (an AUTO's, or an ASK's on_yes) to one role. A template with yes/no links (pet_care, school_pickup,
+   * overnight_bag) gets its own door decision id (D36), kept as an ask with its own ask_sent event, so the helper's
+   * answer is taken (first wins) and every ask_answered has its ask_sent. Resolves to the page id, or null when the
+   * incident has no door decision id left (logged, with a banner).
+   */
+  action(incident: IncidentRow, to: RoleId, template: TemplateId, slots: PageSlots, link: PageLinks, decision: DecisionRecord): Promise<string | null>;
+}
+
 /**
  * Pages with their own signed links (one ack link per page, one verdict link per ASK and role), rendered and sent.
  * A page with yes/no links names its decision (OutgoingPage.decision_id), so an on-page phone can answer it.
  */
-export function createPageSender(ctx: Pick<DoorContext, "cfg" | "ops" | "families" | "tokens" | "pager" | "emit">): PageSender & { build(incident: IncidentRow, to: RoleId, template: TemplateId, slots: PageSlots, link?: PageLinks): OutgoingPage } {
+export function createPageSender(ctx: Pick<DoorContext, "cfg" | "ops" | "families" | "tokens" | "pager" | "emit" | "timeline">): DoorPages {
   const base = ctx.cfg.doorUrl;
   const build = (incident: IncidentRow, to: RoleId, template: TemplateId, slots: PageSlots, link: PageLinks = {}): OutgoingPage => {
     const family = familyFor(ctx.families, incident.mode);
@@ -194,18 +214,42 @@ export function createPageSender(ctx: Pick<DoorContext, "cfg" | "ops" | "familie
     const decision = urls.yes_url ? { decision_id: link.decision_id! } : {};
     return { page_id, incident_id: i, role: to, template_id: template, text, priority, drill, url: urls.ack_url ?? null, ...decision };
   };
+  const warn = (incident: IncidentRow, text: string) => ctx.emit("banner", { text: text.slice(0, 200), level: "warn" }, audienceFor(incident.mode, incident.incident_id));
+  const send: PageSender["send"] = async (incident, to, template, slots, link) => {
+    let page: OutgoingPage;
+    try {
+      page = build(incident, to, template, slots, link);
+    } catch (err) {
+      // A door bug (a page without the ids its links need): said out loud, never swallowed by a caller's allSettled.
+      console.error(`door: the ${template} page to ${to} of ${incident.incident_id} was not made: ${(err as Error).message}`);
+      warn(incident, `a ${template} page to ${to} could not be made`);
+      throw err;
+    }
+    try {
+      await ctx.pager.send(page);
+    } catch (err) {
+      // The cap, or Pushover refusing it: the UI copy may still show; the rest of the flow goes on (onEvent logs a 4xx).
+      console.error(`door: page ${page.page_id} (${template}): ${(err as Error).name}: ${(err as Error).message.slice(0, 160)}`);
+      warn(incident, `page ${page.page_id} could not be sent`);
+    }
+    return page.page_id;
+  };
   return {
     build,
-    async send(incident, to, template, slots, link) {
-      const page = build(incident, to, template, slots, link);
-      try {
-        await ctx.pager.send(page);
-      } catch (err) {
-        // The cap, or Pushover refusing it: the UI copy may still show; the rest of the flow goes on (onEvent logs a 4xx).
-        console.error(`door: page ${page.page_id} (${template}): ${(err as Error).name}: ${(err as Error).message.slice(0, 160)}`);
-        ctx.emit("banner", { text: `page ${page.page_id} could not be sent`, level: "warn" }, audienceFor(incident.mode, incident.incident_id));
+    send,
+    async action(incident, to, template, slots, link, decision) {
+      if (!hasVerdictLinks(template)) return send(incident, to, template, slots, link);
+      const id = incident.incident_id;
+      const decisionId = nextDoorDecisionId(ctx.ops, id);
+      if (!decisionId) {
+        console.error(`door: incident ${id} has used its door decision ids; the ${template} page to ${to} is not sent`);
+        warn(incident, `the ${template} page to ${to} was not sent`);
+        return null;
       }
-      return page.page_id;
+      const pageId = await send(incident, to, template, slots, { ...link, decision_id: decisionId });
+      ctx.ops.putAsk({ decision_id: decisionId, incident_id: id, step: decision.step, to_role: to, page_id: pageId, verdict: null, decision });
+      ctx.timeline(incident, "ask_sent", { role: to, step: decision.step });
+      return pageId;
     },
   };
 }
@@ -260,20 +304,22 @@ export function createDoorApi(ctx: DoorContext) {
     return sent ? Math.min(86_400, Math.max(0, Math.round((ctx.now().getTime() - Date.parse(sent)) / 1000))) : 0;
   };
   /**
-   * An answer to an ASK or to one of the door's roster confirms (d-<id>-9NN, D36): the first answer wins; yes sends the
-   * ASK's action page; the desk learns the verdict (queued, so a desk outage never fails the answer).
+   * An answer to an ASK, to one of the door's roster confirms or to one of its action pages (both d-<id>-9NN, D36): the
+   * first answer wins; yes to an ASK sends its action page; the desk learns an ASK's verdict (queued, so a desk outage
+   * never fails the answer). A helper's answer to an action page is kept (ops.db, the timeline, the lessons) and ends
+   * there: the desk has no such decision.
    */
   const answer = async (incident: IncidentRow, decisionId: string, verdict: "yes" | "no", by: RoleId | null): Promise<Response> => {
-    if (isRosterConfirm(decisionId)) return (await onRosterConfirm(incident, decisionId, verdict, ctx.rosterDeps(incident))) === null ? fail(404, "not_found") : json(200, { ok: true });
+    if (isRosterConfirm(ctx.ops, decisionId)) return (await onRosterConfirm(incident, decisionId, verdict, ctx.rosterDeps(incident))) === null ? fail(404, "not_found") : json(200, { ok: true });
     const ask = ctx.ops.ask(decisionId);
     if (!ask || ask.incident_id !== incident.incident_id) return fail(404, "not_found");
     if (!ctx.ops.answerAsk(decisionId, verdict)) return fail(409, "busy");
-    const role = by ?? currentOnCall(ctx.ops, incident, familyFor(ctx.families, incident.mode)!)[0]!;
-    ctx.timeline(incident, "ask_answered", { role, step: ask.step, verdict });
+    ctx.timeline(incident, "ask_answered", { role: by ?? ask.to_role, step: ask.step, verdict });
+    if (isDoorDecision(decisionId)) return json(200, { ok: true });
     if (verdict === "yes" && ask.decision.on_yes) {
       const y = ask.decision.on_yes;
       const links = ask.decision.query_id ? { query_id: ask.decision.query_id } : {};
-      await Promise.allSettled(y.to.map((to) => pages.send(incident, to, y.template_id, y.slots, links)));
+      await Promise.allSettled(y.to.map((to) => pages.action(incident, to, y.template_id, y.slots, links, ask.decision)));
     }
     const body: BodiesByDirection["desk_in"]["verdict"] = { decision_id: ask.decision_id, step: ask.step, verdict, by, latency_s: latencyS(incident.incident_id, ask.page_id) };
     await ctx.courier.writeDesk("verdict", incident.incident_id, body);
@@ -301,8 +347,17 @@ export function createDoorApi(ctx: DoorContext) {
     return r.ok ? { incident_id: r.payload.i } : {};
   };
 
+  /** ledger_ok for /health: verified now, then again at most once per LEDGER_CHECK_MS, after the answer that found it stale. */
+  let ledgerOk = { ok: ledger().verifyChain().ok, at: Date.now(), checking: false };
+  const ledgerOkNow = (): boolean => {
+    if (!ledgerOk.checking && Date.now() - ledgerOk.at >= LEDGER_CHECK_MS) {
+      ledgerOk.checking = true;
+      setTimeout(() => (ledgerOk = { ok: ledger().verifyChain().ok, at: Date.now(), checking: false }), 0);
+    }
+    return ledgerOk.ok;
+  };
   on("GET", /^\/health$/, async () =>
-    json(200, { ok: true, role: "door", mode: ctx.cfg.mode, version: CONTRACTS_VERSION, uptime_s: Math.floor((ctx.now().getTime() - started) / 1000), ledger_ok: ledger().verifyChain().ok, backends: ctx.cfg.backends }),
+    json(200, { ok: true, role: "door", mode: ctx.cfg.mode, version: CONTRACTS_VERSION, uptime_s: Math.floor((ctx.now().getTime() - started) / 1000), ledger_ok: ledgerOkNow(), backends: ctx.cfg.backends }),
   );
 
   on("OPTIONS", /^\/api\/scan$/, async (req) => new Response(null, { status: 204, headers: corsFor(req) }));
@@ -384,14 +439,36 @@ export function createDoorApi(ctx: DoorContext) {
     return answer(s.row, body.decision_id, body.verdict, null);
   });
 
+  /** Seconds until an incident's max age (when a per-incident limit no longer matters). */
+  const untilMaxAgeS = (row: IncidentRow) => Math.min(86_400, Math.max(1, Math.ceil((Date.parse(row.opened_at) + row.max_age_s * 1000 - ctx.now().getTime()) / 1000)));
+  /** Fleet work a token may start: one per key at a time and `max` per incident (409 busy, 429 rate_limited). */
+  const running = new Set<string>();
+  const limit = (row: IncidentRow, key: string, max: number): Response | null => {
+    if (running.has(key)) return fail(409, "busy");
+    if (ctx.ops.nextSeq(`${key.split(":")[0]}:${row.incident_id}`) > max) return fail(429, "rate_limited", { retry_after_s: untilMaxAgeS(row) });
+    running.add(key);
+    return null;
+  };
+
+  /** A plan edit (demo + fake Box): 202 once queued; the courier writes it before any timeline event still waiting. */
   on("POST", /^\/api\/incidents\/([0-9]{4,6})\/edit$/, async (req, _url, [id]) => {
     const body = await bodyOf<{ token: string; edit_id: BodiesByDirection["glass_in"]["fake_edit"]["edit_id"] }>(req, "EditRequest");
     if (body instanceof Response) return body;
     const s = sessionIncident(body.token, id!, ["demo"]);
     if (s instanceof Response) return s;
     if (!MODE_RULES[s.row.mode].fake_edits || ctx.cfg.backends.box !== "fake" || !s.row.glass) return fail(503, "not_available");
-    await ctx.courier.writeGlass(s.row.incident_id, "fake_edit", { edit_id: body.edit_id });
-    return json(200, { ok: true });
+    if (s.row.state === "resolving") return fail(409, "busy"); // the glass reads nothing after its resolve
+    const key = `edit:${s.row.incident_id}`;
+    const refused = limit(s.row, key, MAX_EDITS);
+    if (refused) return refused;
+    void ctx.courier
+      .writeGlass(s.row.incident_id, "fake_edit", { edit_id: body.edit_id })
+      .catch((err: unknown) => {
+        console.error(`door: edit ${body.edit_id} of ${id}: ${(err as Error).message}`);
+        ctx.emit("banner", { text: `the ${body.edit_id} edit could not be written to the glass`, level: "warn" }, audienceFor(s.row.mode, s.row.incident_id));
+      })
+      .finally(() => running.delete(key));
+    return json(202, { ok: true });
   });
 
   let listed: { at: number; value: Promise<[SpriteInfo[], SpriteInfo | null]> } | null = null;
@@ -449,6 +526,9 @@ export function createDoorApi(ctx: DoorContext) {
     if (!sprite) return fail(503, "not_available");
     const boxConnection = s.row.mode === "demo" ? ctx.cfg.boxConnections.demo : ctx.cfg.boxConnections.binder;
     const audience = audienceFor(s.row.mode, s.row.incident_id);
+    const key = `proof:${s.row.incident_id}:${body.check}`;
+    const refused = limit(s.row, key, MAX_PROOFS);
+    if (refused) return refused;
     void runProof(ctx.fleet, { incident_id: s.row.incident_id, sprite, check: body.check, boxConnection, doorIsSprite: ctx.cfg.mode === "prod" })
       .then((result) => {
         ctx.emit("proof", { result }, audience);
@@ -458,7 +538,8 @@ export function createDoorApi(ctx: DoorContext) {
       .catch((err: unknown) => {
         console.error(`door: proof ${body.check} failed: ${(err as Error).message}`);
         ctx.emit("banner", { text: `proof ${body.check} could not run`, level: "warn" }, audience);
-      });
+      })
+      .finally(() => running.delete(key));
     return json(202, { ok: true });
   });
 
@@ -572,7 +653,7 @@ export function createDoorApi(ctx: DoorContext) {
     const p = tokenFor(body.token, ["incident", "demo"], id);
     if (p instanceof Response) return p;
     const row = ctx.ops.incident(id!);
-    if (!row || !isLive(row) || !row.glass) return fail(409, "busy");
+    if (!row || !isLive(row) || row.state === "resolving" || !row.glass) return fail(409, "busy");
     const n = ctx.ops.nextSeq(`question:${row.incident_id}`);
     if (n > MAX_QUESTIONS) return fail(429, "rate_limited", { retry_after_s: 0 });
     const q_id = `q${String(n).padStart(2, "0")}`;

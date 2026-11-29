@@ -2,8 +2,8 @@
  * The door (BUILD_SPEC §1, §5 W1): `bun run src/door/main.ts serve | selftest [--stub-glass] | label-links`.
  *
  * startDoor() wires the door: door.lock, ops.db, the HMAC key, the families, the Sprites fleet, the pager (W6), the
- * desk link (lease, I-34), the courier, the incident runtime (runtime.ts), the reaper, the keep-awake (bg-door) and
- * W4's startServer with this door's routes and viewer hook.
+ * desk link (lease, I-34), the courier, the incident runtime (runtime.ts, which picks up the live incidents of a door
+ * that restarted), the reaper, the keep-awake (bg-door) and W4's startServer with this door's routes and viewer hook.
  *   selftest     Setup B live check (M2): one demo glass in the org's one slot, its ER sheet, resolve, the 404.
  *   label-links  one signed /label/:token link per deck and labeler, for the person who hands them out.
  */
@@ -127,11 +127,11 @@ export async function startDoor(opts: StartDoorOptions = {}): Promise<DoorHandle
     deskRoot: desk.root,
     emit,
     now,
-    handlers: { onGlass: (i, e) => runtimeRef.r!.handlers.onGlass(i, e), onDesk: (e, i, d) => runtimeRef.r!.handlers.onDesk(e, i, d) },
+    handlers: { onGlass: (i, e) => runtimeRef.r!.handlers.onGlass(i, e), onDesk: (e, i, d) => runtimeRef.r!.handlers.onDesk(e, i, d), onPolled: (i) => runtimeRef.r!.handlers.onPolled?.(i) },
     onError: (where, err) => console.error(`courier ${where}: ${(err as Error).message}`),
   });
   Object.assign(ctx, { pins, pager, courier });
-  const reaperRef: { poke?: () => void } = {};
+  const reaperRef: { poke?: (delayMs?: number) => void } = {};
   const bundlePath = cfg.mode === "prod" ? PATHS.door.glassBundle : repoFile("dist/glass.js");
   const seedPath = cfg.mode === "prod" ? PATHS.door.fakeSeed : repoFile("demo/binder.seed.json");
   const runtime = createRuntime(ctx, {
@@ -139,12 +139,13 @@ export async function startDoor(opts: StartDoorOptions = {}): Promise<DoorHandle
     families,
     bundle: opts.bundle ?? (() => new Uint8Array(readFileSync(bundlePath))),
     fakeSeed: opts.fakeSeed ?? (() => new Uint8Array(readFileSync(seedPath))),
-    pokeReaper: () => reaperRef.poke?.(),
+    pokeReaper: (delayMs) => reaperRef.poke?.(delayMs),
     holdAwake: cfg.mode === "prod" ? () => heartbeat("bg-door") : undefined,
     shelfDir: opts.shelfDir !== undefined ? opts.shelfDir : cfg.mode === "prod" ? PATHS.door.shelf : null,
   });
   runtimeRef.r = runtime;
   attachRuntime(ctx, runtime);
+  runtime.resume();
   const api = createDoorApi(ctx);
   const server = startServer({ port: opts.port ?? cfg.port, extraRoutes: [api.handle], viewer: api.viewer });
   const stopCourier = courier.start();
@@ -171,6 +172,7 @@ export async function startDoor(opts: StartDoorOptions = {}): Promise<DoorHandle
       stopPager();
       await stopCourier.stop();
       await runtime.pending();
+      await courier.deskIdle();
       await link.stop();
       server.stop(true);
       ops.close();

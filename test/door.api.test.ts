@@ -271,7 +271,7 @@ describe("demos and session routes", () => {
     await s.fake.fleet.create(glass);
     transition(s.ops, id, "birthing", { glass });
     s.courier.attachGlass(id, glass);
-    expect((await s.call("POST", `/api/incidents/${id}/edit`, { token, edit_id: "ada_first_tonight" }))?.status).toBe(200);
+    expect((await s.call("POST", `/api/incidents/${id}/edit`, { token, edit_id: "ada_first_tonight" }))?.status).toBe(202);
   });
 });
 
@@ -359,6 +359,7 @@ describe("logistics, info cards and blind label decks", () => {
     expect(q?.body).toEqual({ query_id: "l-0333-001" });
     expect((await s.call("POST", "/api/logistics", { token: null, need: "parking", place: "hosp_02", live: true }))?.body).toMatchObject({ error: "rate_limited" });
     expect((await s.call("POST", "/api/logistics", { token: null, need: "parking", place: "pharm_01", live: false }))?.status).toBe(400);
+    await s.courier.deskIdle();
     const { items } = await createInbox({ fs: s.deskFs, dir: PATHS.desk.in, direction: "desk_in" }).poll();
     expect(items.map((i) => [i.kind, i.result.ok ? i.result.value.incident_id : "bad"])).toEqual([["logistics_query", null]]);
     s.ops.putAnswer(answer("l-0333-001"));
@@ -378,6 +379,7 @@ describe("logistics, info cards and blind label decks", () => {
     expect(JSON.stringify(view?.body)).not.toContain('"p"');
     expect((await s.call("GET", `/api/decks/deck-02?token=${token}`))?.status).toBe(404);
     expect((await s.call("POST", "/api/labels", { token, deck_id: "deck-01", labels: [{ item_id: "i-01-001", label: "yes" }] }))?.status).toBe(200);
+    await s.courier.deskIdle();
     const { items } = await createInbox({ fs: s.deskFs, dir: PATHS.desk.in, direction: "desk_in" }).poll();
     expect(items.map((i) => [i.kind, i.result.ok ? i.result.value.body : null])).toEqual([["labels", { deck_id: "deck-01", by: "child_a", labels: [{ item_id: "i-01-001", label: "yes" }] }]]);
   });
