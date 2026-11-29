@@ -5,10 +5,11 @@
  *   bun run src/desk/main.ts serve [--root <dir>] [same options]          (root: BG_DESK_ROOT or /home/sprite/bg-desk)
  *   bun run src/desk/main.ts audit [--root <dir>] [--canaries <file>]     (live Pinecone; writes <root>/reports/audit.json)
  *   bun run src/desk/main.ts prep  [--root <dir>] [--namespace demo] [--place <id>] [--kinds a,b] [--page <url>]…
- *                                  [--budget 0.05]   (live Apify + Pinecone, local Ollama for --page; reports/prep.json)
+ *                                  [--budget 0.05]   (live Apify + Pinecone, local Ollama for --page; reports/prep-<time>.json)
  *   bun run src/desk/main.ts tabletop [--root <dir>] [--namespace demo] [--n 200]   (Claude writes tabletop/scenarios.json)
  *   bun run src/desk/main.ts tabletop --judge [--scenarios <file>] [--jev …] [--record]   (Jev → decks/deck-1N.json)
  *   bun run src/desk/main.ts probe [--root <dir>] [--n 30]   (Claude with tools confined to the root → reports/probe.json)
+ *   bun run src/desk/main.ts metrics [--root <dir>]           (desk records → reports/metrics.json, V.metrics)
  *
  * Defaults: Jev and Link from backendsFromEnv() (Setup B: fixtures, off); Jev fixtures from BG_JEV_FIXTURES or
  * <root>/fixtures/jev; city memory and lessons from Pinecone unless --city off or BG_CITY=off; the ledger in
@@ -19,18 +20,20 @@
  * file in the demo directory of the repo checkout the command runs in (read at run time, so none of it is bundled).
  * A file dropped into <root>/audit/ is deleted once read.
  */
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { ledger } from "../core/ledger.ts";
 import { JEV_BACKENDS, PATHS, backendsFromEnv, type JevBackend } from "../shared/contracts.ts";
-import { AUDIT_REPORT, dropCanariesFile, pineconeAudit, readCanaries, runAudit } from "./audit.ts";
+import { AUDIT_REPORT, dropCanariesFile, pineconeAudit, readCanaries, runAudit, type AuditReport } from "./audit.ts";
 import { pineconeCity } from "./city.ts";
 import { deskConfigs, loadDeskConfig } from "./config.ts";
 import { createJev } from "./jev-backend.ts";
+import { DeskStore } from "./judgments.ts";
 import { pineconeLessons } from "./lessons.ts";
+import { deskMetrics } from "./metrics.ts";
 import { PLACE_KINDS, type PlaceKind } from "./places.ts";
-import { PREP_BUDGET_USD, runPrep } from "./prep.ts";
+import { PREP_BUDGET_USD, runPrep, type PrepReport } from "./prep.ts";
 import { openDesk, runDeskOnce, type DeskOptions } from "./runner.ts";
 import { apifyRuns, apifyStore } from "./sommelier.ts";
 import { runProbes } from "./probe.ts";
@@ -45,9 +48,7 @@ export { runDeskOnce } from "./runner.ts";
 const SERVE_POLL_MS = 500;
 const SERVE_ERROR_BACKOFF_MS = 2_000;
 const SERVE_STOP_GRACE_MS = 5_000;
-/** Commands of the full desk (BUILD_SPEC §5 W3) that this version does not have yet. */
-const NOT_BUILT = ["metrics"];
-const USAGE = "usage: desk once --root <dir> | serve [--root <dir>] | audit [--canaries <file>] | prep [--namespace <ns>] [--page <url>]\n";
+const USAGE = "usage: desk once --root <dir> | serve | audit [--canaries <file>] | prep [--page <url>] | tabletop [--judge] | probe [--n 30] | metrics   (each takes --root <dir>)\n";
 const PREP_KINDS: readonly PlaceKind[] = ["pharmacy", "parking", "hotel", "urgent_care"];
 
 type Values = {
@@ -89,8 +90,8 @@ async function main(argv: readonly string[]): Promise<number> {
     },
   });
   const cmd = positionals[0] ?? "";
-  if (!["once", "serve", "audit", "prep", "tabletop", "probe"].includes(cmd)) {
-    process.stderr.write(NOT_BUILT.includes(cmd) ? `desk: "${cmd}" is not built in this desk version\n` : USAGE);
+  if (!["once", "serve", "audit", "prep", "tabletop", "probe", "metrics"].includes(cmd)) {
+    process.stderr.write(USAGE);
     return 2;
   }
   if (cmd === "once" && !values.root) {
@@ -103,6 +104,7 @@ async function main(argv: readonly string[]): Promise<number> {
   if (cmd === "prep") return prep(root, values);
   if (cmd === "tabletop") return tabletop(root, values);
   if (cmd === "probe") return probe(root, values);
+  if (cmd === "metrics") return metrics(root);
   const opts = deskOptions(root, values);
   if (cmd === "once") {
     const r = await runDeskOnce(opts);
@@ -188,7 +190,7 @@ async function prep(root: string, v: Values): Promise<number> {
   });
   const dir = join(root, "reports");
   mkdirSync(dir, { recursive: true });
-  writeFileSync(join(dir, "prep.json"), `${JSON.stringify(report, null, 2)}\n`);
+  writeFileSync(join(dir, `prep-${report.generated_at.replace(/[-:]/g, "").slice(0, 15)}.json`), `${JSON.stringify(report, null, 2)}\n`);
   process.stdout.write(`${JSON.stringify(report)}\n`);
   return 0;
 }
@@ -220,6 +222,39 @@ async function probe(root: string, v: Values): Promise<number> {
   mkdirSync(join(root, "reports"), { recursive: true });
   writeFileSync(join(root, "reports", "probe.json"), `${JSON.stringify(report, null, 2)}\n`);
   process.stdout.write(`${JSON.stringify({ probes: report.probes.length, tool_calls: report.probes.reduce((t, p) => t + p.tool_calls, 0), model: report.model, cost_usd })}\n`);
+  return 0;
+}
+
+/** The desk's metric records from its own state and reports. Prints and writes reports/metrics.json. */
+async function metrics(root: string): Promise<number> {
+  const store = new DeskStore(join(root, "state", "desk.db"));
+  const jev = { ...store.jevSummary(), synthetic_calls: store.syntheticJevCalls() };
+  store.close();
+  const dir = join(root, "reports");
+  const read = <T>(name: string): T | null => {
+    try {
+      return JSON.parse(readFileSync(join(dir, name), "utf8")) as T;
+    } catch {
+      return null;
+    }
+  };
+  let names: string[] = [];
+  try {
+    names = readdirSync(dir).filter((n) => /^prep-.*\.json$/.test(n)).sort();
+  } catch {
+    names = [];
+  }
+  const report = deskMetrics({
+    jev,
+    lookups_ms: ledger().recent(5000, "memory").filter((r) => r.endpoint === "city lookup").map((r) => r.ms),
+    audit: read<AuditReport>(AUDIT_REPORT),
+    prep: names.flatMap((n) => read<PrepReport>(n) ?? []),
+    probes: read<{ probes?: unknown[] }>("probe.json")?.probes?.length ?? null,
+    now: new Date(),
+  });
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, "metrics.json"), `${JSON.stringify(report, null, 2)}\n`);
+  process.stdout.write(`${JSON.stringify(report)}\n`);
   return 0;
 }
 

@@ -254,6 +254,10 @@ export class DeskStore {
     const t = this.db.query("SELECT COALESCE(SUM(input_tokens), 0) AS tokens, COALESCE(SUM(cost_usd), 0) AS cost FROM jev_calls").get() as { tokens: number; cost: number };
     return { calls: ms.length, input_tokens: t.tokens, cost_usd: t.cost, p50_ms: nearestRank(ms, 0.5), p95_ms: nearestRank(ms, 0.95) };
   }
+  /** Jev calls answered by the fixtures backend (their numbers are never a measurement). */
+  syntheticJevCalls(): number {
+    return (this.db.query("SELECT COUNT(*) AS n FROM jev_calls WHERE synthetic = 1").get() as { n: number }).n;
+  }
   bump(name: string, by = 1): void {
     this.db.query("INSERT INTO counters (name, value) VALUES (?, ?) ON CONFLICT(name) DO UPDATE SET value = value + excluded.value").run(name, by);
   }

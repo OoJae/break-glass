@@ -445,8 +445,8 @@ describe("the desk CLI", () => {
     expect([line.processed.length, line.dropped.length, line.wrote.length]).toEqual([2, 1, 2]);
     expect(run(["once"]).exitCode).toBe(2);
     expect(run([]).exitCode).toBe(2);
-    const metrics = run(["metrics"]);
-    expect([metrics.exitCode, metrics.stderr.toString()]).toEqual([2, 'desk: "metrics" is not built in this desk version\n']);
+    const unknown = run(["teleport"]);
+    expect([unknown.exitCode, unknown.stderr.toString().startsWith("usage: desk once --root <dir>")]).toEqual([2, true]);
     expect(run(["once", "--root", root, "--jev", "psychic"]).exitCode).toBe(1);
     rmSync(dirname(root), { recursive: true, force: true });
   });
