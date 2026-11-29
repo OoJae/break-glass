@@ -43,8 +43,8 @@ export interface RosterRow {
   incident_id: string;
   on_call: RoleId[];
   plan_version: number;
-  /** A model proposal waiting for roster_confirm (adopted only on yes), or null. */
-  pending: { on_call: RoleId[]; plan_version: number; edited_by: RoleId | null } | null;
+  /** A model proposal waiting for roster_confirm (adopted only on yes), or null. confirm_id is the verdict token's d. */
+  pending: { on_call: RoleId[]; plan_version: number; edited_by: RoleId | null; confirm_id: string } | null;
 }
 
 export interface Ops extends PinStore {

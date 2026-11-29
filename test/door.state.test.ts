@@ -41,8 +41,9 @@ describe("ops.db", () => {
     expect(ops.answerAsk("d-1207-001", "no")).toBe(false);
     expect(ops.ask("d-1207-001")?.verdict).toBe("yes");
     expect(ops.openAsks("1207")).toEqual([]);
-    ops.putRoster({ incident_id: "1207", on_call: ["child_b", "child_a"], plan_version: 5, pending: { on_call: ["child_a", "child_b"], plan_version: 6, edited_by: "child_a" } });
-    expect(ops.roster("1207")).toEqual({ incident_id: "1207", on_call: ["child_b", "child_a"], plan_version: 5, pending: { on_call: ["child_a", "child_b"], plan_version: 6, edited_by: "child_a" } });
+    const pending = { on_call: ["child_a", "child_b"] as const, plan_version: 6, edited_by: "child_a" as const, confirm_id: "d-1207-901" };
+    ops.putRoster({ incident_id: "1207", on_call: ["child_b", "child_a"], plan_version: 5, pending: { ...pending, on_call: [...pending.on_call] } });
+    expect(ops.roster("1207")).toEqual({ incident_id: "1207", on_call: ["child_b", "child_a"], plan_version: 5, pending: { ...pending, on_call: ["child_a", "child_b"] } });
   });
 });
 
