@@ -186,3 +186,11 @@ failed because another builder had just taken the slot, and the release after th
 builder's lock, owner file unread. I re-created the lock at 10:53:58 with a note; it was released at about 10:54 and
 W7 took it at 10:54:15. `sprite list` showed no glass at 10:53:42, 10:53:59 or after. The fix: take the lock with a
 script that releases it only from a trap set after its own mkdir succeeds (`soak` already does this in code).
+
+## verify-access and status, live (10:56–10:58 UTC)
+
+- `verify-access --incident 800642 --dev --ledger <the soak door's ledger>`: 3 access rows (the laptop door's status 0
+  before and after, the glass's `404 no box connection configured` during), `window: NOT refused → 200 → refused`,
+  `glass: gone`, exit 1. That is the true reading until Box is connected: I-1 needs the glass's 200.
+- `status` (2.0 s) listed bg-door, hg-dev and W7's demo glass, then `service door on bg-door: running pid 623, hardened`
+  and `service bg-desk on hg-dev: running pid 32264, hardened`, read through W1's `serviceStatus`.
