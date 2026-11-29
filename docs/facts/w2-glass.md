@@ -86,6 +86,7 @@ Laptop, Bun 1.4.5, fetch replaced by an emulator of the connector (no network), 
 | Stall | Before this round (verifier's probe) | Now |
 |---|---|---|
 | The body of `medical/dad.md` never ends | still `mounting` after 16 s, nothing in out/ | `failed/box_unreachable` at 10.0 s |
+| The same with real Bun fetch (a local `Bun.serve` that sends headers and 10 bytes, then nothing; the verifier's `real-fetch-stall.ts`) | `readText` still pending after 330 s | rejected after 10,011 ms: "the download did not finish within 10 s" |
 | users/me never answers | after 16 s only `status:er_sheet` | er_sheet, needs, then roster at 10.7 s (agent id unknown) |
 | A download's headers never come | 4 attempts × 110 s | 2 attempts, 10.7 s (verifier's probe) |
 | One binder re-poll's listing never answers | the in/ loop froze: no event file, no resolve | the event file is written and resolve starts at once (the probe's count of writes outside the window then waits out its own 30 s deadline, because that probe stalls every listing) |
