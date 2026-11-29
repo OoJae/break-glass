@@ -32,6 +32,9 @@ export const MEMORY_NEEDS: Readonly<Partial<Record<NeedKind, { kind: string; que
   hotel_near: { kind: "hotel", query: "hotel within walking distance of the hospital" },
   pet_boarding: { kind: "pet_boarding", query: "overnight pet boarding with late drop-off" },
   urgent_care: { kind: "urgent_care", query: "urgent care open late tonight" },
+  grocery_24h: { kind: "grocery", query: "grocery store open all night" },
+  gas_station_24h: { kind: "gas_station", query: "gas station open 24 hours" },
+  laundromat: { kind: "laundromat", query: "laundromat open late" },
   visiting_hours: { kind: "visiting_hours", query: "hospital visiting hours for family" },
   cafeteria_hours: { kind: "cafeteria_hours", query: "hospital cafeteria hours" },
 };

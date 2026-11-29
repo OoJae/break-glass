@@ -6,7 +6,9 @@
 import { describe, expect, test } from "bun:test";
 import { RUN_CEILING_USD, startRun } from "../src/partners/apify.ts";
 import { hoursFromStruct, openAt } from "../src/desk/hours.ts";
-import { parseDayHours, placeRecord, weekHours, type RunMeta } from "../src/desk/places.ts";
+import { MEMORY_NEEDS } from "../src/desk/city.ts";
+import { LIVE_KINDS } from "../src/desk/live.ts";
+import { PLACE_KINDS, parseDayHours, placeRecord, weekHours, type RunMeta } from "../src/desk/places.ts";
 import { keepRelevant, runPrep } from "../src/desk/prep.ts";
 import { M7_NEEDS, RUN_CAP_USD, chooseActor, estimateUsd, evaluateArms, runWithFallback, scoreCard, sommelierCandidates } from "../src/desk/sommelier.ts";
 import { readPageFacts, timesIn, verifiedFact, type ReaderPort } from "../src/desk/webreader.ts";
@@ -79,6 +81,17 @@ describe("the feasibility gate and the score", () => {
     expect([out.card.actor, out.items.length]).toEqual(["compass/google-maps-extractor", 1]);
     const none = runs({}, new Set(["scraperlink", "compass"]));
     await expect(runWithFallback(none, c, "places", { query: "x", lat: 0, lng: 0, radiusKm: 1, startUrls: [] })).rejects.toThrow(/no places Actor answered/);
+  });
+});
+
+describe("needs, kinds and memory agree", () => {
+  test("every need a live run can answer fills the record kind city memory searches for it", () => {
+    for (const [need, kind] of Object.entries(LIVE_KINDS)) {
+      expect(MEMORY_NEEDS[need as keyof typeof MEMORY_NEEDS]?.kind).toBe(kind!);
+      expect(Object.hasOwn(PLACE_KINDS, kind!)).toBe(true);
+    }
+    // Every places need M7 scores can also be answered live.
+    for (const n of M7_NEEDS.filter((x) => x.cls === "places")) expect(Object.hasOwn(LIVE_KINDS, n.need)).toBe(true);
   });
 });
 

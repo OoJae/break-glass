@@ -26,12 +26,15 @@ export const PLACE_KINDS = {
   hotel: { query: "hotel", category: /hotel|inn|lodging|suites/i },
   urgent_care: { query: "urgent care", category: /urgent care|walk-in clinic|medical clinic/i },
   pet_boarding: { query: "pet boarding", category: /pet (boarding|hotel|sitter)|kennel|dog (boarding|day care)/i },
+  grocery: { query: "grocery store", category: /grocery|supermarket|food market/i },
+  gas_station: { query: "gas station", category: /gas station|fuel/i },
+  laundromat: { query: "laundromat", category: /laundromat|laundry/i },
 } as const;
 export type PlaceKind = keyof typeof PLACE_KINDS;
 
 /** Validity of a record (design choices, not measurements: spike-city.md §1). */
 export const VALID_DAYS = 30;
-const HALF_LIFE_DAYS: Readonly<Record<PlaceKind, number>> = { pharmacy: 90, parking: 30, hotel: 30, urgent_care: 60, pet_boarding: 90 };
+const HALF_LIFE_DAYS: Readonly<Record<PlaceKind, number>> = { pharmacy: 90, parking: 30, hotel: 30, urgent_care: 60, pet_boarding: 90, grocery: 60, gas_station: 60, laundromat: 90 };
 const DAY_NAMES = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"] as const;
 
 /** One day's hours text → minute spans; [] = closed; null = not understood (that day stays unknown). */

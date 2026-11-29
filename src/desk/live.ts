@@ -16,7 +16,16 @@ import { chooseActor, runWithFallback, sommelierCandidates, type RunPort, type S
 
 export const LIVE_MIN_INTERVAL_MS = 10 * 60_000;
 /** Needs a places run can answer live, and the record kind each one fills. */
-export const LIVE_KINDS: Readonly<Partial<Record<NeedKind, PlaceKind>>> = { pharmacy_24h: "pharmacy", parking: "parking", hotel_near: "hotel", urgent_care: "urgent_care", pet_boarding: "pet_boarding" };
+export const LIVE_KINDS: Readonly<Partial<Record<NeedKind, PlaceKind>>> = {
+  pharmacy_24h: "pharmacy",
+  parking: "parking",
+  hotel_near: "hotel",
+  urgent_care: "urgent_care",
+  pet_boarding: "pet_boarding",
+  grocery_24h: "grocery",
+  gas_station_24h: "gas_station",
+  laundromat: "laundromat",
+};
 
 export interface LivePort {
   store: StorePort;
