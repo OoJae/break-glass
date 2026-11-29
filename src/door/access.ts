@@ -12,8 +12,7 @@
  * anonymous viewer of /events or /api/ledger when a family's emergency starts and ends. The probe is not told the
  * incident's mode, and the row is about bg-door, which the Fleet also keeps under data.family.
  */
-import { fetchWithRetry, GATEWAY_ROOT } from "../core/gateway.ts";
-import { ledger } from "../core/ledger.ts";
+import { callUrl, GATEWAY_ROOT, GatewayError } from "../core/gateway.ts";
 import { displayText, FIXED_COMMANDS, validateApi, type AccessRow, type Fleet, type Side } from "../shared/contracts.ts";
 
 /** AccessRow.body for the laptop door. */
@@ -79,20 +78,18 @@ function nameFromJson(text: string): string | null {
 }
 
 /**
- * The door's own GET to the gateway, sent once, and its one ledger row under data.family whatever the outcome (see the
- * header). callUrl() would record a refused or failed call with no data, which a public route serves, so the row is
- * written here. Every HTTP answer is the probe's result (403 before and after, 200 during); no answer throws.
+ * The door's own GET to the gateway, sent once through callUrl(). Its `data` names the scope without the response, so
+ * every row of the call stays under data.family whatever the answer (see the header): a refused or unanswered call
+ * keeps it too (src/core/gateway.ts scopeOf). Every HTTP answer is the probe's result (403 before and after, 200
+ * during); no answer throws.
  */
 async function doorGatewayGet(url: string, ctx: AccessCtx): Promise<{ status: number; text: string }> {
-  const base = { kind: "call", actor: "door", provider: "box", endpoint: DOOR_PROBE_ENDPOINT, data: { family: { probe: "box_access", caller: "door", incident_id: ctx.incident_id, phase: ctx.phase } } } as const;
-  const t0 = performance.now();
+  const scoped = { family: { probe: "box_access", caller: "door", incident_id: ctx.incident_id, phase: ctx.phase } };
   try {
-    const res = await fetchWithRetry(url, { method: "GET" }, { retries: 0, timeoutMs: GATEWAY_TIMEOUT_MS, retryNetwork: false });
-    const text = await res.text();
-    ledger().record({ ...base, status: res.status, ms: performance.now() - t0, bytesIn: Buffer.byteLength(text), summary: `access probe → ${res.status}` });
-    return { status: res.status, text };
+    const r = await callUrl<unknown>("box", url, { method: "GET", retries: 0, timeoutMs: GATEWAY_TIMEOUT_MS, actor: "door", label: "access probe", data: () => scoped });
+    return { status: r.status, text: typeof r.data === "string" ? r.data : JSON.stringify(r.data) };
   } catch (e) {
-    ledger().record({ ...base, status: 0, ms: performance.now() - t0, summary: `access probe failed: ${e instanceof Error ? e.message : String(e)}`.slice(0, 240) });
+    if (e instanceof GatewayError && e.status !== 0) return { status: e.status, text: e.body ?? e.message };
     throw e;
   }
 }
