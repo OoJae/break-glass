@@ -198,13 +198,13 @@ async function waitFor<T>(what: string, ms: number, probe: () => Promise<T | nul
  * Setup B live check (M2): a laptop door births one demo glass in the org's one slot, waits for its ER sheet, resolves
  * it and checks the 404. Its own door home and a local desk by default, so it never touches ~/.bg/door or hg-dev's desk.
  */
-export async function selftest(o: { stub: boolean; env?: Record<string, string | undefined> }): Promise<number> {
+export async function selftest(o: { bundle: Uint8Array; fakeSeed?: Uint8Array; env?: Record<string, string | undefined> }): Promise<number> {
   const base = o.env ?? process.env;
-  if ((base.BG_MODE ?? "dev") !== "dev") throw new Error("selftest runs on the laptop door only (BG_MODE=dev)");
+  if ((base.BG_MODE ?? "dev") !== "dev") throw new Error("selftest runs with dev ids only (BG_MODE=dev)");
   const tmp = mkdtempSync(join(tmpdir(), "bg-selftest-"));
   const env = { ...base, BG_MODE: "dev", BG_DOOR_HOME: base.BG_DOOR_HOME ?? join(tmp, "home"), BG_DESK: base.BG_DESK ?? `local:${join(tmp, "desk")}`, BG_FAMILY: base.BG_FAMILY ?? "" };
-  const bundle = o.stub ? await stubGlassBundle() : new Uint8Array(readFileSync(repoFile("dist/glass.js")));
-  const door = await startDoor({ env, port: 0, bundle: () => bundle });
+  const seed = o.fakeSeed;
+  const door = await startDoor({ env, port: 0, bundle: () => o.bundle, ...(seed ? { fakeSeed: () => seed } : {}) });
   const fleet = createFleet(transportFromEnv(env), "door", { mode: "dev" });
   try {
     const pin = loadFamilies(doorConfigFromEnv(env)).demo.auth.demo_pin!;
@@ -263,7 +263,8 @@ if (import.meta.main) {
     process.on("SIGINT", quit);
     process.on("SIGTERM", quit);
   } else if (cmd === "selftest") {
-    process.exit(await selftest({ stub: rest.includes("--stub-glass") }));
+    const bundle = rest.includes("--stub-glass") ? await stubGlassBundle() : new Uint8Array(readFileSync(repoFile("dist/glass.js")));
+    process.exit(await selftest({ bundle }));
   } else if (cmd === "label-links") {
     const deck = flagValues(rest, "deck")[0];
     const links = labelLinks({ deck, roles: flagValues(rest, "role") as RoleId[] });
