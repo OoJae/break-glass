@@ -30,14 +30,14 @@ export interface LiveResult {
 }
 
 /** null when the need has no live recipe (page facts come from the prep). Throws when no Actor answered. */
-export async function liveAnswer(port: LivePort, q: LogisticsQuery, place: Place, namespace: string, now: Date): Promise<LiveResult | null> {
+export async function liveAnswer(port: LivePort, q: LogisticsQuery, place: Place, namespace: string, tz: string, now: Date): Promise<LiveResult | null> {
   const kind = LIVE_KINDS[q.need];
   if (!kind || place.lat === null || place.lon === null) return null;
   const t0 = performance.now();
   const spec = PLACE_KINDS[kind];
   const choice = await chooseActor(port.store, "places", `${spec.query} near a hospital open tonight`, `google maps ${kind.replace("_", " ")}`);
   const r = await runWithFallback(port.runs, choice, "places", { query: spec.query, lat: place.lat, lng: place.lon, radiusKm: PREP_RADIUS_KM, startUrls: [] });
-  const meta = { runId: r.run.id, datasetId: r.run.defaultDatasetId, actorId: r.card.actor, query: spec.query, fetchedAt: now };
+  const meta = { runId: r.run.id, datasetId: r.run.defaultDatasetId, actorId: r.card.actor, query: spec.query, fetchedAt: now, tz };
   const records = r.items.flatMap((it) => {
     const v = placeRecord(it, kind, place, meta);
     return v.ok ? [v.record] : [];

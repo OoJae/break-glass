@@ -446,16 +446,17 @@ async function lookupAnswer(ctx: Ctx, q: LogisticsQuery, namespace: string | nul
 
 /** A live answer when memory has none (at most one live run per LIVE_MIN_INTERVAL_MS); null when not possible. */
 async function askLive(ctx: Ctx, q: LogisticsQuery, namespace: string): Promise<LogisticsAnswer | null> {
-  const place = ctx.configs(namespace)?.places.find((p) => p.id === q.place);
+  const config = ctx.configs(namespace);
+  const place = config?.places.find((p) => p.id === q.place);
   const nowMs = ctx.now().getTime();
   const last = ctx.store.lastLiveRunMs();
-  if (!ctx.live || !place) return null;
+  if (!ctx.live || !config || !place) return null;
   if (last !== null && nowMs - last < LIVE_MIN_INTERVAL_MS) {
     log("system", `logistics ${q.query_id}: a live run went ${Math.round((nowMs - last) / 1000)} s ago; next one in ${Math.ceil((LIVE_MIN_INTERVAL_MS - (nowMs - last)) / 1000)} s`, { query_id: q.query_id });
     return null;
   }
   try {
-    const r = await liveAnswer(ctx.live, q, place, namespace, ctx.now());
+    const r = await liveAnswer(ctx.live, q, place, namespace, config.tz, ctx.now());
     if (!r) return null;
     for (const id of r.run_ids) ctx.store.putLiveRun(id, nowMs, id === r.run_ids.at(-1) ? r.answer.cost_usd : 0);
     ctx.store.bump("apify_runs", r.run_ids.length);

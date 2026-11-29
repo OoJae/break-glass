@@ -143,7 +143,6 @@ export interface Choice {
   favourite: Card | null;
   /** The Actor that runs: the best feasible card with an input recipe for this class. */
   chosen: Card | null;
-  store_calls: number;
 }
 
 /** Search by the need phrase and the tool query, expand to the top developers' other Actors, read details, score. */
@@ -153,19 +152,16 @@ export async function chooseActor(store: StorePort, cls: NeedClass, needPhrase: 
   const [raw, tool] = await Promise.all([store.search({ search: needPhrase }), store.search({ search: toolQuery })]);
   add(raw);
   add(tool);
-  let calls = 2;
   // A developer's other Actors: text search never ranks some of them (compass/google-maps-extractor, MEASURED).
   const devs = [...new Set(tool.slice(0, 3).map((c) => c.fullName.split("/")[0]!))];
   for (const cs of await Promise.all(devs.map((username) => store.search({ username })))) add(cs);
-  calls += devs.length;
   const prelim = [...pool.values()].map((c) => ({ c, s: scoreCard(c, { minimalMaxTotalChargeUsd: null, defaultMemoryMbytes: null, isDeprecated: false }, cls, capUsd).score })).sort((a, b) => b.s - a.s);
   const top = [...new Set([...(tool[0] ? [tool[0]] : []), ...prelim.slice(0, 6).map((x) => x.c)])];
   const details = await Promise.all(top.map((c) => store.details(c.fullName)));
-  calls += top.length;
   const scored = top.map((c, i) => scoreCard(c, details[i] ?? null, cls, capUsd));
   const cards = [...scored].sort((a, b) => Number(b.feasible) - Number(a.feasible) || b.score - a.score);
   const favourite = tool[0] ? (scored.find((c) => c.actor === tool[0]!.fullName) ?? null) : null;
-  return { cards, favourite, chosen: cards.find((c) => c.feasible && c.has_recipe) ?? null, store_calls: calls };
+  return { cards, favourite, chosen: cards.find((c) => c.feasible && c.has_recipe) ?? null };
 }
 
 /** The sommelier card on a logistics_answer: up to 3 candidates, each with its score, feasibility and one plain note. */
@@ -242,8 +238,6 @@ export async function runWithFallback(runs: RunPort, choice: Choice, cls: NeedCl
   throw Object.assign(new Error(`no ${cls} Actor answered (${attempts.map((a) => `${a.actor} ${a.status}`).join("; ") || "none feasible"})`), { attempts });
 }
 
-const clamp01 = (x: number) => Math.min(1, Math.max(0, x));
-const r3 = (x: number) => Math.round(x * 1000) / 1000;
 
 // ---------------------------------------------------------------------------------------------
 // M7, shrunk: three arms over about ten needs, scored by code from keyless Store reads (no run, no cost)
@@ -302,3 +296,6 @@ export async function evaluateArms(store: StorePort, needs: readonly ArmNeed[] =
   }
   return rows;
 }
+
+const clamp01 = (x: number) => Math.min(1, Math.max(0, x));
+const r3 = (x: number) => Math.round(x * 1000) / 1000;

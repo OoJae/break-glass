@@ -193,6 +193,7 @@ async function prep(root: string, v: Values): Promise<number> {
   const report = await runPrep({
     place,
     namespace,
+    tz: config.tz,
     placeName: place.name.replace(/ ER$/, " Hospital"),
     kinds,
     pageUrls: v.page ?? [],

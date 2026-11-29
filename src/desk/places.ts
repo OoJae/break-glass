@@ -95,6 +95,8 @@ export interface RunMeta {
   actorId: string;
   query: string;
   fetchedAt: Date;
+  /** The family's time zone (DeskConfig.tz), for items that carry none of their own. */
+  tz: string;
 }
 export type Verdict = { ok: true; record: PineconeRecord } | { ok: false; reason: string };
 
@@ -115,7 +117,7 @@ export function placeRecord(it: Item, kind: PlaceKind, place: Place, meta: RunMe
   const rating = num(it.totalScore) ?? num(it.rating);
   const reviews = num(it.reviewsCount) ?? 0;
   if (rating === undefined && reviews === 0) return { ok: false, reason: "no rating or reviews" };
-  const tz = str(it.timezone) ?? str(it.timeZone) ?? "America/Chicago";
+  const tz = str(it.timezone) ?? str(it.timeZone) ?? meta.tz;
   const hours = weekHours(Array.isArray(it.openingHoursDetailed) && it.openingHoursDetailed.length ? it.openingHoursDetailed : it.openingHours, tz);
   if (!hours || hours.daysKnown.length === 0) return { ok: false, reason: "no hours that parse" };
   const counterSrc = Object.entries((it.serviceHours ?? {}) as Item).find(([svc]) => /pharmac/i.test(svc))?.[1];

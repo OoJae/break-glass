@@ -10,7 +10,7 @@
 import { localChat } from "../partners/ollama.ts";
 import type { PineconeRecord } from "../partners/pinecone.ts";
 import type { Place } from "../shared/contracts.ts";
-import { hoursStruct, type RunMeta } from "./places.ts";
+import { VALID_DAYS, hoursStruct, type RunMeta } from "./places.ts";
 
 export const PAGE_FACTS = ["cafeteria_hours", "visiting_hours"] as const;
 export type PageFactNeed = (typeof PAGE_FACTS)[number];
@@ -88,8 +88,8 @@ export function verifiedFact(need: PageFactNeed, raw: unknown, page: { url: stri
 
 /** A verified page fact → a city record of kind `need` at the family's place (every day the same hours). */
 export function pageFactRecord(f: PageFact, place: Place, name: string, meta: RunMeta): PineconeRecord {
-  const tz = "America/Chicago";
-  const validTo = new Date(meta.fetchedAt.getTime() + 30 * 86_400_000);
+  const tz = meta.tz;
+  const validTo = new Date(meta.fetchedAt.getTime() + VALID_DAYS * 86_400_000);
   const hours = { tz, daysKnown: [0, 1, 2, 3, 4, 5, 6], periods: [0, 1, 2, 3, 4, 5, 6].map((d) => [d, f.open, f.close] as [number, number, number]) };
   const label = f.need === "visiting_hours" ? "visiting hours" : "cafeteria hours";
   return {

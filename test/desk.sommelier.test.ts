@@ -18,7 +18,7 @@ import { DEMO_CONFIG } from "./fixtures/desk/samples.ts";
 const HOSP = DEMO_CONFIG.places[0]!;
 const SUN_0207 = new Date("2026-11-29T08:07:00Z");
 
-const META: RunMeta = { runId: "Gtn8zrRZ17VbvVcje", datasetId: "yyZsbeZT5GNOI2QiT", actorId: "scraperlink/google-maps-scraper", query: "24 hour pharmacy", fetchedAt: new Date("2026-11-29T10:00:00Z") };
+const META: RunMeta = { runId: "Gtn8zrRZ17VbvVcje", datasetId: "yyZsbeZT5GNOI2QiT", actorId: "scraperlink/google-maps-scraper", query: "24 hour pharmacy", fetchedAt: new Date("2026-11-29T10:00:00Z"), tz: "America/Chicago" };
 
 describe("the feasibility gate and the score", () => {
   test("the Store favourite whose minimum cap is above ours is refused; the next feasible Actor with a recipe is chosen", async () => {
@@ -178,6 +178,7 @@ describe("the prep", () => {
     const report = await runPrep({
       place: HOSP,
       namespace: "demo",
+      tz: "America/Chicago",
       placeName: "Example Hospital",
       kinds: ["pharmacy"],
       pageUrls: ["https://www.example-hospital.org/visitors"],
@@ -203,6 +204,6 @@ describe("the prep", () => {
       ["bg-city-sparse", "demo", 2],
     ]);
     expect([slept, r.settled.length, report.cost_usd, report.records]).toEqual([[15_000], 2, 0.0061, 2]);
-    await expect(runPrep({ place: HOSP, namespace: "spike-live", placeName: "x", kinds: [], pageUrls: [], store: store(), runs: r, reader: null, jev: null })).rejects.toThrow(/namespace/);
+    await expect(runPrep({ place: HOSP, namespace: "spike-live", tz: "America/Chicago", placeName: "x", kinds: [], pageUrls: [], store: store(), runs: r, reader: null, jev: null })).rejects.toThrow(/namespace/);
   });
 });

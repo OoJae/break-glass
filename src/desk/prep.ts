@@ -26,6 +26,8 @@ export const SETTLE_AFTER_MS = 15_000;
 export interface PrepOptions {
   place: Place;
   namespace: string;
+  /** The family's time zone (DeskConfig.tz). */
+  tz: string;
   /** Plain name for page-fact records ("Northwestern Memorial Hospital"). */
   placeName: string;
   kinds: readonly PlaceKind[];
@@ -88,7 +90,7 @@ export async function runPrep(o: PrepOptions): Promise<PrepReport> {
       const r = await runWithFallback(o.runs, choice, "places", { ...geo, query: spec.query }, cap);
       for (const a of r.attempts) if (a.run_id) started.push({ run_id: a.run_id, actor: a.actor });
       Object.assign(step, { attempts: r.attempts, run_ms: r.ms, items: r.items.length });
-      const meta: RunMeta = { runId: r.run.id, datasetId: r.run.defaultDatasetId, actorId: r.card.actor, query: spec.query, fetchedAt: now() };
+      const meta: RunMeta = { runId: r.run.id, datasetId: r.run.defaultDatasetId, actorId: r.card.actor, query: spec.query, fetchedAt: now(), tz: o.tz };
       const valid: PineconeRecord[] = [];
       for (const it of r.items) {
         const v = placeRecord(it, kind, o.place, meta);
@@ -117,7 +119,7 @@ export async function runPrep(o: PrepOptions): Promise<PrepReport> {
       Object.assign(step, { attempts: r.attempts, run_ms: r.ms, items: r.items.length });
       const pages = r.items.flatMap((it) => (typeof it.url === "string" && it.url.startsWith("https://") && typeof (it.markdown ?? it.text) === "string" ? [{ url: it.url, text: String(it.markdown ?? it.text) }] : []));
       const facts = await readPageFacts(pages, o.reader);
-      const meta: RunMeta = { runId: r.run.id, datasetId: r.run.defaultDatasetId, actorId: r.card.actor, query: "hospital pages", fetchedAt: now() };
+      const meta: RunMeta = { runId: r.run.id, datasetId: r.run.defaultDatasetId, actorId: r.card.actor, query: "hospital pages", fetchedAt: now(), tz: o.tz };
       for (const f of facts) records.push(pageFactRecord(f, o.place, o.placeName, meta));
       step.kept = facts.length;
     } catch (err) {
