@@ -6,8 +6,14 @@
  *                on the laptop: status 0, "laptop: not a Sprite" (the laptop has no Sprite identity at the gateway)
  *
  * Shared by the door (W1 calls it at each phase) and the CLI (`./break-glass access`). Never imports Box code (I-7).
+ *
+ * The door's own call is metered in its ledger like every gateway call, but the row always goes under data.family
+ * (I-27): the probe runs at the PIN and at Resolve of every incident, real and drill too, so a public row would show an
+ * anonymous viewer of /events or /api/ledger when a family's emergency starts and ends. The probe is not told the
+ * incident's mode, and the row is about bg-door, which the Fleet also keeps under data.family.
  */
-import { callUrl, GATEWAY_ROOT, GatewayError } from "../core/gateway.ts";
+import { fetchWithRetry, GATEWAY_ROOT } from "../core/gateway.ts";
+import { ledger } from "../core/ledger.ts";
 import { displayText, FIXED_COMMANDS, validateApi, type AccessRow, type Fleet, type Side } from "../shared/contracts.ts";
 
 /** AccessRow.body for the laptop door. */
@@ -33,12 +39,17 @@ export interface ProbeDeps {
   now?: () => Date;
   /** The door's own GET to the Box gateway (tests replace it). */
   gatewayGet?: (url: string) => Promise<{ status: number; text: string }>;
+  /** The gateway's root for the door's own GET (default GATEWAY_ROOT; tests point it at a local fake gateway). */
+  gatewayRoot?: string;
 }
 
 /** The Box gateway URL box_access calls, for a connection id. */
-export function boxMeUrl(connection: string): string {
-  return `${GATEWAY_ROOT}/box/${connection}/2.0/users/me`;
+export function boxMeUrl(connection: string, root: string = GATEWAY_ROOT): string {
+  return `${root}/box/${connection}/2.0/users/me`;
 }
+
+/** The ledger endpoint of the door's probe: the path after /v1/gateway/box/<connection>, as callUrl records it. */
+export const DOOR_PROBE_ENDPOINT = "/2.0/users/me";
 
 /**
  * Read box_access output: "status=<code>", then the Box user's name (`"name":"…"`, on 200) or the gateway's error body.
@@ -67,12 +78,21 @@ function nameFromJson(text: string): string | null {
   }
 }
 
-async function defaultGatewayGet(url: string): Promise<{ status: number; text: string }> {
+/**
+ * The door's own GET to the gateway, sent once, and its one ledger row under data.family whatever the outcome (see the
+ * header). callUrl() would record a refused or failed call with no data, which a public route serves, so the row is
+ * written here. Every HTTP answer is the probe's result (403 before and after, 200 during); no answer throws.
+ */
+async function doorGatewayGet(url: string, ctx: AccessCtx): Promise<{ status: number; text: string }> {
+  const base = { kind: "call", actor: "door", provider: "box", endpoint: DOOR_PROBE_ENDPOINT, data: { family: { probe: "box_access", caller: "door", incident_id: ctx.incident_id, phase: ctx.phase } } } as const;
+  const t0 = performance.now();
   try {
-    const r = await callUrl<unknown>("box", url, { method: "GET", retries: 0, timeoutMs: GATEWAY_TIMEOUT_MS, actor: "door", label: "access probe" });
-    return { status: r.status, text: typeof r.data === "string" ? r.data : JSON.stringify(r.data) };
+    const res = await fetchWithRetry(url, { method: "GET" }, { retries: 0, timeoutMs: GATEWAY_TIMEOUT_MS, retryNetwork: false });
+    const text = await res.text();
+    ledger().record({ ...base, status: res.status, ms: performance.now() - t0, bytesIn: Buffer.byteLength(text), summary: `access probe → ${res.status}` });
+    return { status: res.status, text };
   } catch (e) {
-    if (e instanceof GatewayError) return { status: e.status, text: e.body ?? e.message };
+    ledger().record({ ...base, status: 0, ms: performance.now() - t0, summary: `access probe failed: ${e instanceof Error ? e.message : String(e)}`.slice(0, 240) });
     throw e;
   }
 }
@@ -87,10 +107,10 @@ async function probeFromSprite(fleet: Fleet, sprite: string, connection: string)
   }
 }
 
-async function probeFromDoor(connection: string, get: NonNullable<ProbeDeps["gatewayGet"]>): Promise<{ status: number; body: string }> {
+async function probeFromDoor(url: string, get: NonNullable<ProbeDeps["gatewayGet"]>): Promise<{ status: number; body: string }> {
   let r: { status: number; text: string };
   try {
-    r = await get(boxMeUrl(connection));
+    r = await get(url);
   } catch (e) {
     return { status: 0, body: `no answer from the gateway: ${e instanceof Error ? e.message : String(e)}` };
   }
@@ -103,7 +123,8 @@ export async function probeAccess(fleet: Fleet | null, ctx: AccessCtx, deps: Pro
   const connection = ctx.boxConnection ?? NO_BOX_CONNECTION;
   let answer: { status: number; body: string };
   if (ctx.caller === "door") {
-    answer = ctx.sprite === null ? { status: 0, body: LAPTOP_DOOR_BODY } : await probeFromDoor(connection, deps.gatewayGet ?? defaultGatewayGet);
+    const root = deps.gatewayRoot ?? GATEWAY_ROOT;
+    answer = ctx.sprite === null ? { status: 0, body: LAPTOP_DOOR_BODY } : await probeFromDoor(boxMeUrl(connection, root), deps.gatewayGet ?? ((url) => doorGatewayGet(url, ctx)));
   } else {
     if (!fleet || !ctx.sprite) throw new Error(`a ${ctx.caller} access probe needs a fleet and a sprite name`);
     answer = await probeFromSprite(fleet, ctx.sprite, connection);
