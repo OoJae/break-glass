@@ -10,8 +10,12 @@
  * that window, an incident not decided yet, or background work in flight.
  *
  * The stall detector logs any SERVE_POLL_MS sleep that took STALL_LOG_MS longer than asked, with the wall-clock and
- * monotonic deltas and the background jobs in flight, so the next live run says whether the desk was paused.
+ * monotonic deltas, the Sprite-wide I/O stall in the same time (PSI) and the background jobs in flight, so the next
+ * live run says which it was: a pause (the hold fixes it) or the disk (hg-dev's overlay root shows "full" I/O stalls
+ * for about 4% of its uptime, MEASURED 15:20 UTC; desk.db commits no longer wait for an fsync, judgments.ts).
  */
+import { readFileSync } from "node:fs";
+
 export const HOLD_NAME = "bg-desk";
 /** How long the desk stays held after its last work (an incident's records arrive minutes apart). */
 export const HOLD_AFTER_MS = 10 * 60_000;
@@ -58,10 +62,44 @@ export interface Stall {
   asked_ms: number;
   wall_ms: number;
   mono_ms: number;
+  /**
+   * How long every non-idle task on the Sprite was stalled on I/O during the sleep (Linux PSI, /proc/pressure/io
+   * "full"), or null without PSI. Near the stall's length: storage (hg-dev's overlay root stalls). Near 0: the
+   * process did not run for another reason, such as a paused Sprite.
+   */
+  io_full_ms: number | null;
   jobs: number;
 }
 
-/** A sleep of `askedMs` that took `wallMs` by Date.now() and `monoMs` by performance.now(): a stall, or null. */
-export function stallOf(askedMs: number, wallMs: number, monoMs: number, jobs: number): Stall | null {
-  return Math.max(wallMs, monoMs) - askedMs >= STALL_LOG_MS ? { asked_ms: askedMs, wall_ms: Math.round(wallMs), mono_ms: Math.round(monoMs), jobs } : null;
+/**
+ * A sleep of `askedMs` that took `wallMs` by Date.now() and `monoMs` by performance.now(), with `ioFullMs` of
+ * Sprite-wide I/O stall in that time: a stall, or null.
+ */
+export function stallOf(askedMs: number, wallMs: number, monoMs: number, jobs: number, ioFullMs: number | null = null): Stall | null {
+  return Math.max(wallMs, monoMs) - askedMs >= STALL_LOG_MS ? { asked_ms: askedMs, wall_ms: Math.round(wallMs), mono_ms: Math.round(monoMs), io_full_ms: ioFullMs === null ? null : Math.round(ioFullMs), jobs } : null;
+}
+
+/** The stall's one-line reading for the ledger. */
+export function stallSummary(s: Stall, held: boolean): string {
+  const io = s.io_full_ms === null ? "no I/O pressure data" : `I/O-stalled ${s.io_full_ms} ms (PSI full)`;
+  return `desk stalled: a ${s.asked_ms} ms sleep took ${s.wall_ms} ms (monotonic ${s.mono_ms} ms; ${io}; ${s.jobs} job(s) in flight; ${held ? "held awake" : "not held"})`;
+}
+
+/**
+ * A reader of the cumulative "full" I/O stall time, in ms, from Linux PSI; it returns null where there is none (macOS,
+ * no PSI), and stops trying after the first failure. /proc is procfs, so the read never touches the stalling disk.
+ */
+export function ioFullReader(read: () => string = () => readFileSync("/proc/pressure/io", "utf8")): () => number | null {
+  let available = true;
+  return () => {
+    if (!available) return null;
+    try {
+      const m = /^full .*\btotal=(\d+)/m.exec(read());
+      if (m) return Number(m[1]) / 1000;
+    } catch {
+      /* no PSI here */
+    }
+    available = false;
+    return null;
+  };
 }

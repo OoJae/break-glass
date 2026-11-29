@@ -83,6 +83,11 @@ export class DeskStore {
     if (path !== ":memory:") mkdirSync(dirname(path), { recursive: true });
     this.db = new Database(path, { create: true });
     this.db.exec("PRAGMA journal_mode = WAL;");
+    // bun:sqlite defaults to synchronous FULL: every commit waits for an fsync. On hg-dev's overlay root, 50 commits
+    // took 306 ms that way and 2 ms with NORMAL (MEASURED 15:24 UTC), and the overlay has I/O stalls (PSI full ≈ 4% of
+    // uptime), during which each fsync blocks the desk's event loop. WAL + NORMAL never corrupts; a power loss may lose
+    // the last commits, which the desk recovers from (records are idempotent, written decisions are adopted).
+    this.db.exec("PRAGMA synchronous = NORMAL;");
     this.db.exec(SCHEMA);
     for (const [table, column, type] of ADDED_COLUMNS) {
       const cols = this.db.query(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>;

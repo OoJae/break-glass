@@ -1,7 +1,10 @@
 /** The serving desk's keep-awake and stall detector (src/desk/awake.ts). */
 import { describe, expect, test } from "bun:test";
+import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { HOLD_AFTER_MS, STALL_LOG_MS, awakeHold, stallOf } from "../src/desk/awake.ts";
+import { join } from "node:path";
+import { HOLD_AFTER_MS, STALL_LOG_MS, awakeHold, ioFullReader, stallOf, stallSummary } from "../src/desk/awake.ts";
+import { DeskStore } from "../src/desk/judgments.ts";
 import { defaultHold } from "../src/desk/main.ts";
 
 describe("the desk holds the Sprite awake only while it has work", () => {
@@ -49,9 +52,36 @@ describe("the desk holds the Sprite awake only while it has work", () => {
 describe("a sleep that overran is a stall", () => {
   test("logged when either clock overran by STALL_LOG_MS or more", () => {
     expect(stallOf(500, 500 + STALL_LOG_MS - 1, 510, 0)).toBeNull();
-    expect(stallOf(500, 6_190.4, 6_188, 2)).toEqual({ asked_ms: 500, wall_ms: 6_190, mono_ms: 6_188, jobs: 2 });
+    expect(stallOf(500, 6_190.4, 6_188, 2)).toEqual({ asked_ms: 500, wall_ms: 6_190, mono_ms: 6_188, io_full_ms: null, jobs: 2 });
     // A paused VM whose monotonic clock did not advance still shows on the wall clock, and the reverse.
     expect(stallOf(500, 15_500, 520, 0)?.wall_ms).toBe(15_500);
     expect(stallOf(500, 520, 15_500, 0)?.mono_ms).toBe(15_500);
+  });
+
+  test("the I/O stall in the same window says whether it was the disk or the process not running", () => {
+    const disk = stallOf(500, 6_190, 6_188, 1, 5_702.6)!;
+    expect(stallSummary(disk, false)).toBe("desk stalled: a 500 ms sleep took 6190 ms (monotonic 6188 ms; I/O-stalled 5703 ms (PSI full); 1 job(s) in flight; not held)");
+    expect(stallSummary(stallOf(500, 15_500, 15_498, 0, 0)!, true)).toBe("desk stalled: a 500 ms sleep took 15500 ms (monotonic 15498 ms; I/O-stalled 0 ms (PSI full); 0 job(s) in flight; held awake)");
+    expect(stallSummary(stallOf(500, 3_000, 3_000, 0)!, false)).toContain("no I/O pressure data");
+  });
+
+  test("PSI is read as ms of 'full' stall; without PSI the reader says null and stops trying", () => {
+    const psi = "some avg10=0.34 avg60=1.40 avg300=0.81 total=2073950955\nfull avg10=0.30 avg60=1.32 avg300=0.77 total=2020869457\n";
+    expect(ioFullReader(() => psi)()).toBe(2_020_869.457);
+    let reads = 0;
+    const none = ioFullReader(() => {
+      reads++;
+      throw new Error("ENOENT: /proc/pressure/io");
+    });
+    expect([none(), none(), reads]).toEqual([null, null, 1]);
+    expect(ioFullReader(() => "garbage")()).toBeNull();
+  });
+});
+
+describe("desk.db commits do not wait for an fsync", () => {
+  test("WAL with synchronous NORMAL", () => {
+    const db = new DeskStore(join(mkdtempSync(join(tmpdir(), "desk-sync-")), "desk.db"));
+    expect([db.db.query("PRAGMA journal_mode").get(), db.db.query("PRAGMA synchronous").get()]).toEqual([{ journal_mode: "wal" }, { synchronous: 1 }]);
+    db.close();
   });
 });
