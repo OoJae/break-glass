@@ -535,7 +535,7 @@ New in v2.1 (D38, D40). Every field is optional, so a v2 door still validates:
 - Both are emitted with `audienceFor(mode, id)`.
 - `IncidentSummary.tz` (family.tz): the page shows every clock in the family's zone without parsing timeline text.
 - `PhoneRow.rank` (null = notify only): every `phone` event re-sorts the panel after a plan edit, including in a replay, which cannot re-fetch `/api/phones`.
-- `PageView.decision_id`: set on `ask_yes_no`, on action templates sent as an ASK, and on the door's `roster_confirm`; an on-page phone POSTs `/verdict` with it.
+- `PageView.decision_id`: the decision a page's Yes/No links answer, on every template whose text has `{yes_url}` (`ask_yes_no`, `pet_care`, `school_pickup`, `overnight_bag`, and the door's `roster_confirm`). The door sets `OutgoingPage.decision_id` and the pager copies it into the view; an on-page phone POSTs `/verdict` with it.
 
 | Status | Error codes |
 |---|---|
@@ -1325,7 +1325,7 @@ Each decision names the measurement (or the critique) that forced it and where i
 | D37 | The reaper's strays are only in its own id range (`incidentIdKind`); a real scan also preempts this door's drill glass | bg-door and a laptop door list every glass, so each would reap the other's 8-hour real glass after 30 min; with one slot, a real emergency during a drill would get no glass (W1, implemented) | §2.4, I-20 |
 | D38 | **Postmortem and lessons reach the UI and the ledger:** UI events `postmortem` and `lessons`, `IncidentView.postmortem` and `.lessons`, and `box_writes_outside_window` + `provider_bytes_out` on the ledger's `incident/resolved` row | W7's beat checker printed BLOCKED in every run (no public path for `box_writes_outside_window` or `superseded`); W5's report could not state M2 or M9 from ledger.db (W7, W5, W4) | §3.2, §3.7, §3.8 |
 | D39 | Namespaces travel with incident-less desk records: `dial_state.namespace`; decks get `namespace` and `p_source`, and W6's decks are deployed to `PATHS.desk.decks`; a logistics query with no incident is `demo` (no field) | Replays could not be applied without guessing the namespace; labels arrived for items the desk never registered; placeholder p must never graduate a step (W3, W6) | §3.2, §3.3, `deckScope`, `V.deck` |
-| D40 | UI fields: `IncidentSummary.tz`, `PhoneRow.rank`, `PageView.decision_id` | The page parsed the family's offset out of timeline text, re-fetched `/api/phones` after a plan edit (a replay cannot), and matched ASK pages to decisions by label text (W4) | §3.7 |
+| D40 | UI fields: `IncidentSummary.tz`, `PhoneRow.rank`, `PageView.decision_id` (carried there by `OutgoingPage.decision_id`) | The page parsed the family's offset out of timeline text, re-fetched `/api/phones` after a plan edit (a replay cannot), and matched ASK pages to decisions by label text (W4) | §3.7 |
 | D41 | `Fleet.serviceStatus` (optional on the port for now) and guard op `service_get` | MEASURED 09:25 UTC: `GET …/services/{svc}` returns the definition and `state`; deploy could not see a desk service that crashed after its PUT (W5) | §4.1, `ServiceStatus` |
 | D42 | The Box error classes live in contracts §11, and both backends throw them | W2 and W6 each defined their own `BoxStaleWriteError`, so `instanceof` failed across backends (W6) | §4.3 |
 | D43 | `PATHS.door.bundle`, `.glassBundle`, `.fakeSeed`; W7 owns `scripts/captions.ts` (in `tsconfig/w7.json`) | The door read `app/glass.js` and `app/binder.seed.json` by hand and W5's deploy had no target (W1); the caption generator had no typechecked home (W7) | §3.9, §5 W5, §5 W7 |

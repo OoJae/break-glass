@@ -1298,6 +1298,9 @@ describe("door ↔ UI", () => {
     expect(validateApi("PageView", ask)).toEqual([]);
     expect(validateApi("PageView", { ...ask, decision_id: "d-1207-002" })).toEqual([]);
     expect(validateApi("PageView", { ...ask, decision_id: "pets?" }).length).toBe(1);
+    // The pages that carry a decision_id: every template with Yes/No links.
+    expect(TEMPLATE_IDS.filter((t) => templateUrlKeys(t).includes("yes_url"))).toEqual(["roster_confirm", "ask_yes_no", "pet_care", "school_pickup", "overnight_bag"]);
+    expect(TEMPLATE_IDS.filter((t) => templateUrlKeys(t).includes("no_url"))).toEqual(["roster_confirm", "ask_yes_no", "pet_care", "school_pickup", "overnight_bag"]);
   });
 
   test("a replay file holds only valid events of a demo", () => {

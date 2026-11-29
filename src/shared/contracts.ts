@@ -3336,6 +3336,11 @@ export interface OutgoingPage {
   drill: boolean;
   /** The ack link (also used as Pushover `url`). */
   url: string | null;
+  /**
+   * v2.1: the decision its Yes/No links answer, for templates whose text has {yes_url} (ask_yes_no, pet_care,
+   * school_pickup, overnight_bag, roster_confirm); null or absent otherwise. The pager copies it into PageView.decision_id.
+   */
+  decision_id?: string | null;
 }
 export interface PageReceipt {
   page_id: string;
@@ -3604,8 +3609,8 @@ export interface PageView {
   acked_at: string | null;
   escalated: boolean;
   /**
-   * v2.1: the decision a yes/no page answers (ask_yes_no, the action templates sent as an ASK, and the door's own
-   * roster_confirm, d-<id>-9NN), so an on-page phone POSTs /verdict with it. null (or absent) on every other page.
+   * v2.1: the decision this page's Yes/No links answer (OutgoingPage.decision_id: templates with {yes_url}, including the
+   * door's own roster_confirm, d-<id>-9NN), so an on-page phone POSTs /verdict with it. null or absent on other pages.
    */
   decision_id?: string | null;
 }
