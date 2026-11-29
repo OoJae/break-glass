@@ -2,6 +2,7 @@
  * The glass (BUILD_SPEC §5 W2): the one computer that may read the family binder, for one incident.
  *
  *   bun run glass.js serve                                              the service the door starts
+ *   bun run glass.js proof box-delete                                   try to delete the ER sheet; print the refusal
  *   bun run glass.js render --seed <seed.json> --incident <incident.json> [--now <iso>]
  *                                                                       print the ER sheet a fake-Box seed gives
  *
@@ -41,6 +42,7 @@ import { guardedWriter, meteredBox, type BoxMeter } from "./guard.ts";
 import { spriteHold, type Hold } from "./hold.ts";
 import { parseIncident, readIncident } from "./inbox.ts";
 import { createGlassOutbox, type GlassOutbox } from "./outbox.ts";
+import { proofBoxDelete } from "./proof.ts";
 import { compileNeeds, compilePlan, compileRoster } from "./plan.ts";
 import { selfCheck, systemResolver, type Resolver } from "./selfcheck.ts";
 
@@ -282,13 +284,23 @@ async function bundleMismatch(path: string, expected: string): Promise<string | 
 // CLI
 // ---------------------------------------------------------------------------------------------
 
-const USAGE = "usage: glass serve | glass render --seed <seed.json> --incident <incident.json> [--now <iso>]";
+const USAGE = "usage: glass serve | glass proof box-delete | glass render --seed <seed.json> --incident <incident.json> [--now <iso>]";
 
 async function serve(): Promise<number> {
   const handle = await startGlass({ bundlePath: Bun.main.endsWith(".js") ? Bun.main : undefined });
   process.on("SIGTERM", () => void handle.stop());
   await handle.done;
   return handle.phase === "failed" || handle.phase === "booting" ? 1 : 0;
+}
+
+/** One JSON line for the proof terminal. It keeps its own RAM ledger, apart from the service's. */
+async function proof(args: readonly string[]): Promise<number> {
+  if (args[0] !== "box-delete" || args.length !== 1) return usage();
+  const shm = PATHS.glass.shm;
+  process.env.AGENT_HOME ??= join(shm, "agent-proof");
+  const { line, code } = await proofBoxDelete({ shm, boxFor: (incident) => incidentBox(incident, shm, () => new Date()) });
+  console.log(JSON.stringify(line));
+  return code;
 }
 
 /** Print the ER sheet for a seed and an incident. Exit 2 on bad input. */
@@ -318,6 +330,6 @@ function usage(problem?: string): number {
 
 if (import.meta.main) {
   const [cmd, ...rest] = process.argv.slice(2);
-  const code = cmd === "serve" ? await serve() : cmd === "render" ? await render(rest) : usage();
+  const code = cmd === "serve" ? await serve() : cmd === "render" ? await render(rest) : cmd === "proof" ? await proof(rest) : usage();
   process.exit(code);
 }

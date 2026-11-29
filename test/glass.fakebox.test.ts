@@ -10,7 +10,8 @@ import { join } from "node:path";
 import { createFakeBox } from "../src/demo/fakebox.ts";
 import { binderFromSeed } from "../src/glass/boxmount.ts";
 import { erSheetInputFrom, renderErSheet } from "../src/glass/ersheet.ts";
-import { startGlass, type GlassHandle } from "../src/glass/main.ts";
+import { incidentBox, startGlass, type GlassHandle } from "../src/glass/main.ts";
+import { proofBoxDelete } from "../src/glass/proof.ts";
 import { parseEnvelope, V, type FakeBoxSeed } from "../src/shared/contracts.ts";
 import { loadIncident } from "./fixtures/glass/fixtures.ts";
 
@@ -67,6 +68,20 @@ describe("glass over W6's fake Box (Setup B)", () => {
     expect(sheet.modified_by?.id).toBe(demoSeed().agent.id);
     expect(needs!.kind).toBe("needs");
     expect(roster!.kind === "roster" && roster!.body).toMatchObject({ source: "initial", changed_by: "human", edited_by: "child_b" });
+  });
+
+  test("proof box-delete: the fake Box refuses, the line says simulated, and the sheet is still there", async () => {
+    const { shm } = await glassOnDemoSeed();
+    const boxFor = (i: Parameters<typeof incidentBox>[0]) => incidentBox(i, shm, () => new Date());
+    expect(await proofBoxDelete({ shm, boxFor })).toEqual({ line: { refused: null, status: null, error: "no_er_sheet" }, code: 2 });
+    await until(() => out(shm).length >= 1);
+    expect(await proofBoxDelete({ shm, boxFor })).toEqual({ line: { refused: true, status: 403, simulated: true }, code: 0 });
+    const box = createFakeBox({ seed: demoSeed(), persistDir: join(shm, "fakebox") });
+    const root = (await box.findRoot("Demo Family"))!;
+    const incidents = (await box.list(root.id)).find((e) => e.name === "Incidents")!;
+    const folder = (await box.list(incidents.id)).find((e) => e.name === "920001")!;
+    expect((await box.list(folder.id)).map((e) => e.name)).toContain("er-sheet.md");
+    expect(await proofBoxDelete({ shm: mkdtempSync(join(tmpdir(), "glass-empty-")), boxFor })).toEqual({ line: { refused: null, status: null, error: "incident_invalid" }, code: 2 });
   });
 
   test("a fake-Box incident with no seed in RAM → failed/box_unreachable, nothing read", async () => {

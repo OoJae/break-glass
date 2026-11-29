@@ -12,6 +12,7 @@ import { createGatewayBox } from "../src/glass/box-gateway.ts";
 import { binderFromSeed } from "../src/glass/boxmount.ts";
 import { erSheetInputFrom, renderErSheet } from "../src/glass/ersheet.ts";
 import { startGlass } from "../src/glass/main.ts";
+import { proofBoxDelete } from "../src/glass/proof.ts";
 import { parseEnvelope, type BoxEntry } from "../src/shared/contracts.ts";
 import { loadIncident, loadSeed } from "./fixtures/glass/fixtures.ts";
 import { memoryBox, type MemoryBox } from "./fixtures/glass/memory-box.ts";
@@ -133,5 +134,12 @@ describe("a glass over the gateway adapter", () => {
     expect(store.versionsOf("Incidents/920001/er-sheet.md")[0]!.content).toBe(renderErSheet(erSheetInputFrom(binderFromSeed(loadSeed()), incident, incident.opened_at)));
     expect(urls.every((u) => u.split(" ")[1]!.startsWith(`${BASE}/`))).toBe(true);
     expect(urls.some((u) => u.includes("/v1/gateway/list"))).toBe(false);
+
+    // proof box-delete through the same connection: the connector's refusal is reported, not simulated.
+    urls.length = 0;
+    const proof = await proofBoxDelete({ shm, boxFor: () => createGatewayBox({ connectionId: CONN }) });
+    expect(proof).toEqual({ line: { refused: true, status: 403 }, code: 0 });
+    expect(urls.filter((u) => u.startsWith("DELETE "))).toEqual([`DELETE ${BASE}/2.0/files/${store.idOf("Incidents/920001/er-sheet.md")}`]);
+    expect(store.versionsOf("Incidents/920001/er-sheet.md").length).toBe(1);
   });
 });
