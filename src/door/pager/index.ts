@@ -31,7 +31,7 @@ import {
   type RoleId,
 } from "../../shared/contracts.ts";
 import { pageCopyOf, pagePriority } from "./copy.ts";
-import { ESCALATION, adoptOrder, dueActions, openIncident, type EscalationAction, type IncidentPages, type TrackedPage } from "./escalation.ts";
+import { ESCALATION, ackCounts, adoptOrder, dueActions, openIncident, type EscalationAction, type IncidentPages, type TrackedPage } from "./escalation.ts";
 import { createPushover, pushoverMessage, type PushoverCall, type PushoverClient } from "./pushover.ts";
 
 export { pageCopyOf, pagePriority } from "./copy.ts";
@@ -301,7 +301,10 @@ export function createPager(backend: PagerBackend, deps: PagerDeps): DoorPager {
       inc.responsible_since_ms = nowMs;
       notify({ kind: "escalated", incident_id: inc.incident_id, from: a.from, to: a.to, minutes: a.minutes });
       try {
-        await send(await deps.escalationPage(inc.incident_id, a.to, { role: a.from, minutes: a.minutes }));
+        const page = await deps.escalationPage(inc.incident_id, a.to, { role: a.from, minutes: a.minutes });
+        await send(page);
+        // `to` acked earlier in this chain: the page tells them #1 has not answered, and Pushover must not chase it.
+        if (ackCounts(inc, a.to)) await cancelRinging(entries.get(page.page_id)!);
       } finally {
         markEscalated(inc, a.from);
       }

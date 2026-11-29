@@ -171,8 +171,13 @@ function door(opts: DoorOptions = {}): Door {
     sendsOf: (pageId) => events.filter((e) => e.kind === "sent" && e.view.page_id === pageId).length,
   };
 }
+/** BUILD_SPEC §4.2: "The cap is 60 pages per incident". A literal, so a wrong constant in the pager cannot pass. */
+const PAGE_CAP = 60;
 const pageViews = (d: Door) => d.emitted.filter((e) => e.type === "page").map((e) => ({ view: (e.payload as { page: PageView }).page, audience: e.audience }));
 const escalations = (d: Door) => d.events.flatMap((e) => (e.kind === "escalated" ? [[e.from, e.to]] : []));
+/** Every ring a role got (first sends and re-rings): [seconds after t0, template, attempt]. */
+const ringsOf = (d: Door, role: RoleId, t0: number) =>
+  d.events.flatMap((e) => (e.kind === "sent" && e.view.role === role ? [[(Date.parse(e.view.sent_at) - t0) / 1000, e.view.template_id, e.attempt] as const] : []));
 /** First sends of a template, by recipient. */
 const firstSends = (d: Door, templateId: TemplateId) => d.events.flatMap((e) => (e.kind === "sent" && e.attempt === 1 && e.view.template_id === templateId ? [e.view] : []));
 /** Advance second by second, ticking like the door does. */
@@ -322,15 +327,19 @@ describe("re-rings", () => {
 
   test("re-rings stop at the cap too", async () => {
     const d = door();
-    for (let i = 0; i < ESCALATION.pageCap - 4; i++) await d.pager.send(d.page("800101", "child_b", "auto_done"));
+    for (let i = 0; i < PAGE_CAP - 4; i++) await d.pager.send(d.page("800101", "child_b", "auto_done"));
     await d.scan("800101");
     await run(d, 60);
-    expect(d.events.filter((e) => e.kind === "sent").length).toBe(ESCALATION.pageCap);
+    expect(d.events.filter((e) => e.kind === "sent").length).toBe(PAGE_CAP);
     expect(d.events.filter((e) => e.kind === "stopped")).toEqual([{ kind: "stopped", incident_id: "800101", reason: "cap" }]);
   });
 });
 
 describe("escalation", () => {
+  test("the policy is §4.2's numbers: re-ring every 60 s at most 5 times, escalate at 3 min, stop at 30 min, cap 60", () => {
+    expect(ESCALATION).toEqual({ reRingS: 60, maxReRings: 5, escalateAfterS: 180, stopAfterS: 1800, receiptPollS: 10, pageCap: PAGE_CAP });
+  });
+
   test("the scan pages every on-call role at once with its rank; the notify-only aunt is not paged", async () => {
     const d = door();
     const pages = await d.scan("800101");
@@ -400,6 +409,54 @@ describe("escalation", () => {
     expect(pageViews(d).some((v) => v.view.role === "spouse" && v.view.template_id === "escalation")).toBe(false);
   });
 
+  test("the role an escalation pages rings once in that pass: the new page, not also a re-ring of its old one", async () => {
+    const d = door();
+    const t0 = d.at();
+    await d.scan("800101");
+    await run(d, 900);
+    expect(ringsOf(d, "child_a", t0).slice(0, 5)).toEqual([
+      [0, "incident_open", 1],
+      [60, "incident_open", 2],
+      [120, "incident_open", 3],
+      [180, "escalation", 1],
+      [240, "escalation", 2],
+    ]);
+    expect(ringsOf(d, "spouse", t0).filter(([s]) => s === 360)).toEqual([[360, "escalation", 1]]);
+    for (const role of ["child_b", "child_a", "spouse"] as const) {
+      const at = ringsOf(d, role, t0).map(([s]) => s);
+      expect({ role, twice: at.filter((s, i) => at.indexOf(s) !== i) }).toEqual({ role, twice: [] });
+    }
+  });
+
+  test("a role whose ack already counts is told once that #1 has not answered, and never chased", async () => {
+    const d = door();
+    const t0 = d.at();
+    const [, ada] = await d.scan("800101");
+    await run(d, 30);
+    await d.pager.ack(ada!.page_id);
+    await run(d, 900);
+    expect(ringsOf(d, "child_a", t0)).toEqual([
+      [0, "incident_open", 1],
+      [180, "escalation", 1],
+    ]);
+    expect(escalations(d)).toEqual([["child_b", "child_a"]]);
+  });
+
+  test("in a real incident Pushover rings that escalation once: its priority-2 receipt is cancelled as it goes out", async () => {
+    const d = door({ backend: "pushover" });
+    const [, ada] = await d.scan("800103");
+    await run(d, 30);
+    await d.pager.ack(ada!.page_id);
+    await run(d, 900);
+    const sent = d.calls.flatMap((c, i) => (c.path === "/1/messages.json" && (c.json as { user: string }).user === key("child_a") ? [i] : []));
+    expect(sent.map((i) => (d.calls[i]!.json as { priority: number }).priority)).toEqual([2, 2]);
+    const receipt = `rcpt${sent[1]! + 1}`;
+    expect(d.calls[sent[1]! + 1]!.path).toBe(`/1/receipts/${receipt}/cancel.json`);
+    expect(d.calls.filter((c) => c.path === `/1/receipts/${receipt}.json`)).toEqual([]);
+    // Ben has not answered: his own page keeps ringing until he acks or it expires.
+    expect(d.calls.filter((c) => c.path === "/1/receipts/rcpt1.json").length).toBeGreaterThan(80);
+  });
+
   test("a plan edit makes the new #1 responsible from that moment", async () => {
     const d = door();
     await d.scan("800101");
@@ -458,7 +515,7 @@ describe("escalation", () => {
 
   test("an incident never gets more than 60 pages; system pages belong to none", async () => {
     const d = door();
-    for (let i = 0; i < ESCALATION.pageCap; i++) await d.pager.send(d.page("800101", "child_b", "auto_done"));
+    for (let i = 0; i < PAGE_CAP; i++) await d.pager.send(d.page("800101", "child_b", "auto_done"));
     await expect(d.pager.send(d.page("800101", "child_b", "auto_done"))).rejects.toBeInstanceOf(PageCapError);
     await d.pager.send(d.page(null, "child_b", "lockout_alert"));
   });
@@ -578,6 +635,7 @@ describe("pushover", () => {
 
   test("a 4xx is never retried unchanged: the page is not re-rung and the same request is refused locally", async () => {
     const d = door({ backend: "pushover", pushover: (path, o) => (path === "/1/messages.json" && (o.json as { user: string }).user === key("child_b") ? status(400) : undefined) });
+    const t0 = d.at();
     const ben = d.page("800102", "child_b", "incident_open");
     const err = await d.pager.send(ben).catch((e: unknown) => e);
     expect(err).toBeInstanceOf(PageDeliveryError);
@@ -587,6 +645,12 @@ describe("pushover", () => {
     await run(d, 600);
     const toBen = d.calls.filter((c) => c.path === "/1/messages.json" && (c.json as { user: string }).user === key("child_b"));
     expect(toBen.length).toBe(1);
+    // Not re-rung anywhere: one failed attempt, and the UI showed Ben's page only at its send and when he was escalated past.
+    expect(d.events.filter((e) => e.kind === "send_failed").map((e) => e.kind === "send_failed" && e.attempt)).toEqual([1]);
+    expect(pageViews(d).flatMap((v) => (v.view.page_id === ben.page_id ? [[v.view.sent_at, v.view.escalated]] : []))).toEqual([
+      [iso(t0), false],
+      [iso(t0), true],
+    ]);
     // Ben's page never reached him, so escalation at 3 min still pages Ada, who has a key.
     expect(escalations(d).map(([, to]) => to)).toEqual(["child_a", "spouse"]);
 

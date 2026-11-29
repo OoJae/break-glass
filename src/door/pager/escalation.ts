@@ -3,7 +3,9 @@
  * the clock, so every rule is tested with a fake clock:
  *   1. At the scan the door pages every on-call role at once, with its rank (incident_open).
  *   2. A role's latest unacked ack page is re-sent every 60 s, at most 5 times. A Pushover priority-2 page is re-rung by
- *      Pushover itself (retry 60, expire 1800), so the door only polls its receipt.
+ *      Pushover itself (retry 60, expire 1800), so the door only polls its receipt. Two exceptions: the role an
+ *      escalation pages is not also re-rung in that pass (the escalation is its new ring), and a role whose ack already
+ *      counts (ackCounts) is told once and never chased: its later escalation page is information, not a new alarm.
  *   3. #1 is responsible first. If nobody from #1 down to the responsible role has acked since the current #1 took over,
  *      3 minutes after the responsible role became responsible the next role gets `escalation`, and so on down the list.
  *      An ack counts by when it happened, not by when its page was sent, so a late ack from #1 or an ack from the
@@ -73,10 +75,15 @@ export function openIncident(incidentId: string, order: readonly RoleId[], nowMs
   return { incident_id: incidentId, opened_ms: nowMs, order: [...order], level: 0, responsible_since_ms: nowMs, chain_since_ms: nowMs, pages: [], sends: 0, stopped: null };
 }
 
+/** Is `role` in the chain (#1 down to the responsible role) with an ack since the current #1 took over? */
+export function ackCounts(inc: IncidentPages, role: RoleId): boolean {
+  if (!inc.order.slice(0, inc.level + 1).includes(role)) return false;
+  return inc.pages.some((t) => t.page.role === role && isAck(t) && t.acked_ms !== null && t.acked_ms >= inc.chain_since_ms);
+}
+
 /** Has anyone from #1 down to the responsible role acked an ack page since the current #1 took over? */
 export function answered(inc: IncidentPages): boolean {
-  const chain = new Set(inc.order.slice(0, inc.level + 1));
-  return inc.pages.some((t) => chain.has(t.page.role) && isAck(t) && t.acked_ms !== null && t.acked_ms >= inc.chain_since_ms);
+  return inc.order.slice(0, inc.level + 1).some((role) => ackCounts(inc, role));
 }
 
 /** The ack page a role's phone is ringing for: the latest one sent to it. */
@@ -96,11 +103,11 @@ export function dueActions(inc: IncidentPages, nowMs: number, policy: Readonly<E
   const responsible = inc.order[inc.level];
   const next = inc.order[inc.level + 1];
   const waitedMs = nowMs - inc.responsible_since_ms;
-  if (responsible && next && inc.pages.some(isAck) && !answered(inc) && waitedMs >= policy.escalateAfterS * 1000) {
-    due.push({ kind: "escalate", from: responsible, to: next, minutes: Math.floor(waitedMs / 60_000) });
-  }
+  const escalating = responsible && next && inc.pages.some(isAck) && !answered(inc) && waitedMs >= policy.escalateAfterS * 1000;
+  if (escalating) due.push({ kind: "escalate", from: responsible, to: next, minutes: Math.floor(waitedMs / 60_000) });
   const roles = [...new Set([...inc.order, ...inc.pages.map((t) => t.page.role)])];
   for (const role of roles) {
+    if ((escalating && role === next) || ackCounts(inc, role)) continue;
     const t = latestAckPage(inc, role);
     if (!t || t.acked_ms !== null || t.rejected || t.self_ringing) continue;
     if (t.sends - 1 < policy.maxReRings && nowMs - t.last_sent_ms >= policy.reRingS * 1000) due.push({ kind: "re_ring", page_id: t.page.page_id });
