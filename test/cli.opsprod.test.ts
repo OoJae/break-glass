@@ -7,12 +7,12 @@ import { copyDoorLedger } from "../src/cli/door-ledger.ts";
 import { DOOR_ENV_FILE } from "../src/cli/door.ts";
 import { labelLinkArgs, labelLinksOnDoor } from "../src/cli/labels.ts";
 import { main } from "../src/cli/main.ts";
-import { oneBirth, summarize, takeSlot, type DoorHttp } from "../src/cli/soak.ts";
+import { GONE_WAIT_MS, PHASE_TIMEOUT_MS, runSoak, SLOT_HOLD_MAX_MS, summarize, takeSlot, type DoorHttp } from "../src/cli/soak.ts";
 import { pushUsage, startOfDay, usageSnapshot } from "../src/cli/usage.ts";
 import { verifyAccess } from "../src/cli/verify.ts";
 import { readLedger, rowsOf } from "../src/cli/ledger-rows.ts";
 import { ledgerData, PATHS, V, type AccessRow } from "../src/shared/contracts.ts";
-import { execOk, fakeFleet, memIo, sprite } from "./fixtures/cli/fakes.ts";
+import { execOk, fakeFleet, memIo, sprite, type FakeFleet } from "./fixtures/cli/fakes.ts";
 
 const NOW = new Date("2026-11-29T10:30:00.000Z");
 const tmp = () => mkdtempSync(join(tmpdir(), "bg-ops-"));
@@ -108,6 +108,50 @@ describe("label-links", () => {
   });
 });
 
+/** A fake clock: sleep moves it, and every sleep is recorded with whether the slot lock existed meanwhile. */
+function clock(lock: string) {
+  const c = { t: NOW.getTime(), sleeps: [] as Array<{ ms: number; locked: boolean }> };
+  return { c, sleep: async (ms: number) => void (c.sleeps.push({ ms, locked: existsSync(lock) }), (c.t += ms)), now: () => new Date(c.t) };
+}
+
+/**
+ * A laptop door over a fake fleet: one demo per client per 5 minutes (429 rate_limited, as src/door/api.ts), live after
+ * `liveMs`, resolved after `resolvedMs`, its glass deleted at resolve unless `glassStays`; `failBirth` never goes live.
+ */
+function fakeDoor(fleet: FakeFleet, c: { t: number }, o: { liveMs?: number; resolvedMs?: number; glassStays?: boolean; failBirth?: boolean } = {}) {
+  let last: number | null = null;
+  let n = 0;
+  const incidents = new Map<string, { state: string; since: number }>();
+  const calls: string[] = [];
+  const http: DoorHttp = {
+    async post(path, body) {
+      calls.push(`POST ${path} ${JSON.stringify(body)}`);
+      if (path === "/api/demo") {
+        if (last !== null && c.t - last < 300_000) return { status: 429, json: { error: "rate_limited", retry_after_s: Math.ceil((300_000 - (c.t - last)) / 1000) } };
+        last = c.t;
+        const id = String(800600 + ++n);
+        incidents.set(id, { state: "birthing", since: c.t });
+        fleet.sprites.set(`bgx-glass-d-${id}`, sprite(`bgx-glass-d-${id}`));
+        return { status: 200, json: { incident_id: id, token: "tok.sig", queue_position: 0 } };
+      }
+      incidents.set(path.split("/")[3]!, { state: "resolving", since: c.t });
+      return { status: 202, json: { ok: true } };
+    },
+    async get(path) {
+      calls.push(`GET ${path}`);
+      const id = /\/api\/incidents\/(\d+)/.exec(path)![1]!;
+      const inc = incidents.get(id)!;
+      if (inc.state === "birthing" && c.t - inc.since >= (o.liveMs ?? 40_000)) inc.state = o.failBirth ? "failed" : "live";
+      if (inc.state === "resolving" && c.t - inc.since >= (o.resolvedMs ?? 20_000)) {
+        inc.state = "resolved";
+        if (!o.glassStays) fleet.sprites.delete(`bgx-glass-d-${id}`);
+      }
+      return { status: 200, json: { state: inc.state } };
+    },
+  };
+  return { http, calls };
+}
+
 describe("soak", () => {
   test("the slot lock is a directory we made, with an owner file; a second taker is refused; release removes it", () => {
     const lock = join(tmp(), "A");
@@ -118,38 +162,82 @@ describe("soak", () => {
     expect(existsSync(lock)).toBe(false);
   });
 
-  test("one birth: POST /api/demo, live, resolve with the demo token, resolved, glass gone; a 429 waits retry_after_s", async () => {
+  test("4 births against the door's 5-minute limit: one birth per hold, the waits unlocked, every hold under 15 minutes", async () => {
+    const lock = join(tmp(), "A");
     const fleet = fakeFleet({ sprites: [] });
-    let state = "birthing";
-    const calls: string[] = [];
-    let demos = 0;
-    const http: DoorHttp = {
-      async post(path, body) {
-        calls.push(`POST ${path} ${JSON.stringify(body)}`);
-        if (path === "/api/demo") {
-          if (demos++ === 0) return { status: 429, json: { error: "queue_full", retry_after_s: 3 } };
-          fleet.sprites.set("bgx-glass-d-800600", sprite("bgx-glass-d-800600"));
-          return { status: 200, json: { incident_id: "800600", token: "tok.sig", queue_position: 0 } };
-        }
-        state = "resolving";
-        return { status: 202, json: { ok: true } };
-      },
-      async get(path) {
-        calls.push(`GET ${path}`);
-        if (state === "birthing") state = "live";
-        else if (state === "resolving") {
-          state = "resolved";
-          fleet.sprites.delete("bgx-glass-d-800600");
-        }
-        return { status: 200, json: { state } };
-      },
-    };
-    const waits: number[] = [];
-    const r = await oneBirth({ http, fleet, sleep: async (ms) => void waits.push(ms), now: () => NOW, log: () => {} }, "4242");
-    expect(r).toEqual({ incident_id: "800600", ok: true, detail: "resolved, glass gone" });
-    expect(waits[0]).toBe(3000);
-    expect(calls).toContain('POST /api/incidents/800600/resolve {"token":"tok.sig"}');
-    expect(calls[0]).toBe('POST /api/demo {"demo_pin":"4242"}');
+    const { c, sleep, now } = clock(lock);
+    const door = fakeDoor(fleet, c);
+    const run = await runSoak({ http: door.http, fleet, sleep, now, log: () => {}, lock }, "4242", 4);
+    expect(run).toMatchObject({ ids: ["800601", "800602", "800603", "800604"], ok: 4, stuck: [], stopped: null });
+    // the old single hold ran past 15 minutes here; each hold is now one birth (live 40 s, resolved 20 s later)
+    expect(c.t - NOW.getTime()).toBeGreaterThan(SLOT_HOLD_MAX_MS);
+    expect(run.longestHoldMs).toBeLessThan(2 * 60_000);
+    const waits = c.sleeps.filter((s) => s.ms >= 60_000);
+    expect(waits.length).toBe(3);
+    expect(waits.every((s) => !s.locked)).toBe(true);
+    expect(existsSync(lock)).toBe(false);
+    expect(door.calls[0]).toBe('POST /api/demo {"demo_pin":"4242"}');
+    expect(door.calls).toContain('POST /api/incidents/800601/resolve {"token":"tok.sig"}');
+  });
+
+  test("a glass that is not ours, or the lock held by someone else, is waited for before any POST", async () => {
+    const lock = join(tmp(), "A");
+    const fleet = fakeFleet({ sprites: [sprite("bgx-glass-d-912345")] });
+    const { sleep, now } = clock(lock);
+    const door = fakeDoor(fleet, { t: 0 });
+    const lines: string[] = [];
+    const run = await runSoak({ http: door.http, fleet, sleep, now, log: (l) => lines.push(l), lock }, "4242", 1);
+    expect(run.stopped).toContain("slot A stayed busy for 15 min (a glass is alive: bgx-glass-d-912345)");
+    expect(door.calls).toEqual([]);
+    expect(existsSync(lock)).toBe(false);
+    const release = takeSlot(lock, "W1 test glass", NOW);
+    const busy = await runSoak({ http: door.http, fleet: fakeFleet({ sprites: [] }), sleep, now, log: () => {}, lock }, "4242", 1);
+    expect(busy.stopped).toContain("slot A stayed busy for 15 min (slot A is taken (W1 test glass pid");
+    expect(existsSync(lock)).toBe(true);
+    release();
+  });
+
+  test("a failed birth whose glass stays alive: soak waits for it, destroys it, and releases only after the 404", async () => {
+    const lock = join(tmp(), "A");
+    const fleet = fakeFleet({ sprites: [] });
+    const { c, sleep, now } = clock(lock);
+    const door = fakeDoor(fleet, c, { failBirth: true });
+    const lockedAtDestroy: boolean[] = [];
+    const watched = { ...fleet, destroy: async (name: string) => (lockedAtDestroy.push(existsSync(lock)), fleet.destroy(name)) };
+    const lines: string[] = [];
+    const run = await runSoak({ http: door.http, fleet: watched, sleep, now, log: (l) => lines.push(l), lock }, "4242", 3);
+    expect(run).toMatchObject({ ids: ["800601"], ok: 0, stuck: [], stopped: "birth 1 failed" });
+    expect(lines).toContain("birth 1/3: incident 800601: FAILED (never live (failed))");
+    expect(lines).toContain(`  bgx-glass-d-800601: still alive after ${GONE_WAIT_MS / 1000} s, destroyed by soak: 404 confirmed`);
+    expect(lockedAtDestroy).toEqual([true]);
+    expect(fleet.sprites.size).toBe(0);
+    expect(existsSync(lock)).toBe(false);
+  });
+
+  test("a glass whose 404 cannot be confirmed keeps the lock, and soak names it", async () => {
+    const lock = join(tmp(), "A");
+    const fleet = fakeFleet({ sprites: [] });
+    const { c, sleep, now } = clock(lock);
+    const door = fakeDoor(fleet, c, { glassStays: true });
+    const stalled = { ...fleet, destroy: async () => ({ status: 0, confirmed404: false, ms: 3000 }) };
+    const run = await runSoak({ http: door.http, fleet: stalled, sleep, now, log: () => {}, lock }, "4242", 2);
+    expect(run.ok).toBe(0); // resolved, but the glass was still there
+    expect(run.stuck).toEqual(["bgx-glass-d-800601"]);
+    expect(run.stopped).toBe(`bgx-glass-d-800601 not confirmed gone: slot A stays taken (${lock})`);
+    expect(existsSync(lock)).toBe(true);
+    expect(run.longestHoldMs).toBeLessThan(SLOT_HOLD_MAX_MS);
+  });
+
+  test("the longest hold, with every phase timing out, stays under 15 minutes", async () => {
+    const lock = join(tmp(), "A");
+    const fleet = fakeFleet({ sprites: [] });
+    const { c, sleep, now } = clock(lock);
+    const door = fakeDoor(fleet, c, { liveMs: 10 * PHASE_TIMEOUT_MS });
+    const run = await runSoak({ http: door.http, fleet, sleep, now, log: () => {}, lock }, "4242", 1);
+    expect(run.ok).toBe(0);
+    expect(run.longestHoldMs).toBeGreaterThan(PHASE_TIMEOUT_MS + GONE_WAIT_MS - 1);
+    expect(run.longestHoldMs).toBeLessThan(SLOT_HOLD_MAX_MS);
+    expect(existsSync(lock)).toBe(false);
   });
 
   test("the summary comes from the door's ledger: confirm_404 rows and nearest-rank PIN → ER sheet", async () => {

@@ -1,13 +1,21 @@
 /**
  * `./break-glass soak --births N --slot A [--door <url>]` (BUILD_SPEC §5 W5, I-12): N demo births in a row through the
- * running laptop door (Setup B), each one born, live (ER sheet), resolved and confirmed gone, while this CLI holds the
- * builders' slot lock. Then the timings come from the door's own ledger: confirm_404 rows and PIN → ER sheet p50/p95.
- * N ≤ 60 (§0 rule 8). Setup A's door URL stays private until review, so soak drives the laptop door only.
+ * running laptop door (Setup B), each one born, live (ER sheet), resolved and confirmed gone. Then the timings come
+ * from the door's own ledger: confirm_404 rows and PIN → ER sheet p50/p95. N ≤ 60 (§0 rule 8). Setup A's door URL stays
+ * private until review, so soak drives the laptop door only.
+ *
+ * Slot A (§2.4, the builders' lock) is taken for one birth at a time and held for at most 15 minutes:
+ *   - taken only when the lock is free and no bgx-glass-* is alive (a glass that is not ours counts as busy);
+ *   - released while the door asks to wait (429: one demo per client per 5 minutes, or a demo already live), so the
+ *     waits between births never hold the org's one slot;
+ *   - released only once none of the incident's glasses is alive: the door's resolve and reaper get GONE_WAIT_MS, then
+ *     soak destroys what is left and needs the 404. A glass that cannot be confirmed gone keeps the lock: soak names
+ *     it and exits 1.
+ * One hold is two phases of PHASE_TIMEOUT_MS, the wait for the glass to go and its destroy: under SLOT_HOLD_MAX_MS.
  */
 import { existsSync, mkdirSync, readFileSync, rmdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { ENV, GLASS_ANY_PREFIX, parseGlassName, type DemoResponse, type Fleet, type IncidentState } from "../shared/contracts.ts";
-import { findGlass } from "./access.ts";
 import { flagValue, intFlag, UsageError } from "./args.ts";
 import { DEMO_FAMILY_SOURCE, loadFamily } from "./devhome.ts";
 import { doorLedger } from "./door-ledger.ts";
@@ -18,10 +26,20 @@ import { SLOT_LOCK } from "./status.ts";
 
 export const SOAK_MAX_BIRTHS = 60;
 /** The door's birth deadline is 60 s (§6); allow the resolve its 60 s postmortem window too. */
-const PHASE_TIMEOUT_MS = 90_000;
+export const PHASE_TIMEOUT_MS = 90_000;
 const POLL_MS = 1_000;
 /** The slot lock is held for at most 15 minutes at a time (builders' rule). */
 export const SLOT_HOLD_MAX_MS = 15 * 60_000;
+/** After a birth, how long the door's resolve and reaper get to delete the incident's glass before soak deletes it. */
+export const GONE_WAIT_MS = 120_000;
+const GONE_POLL_MS = 2_000;
+/** How long soak waits for slot A (the lock, or a glass that is not ours) before it stops. */
+export const SLOT_WAIT_MAX_MS = 15 * 60_000;
+const SLOT_RETRY_MS = 30_000;
+/** 429s in a row before a birth gives up. */
+const MAX_DEMO_TRIES = 10;
+
+const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 export interface DoorHttp {
   post(path: string, body: unknown): Promise<{ status: number; json: unknown }>;
@@ -54,12 +72,50 @@ export function takeSlot(lock: string, who: string, now: Date): () => void {
   };
 }
 
-interface SoakDeps {
+export interface SoakDeps {
   http: DoorHttp;
   fleet: Fleet;
   sleep: (ms: number) => Promise<void>;
   now: () => Date;
   log: (line: string) => void;
+  /** The slot lock directory: SLOT_LOCK, or a test's temp dir. */
+  lock: string;
+}
+
+interface Hold {
+  release: () => void;
+  takenAt: number;
+}
+
+/** The lock, then the list: a glass alive (anyone's) gives the lock back. A string says why the slot is busy. */
+async function tryHold(d: SoakDeps): Promise<Hold | string> {
+  let release: () => void;
+  try {
+    release = takeSlot(d.lock, "W5 soak", d.now());
+  } catch (e) {
+    return message(e);
+  }
+  try {
+    const busy = (await d.fleet.list(GLASS_ANY_PREFIX)).map((s) => s.name);
+    if (busy.length === 0) return { release, takenAt: d.now().getTime() };
+    release();
+    return `a glass is alive: ${busy.join(", ")}`;
+  } catch (e) {
+    release();
+    throw e;
+  }
+}
+
+/** Take slot A, retrying every SLOT_RETRY_MS for up to SLOT_WAIT_MAX_MS. */
+export async function holdSlot(d: SoakDeps): Promise<Hold> {
+  const deadline = d.now().getTime() + SLOT_WAIT_MAX_MS;
+  for (;;) {
+    const h = await tryHold(d);
+    if (typeof h !== "string") return h;
+    if (d.now().getTime() + SLOT_RETRY_MS > deadline) throw new Error(`slot A stayed busy for ${SLOT_WAIT_MAX_MS / 60_000} min (${h})`);
+    d.log(`  slot A is busy (${h}); trying again in ${SLOT_RETRY_MS / 1000} s`);
+    await d.sleep(SLOT_RETRY_MS);
+  }
 }
 
 async function waitFor(d: SoakDeps, id: string, token: string, want: readonly IncidentState[]): Promise<IncidentState | "timeout"> {
@@ -73,22 +129,120 @@ async function waitFor(d: SoakDeps, id: string, token: string, want: readonly In
   }
 }
 
-/** One demo: born and live, resolved, its glass gone. A 429 (one demo at a time) waits out retry_after_s. */
-export async function oneBirth(d: SoakDeps, demoPin: string): Promise<{ incident_id: string | null; ok: boolean; detail: string }> {
-  let r = await d.http.post("/api/demo", { demo_pin: demoPin });
-  for (let tries = 0; r.status === 429 && tries < 10; tries++) {
-    await d.sleep(Math.min(60, Number((r.json as { retry_after_s?: unknown } | null)?.retry_after_s) || 5) * 1000);
-    r = await d.http.post("/api/demo", { demo_pin: demoPin });
+/** The names of the live glasses of these incidents. */
+export async function glassesOf(fleet: Fleet, ids: readonly string[]): Promise<string[]> {
+  return (await fleet.list(GLASS_ANY_PREFIX)).map((s) => s.name).filter((n) => ids.includes(parseGlassName(n)?.incident_id ?? ""));
+}
+
+export interface BirthResult {
+  incident_id: string | null;
+  ok: boolean;
+  detail: string;
+}
+
+/** Live, resolved, and no glass left at "resolved". Never throws: an error is a failed birth that keeps its incident id. */
+async function liveAndResolved(d: SoakDeps, demo: DemoResponse): Promise<BirthResult> {
+  const fail = (detail: string): BirthResult => ({ incident_id: demo.incident_id, ok: false, detail });
+  try {
+    const live = await waitFor(d, demo.incident_id, demo.token, ["live"]);
+    if (live !== "live") return fail(`never live (${live})`);
+    const resolve = await d.http.post(`/api/incidents/${demo.incident_id}/resolve`, { token: demo.token });
+    if (resolve.status !== 202) return fail(`resolve → ${resolve.status}`);
+    const done = await waitFor(d, demo.incident_id, demo.token, ["resolved"]);
+    const left = await glassesOf(d.fleet, [demo.incident_id]);
+    return { incident_id: demo.incident_id, ok: done === "resolved" && left.length === 0, detail: `${done}${left.length ? `, ${left.join(", ")} still exists` : ", glass gone"}` };
+  } catch (e) {
+    return fail(message(e));
   }
-  if (r.status !== 200) return { incident_id: null, ok: false, detail: `POST /api/demo → ${r.status} ${JSON.stringify(r.json).slice(0, 120)}` };
-  const demo = r.json as DemoResponse;
-  const live = await waitFor(d, demo.incident_id, demo.token, ["live"]);
-  if (live !== "live") return { incident_id: demo.incident_id, ok: false, detail: `never live (${live})` };
-  const resolve = await d.http.post(`/api/incidents/${demo.incident_id}/resolve`, { token: demo.token });
-  if (resolve.status !== 202) return { incident_id: demo.incident_id, ok: false, detail: `resolve → ${resolve.status}` };
-  const done = await waitFor(d, demo.incident_id, demo.token, ["resolved"]);
-  const left = await findGlass(d.fleet, demo.incident_id);
-  return { incident_id: demo.incident_id, ok: done === "resolved" && left === null, detail: `${done}${left ? `, ${left} still exists` : ", glass gone"}` };
+}
+
+const retryAfterMs = (json: unknown) => Math.min(SLOT_HOLD_MAX_MS, Math.max(1_000, (Number((json as { retry_after_s?: unknown } | null)?.retry_after_s) || 5) * 1000));
+
+/** One demo inside its own hold of slot A, which is returned still held. A 429 waits out retry_after_s with the slot released. */
+export async function birthInSlot(d: SoakDeps, demoPin: string): Promise<{ hold: Hold; result: BirthResult }> {
+  for (let tries = 1; ; tries++) {
+    const hold = await holdSlot(d);
+    let r: { status: number; json: unknown };
+    try {
+      r = await d.http.post("/api/demo", { demo_pin: demoPin });
+    } catch (e) {
+      return { hold, result: { incident_id: null, ok: false, detail: `POST /api/demo: ${message(e)}` } };
+    }
+    if (r.status === 429 && tries < MAX_DEMO_TRIES) {
+      hold.release(); // no birth started: nothing of ours is alive
+      const ms = retryAfterMs(r.json);
+      d.log(`  the door answered 429 (${(r.json as { error?: unknown } | null)?.error ?? "?"}): waiting ${ms / 1000} s with slot A released`);
+      await d.sleep(ms);
+      continue;
+    }
+    if (r.status !== 200) return { hold, result: { incident_id: null, ok: false, detail: `POST /api/demo → ${r.status} ${JSON.stringify(r.json).slice(0, 120)}` } };
+    return { hold, result: await liveAndResolved(d, r.json as DemoResponse) };
+  }
+}
+
+/**
+ * Before the lock goes back: wait up to GONE_WAIT_MS for the incident's glasses to go, then destroy what is left (the
+ * cli actor may delete glasses) and keep only those whose 404 is not confirmed. A list that fails counts as not gone.
+ */
+export async function leftAlive(d: SoakDeps, incident: string): Promise<string[]> {
+  const deadline = d.now().getTime() + GONE_WAIT_MS;
+  try {
+    let left = await glassesOf(d.fleet, [incident]);
+    while (left.length && d.now().getTime() < deadline) {
+      await d.sleep(GONE_POLL_MS);
+      left = await glassesOf(d.fleet, [incident]);
+    }
+    const stuck: string[] = [];
+    for (const name of left) {
+      const r = await d.fleet.destroy(name).catch(() => null);
+      d.log(`  ${name}: still alive after ${GONE_WAIT_MS / 1000} s, destroyed by soak: ${r?.confirmed404 ? "404 confirmed" : "404 NOT confirmed"}`);
+      if (!r?.confirmed404) stuck.push(name);
+    }
+    return stuck;
+  } catch (e) {
+    d.log(`  incident ${incident}: its glasses could not be listed (${message(e)})`);
+    return [`bgx-glass-?-${incident} (not listed)`];
+  }
+}
+
+export interface SoakRun {
+  ids: string[];
+  ok: number;
+  /** Glasses whose 404 could not be confirmed: slot A is still held, and soak exits 1. */
+  stuck: string[];
+  /** The longest single hold of slot A, ms. */
+  longestHoldMs: number;
+  /** Why soak stopped before N births, if it did. */
+  stopped: string | null;
+}
+
+export async function runSoak(d: SoakDeps, demoPin: string, n: number): Promise<SoakRun> {
+  const run: SoakRun = { ids: [], ok: 0, stuck: [], longestHoldMs: 0, stopped: null };
+  for (let i = 1; i <= n; i++) {
+    let held: { hold: Hold; result: BirthResult };
+    try {
+      held = await birthInSlot(d, demoPin);
+    } catch (e) {
+      run.stopped = message(e);
+      return run;
+    }
+    const { hold, result: b } = held;
+    if (b.incident_id) run.ids.push(b.incident_id);
+    if (b.ok) run.ok++;
+    d.log(`birth ${i}/${n}: incident ${b.incident_id ?? "none"}: ${b.ok ? "ok" : "FAILED"} (${b.detail})`);
+    run.stuck = b.incident_id ? await leftAlive(d, b.incident_id) : [];
+    run.longestHoldMs = Math.max(run.longestHoldMs, d.now().getTime() - hold.takenAt);
+    if (run.stuck.length) {
+      run.stopped = `${run.stuck.join(", ")} not confirmed gone: slot A stays taken (${d.lock})`;
+      return run;
+    }
+    hold.release();
+    if (!b.ok) {
+      run.stopped = `birth ${i} failed`;
+      return run;
+    }
+  }
+  return run;
 }
 
 export interface SoakSummary {
@@ -108,12 +262,11 @@ export async function summarize(fleet: Fleet, ledgerDb: string, ids: readonly st
     const v = nearestRank(er, q);
     return v === null ? null : round(v, 2);
   };
-  const left = (await fleet.list(GLASS_ANY_PREFIX)).map((s) => s.name).filter((n) => ids.includes(parseGlassName(n)?.incident_id ?? ""));
-  return { births: ids.length, ok: okCount, confirmed404: births.filter((r) => r.payload.step === "confirm_404").length, erSheetP50: p(50), erSheetP95: p(95), glassesLeft: left };
+  return { births: ids.length, ok: okCount, confirmed404: births.filter((r) => r.payload.step === "confirm_404").length, erSheetP50: p(50), erSheetP95: p(95), glassesLeft: await glassesOf(fleet, ids) };
 }
 
 export const soakCommand: Command = {
-  summary: "N demo births through the running laptop door, holding slot A; confirm_404 and PIN → ER sheet p50 from its ledger",
+  summary: "N demo births through the running laptop door, slot A held per birth; confirm_404 and PIN → ER sheet p50 from its ledger",
   usage: "soak --births <1-60> --slot A [--door <url>] [--ledger <db>]",
   async run(args, io) {
     const n = intFlag(args, "births", 1, SOAK_MAX_BIRTHS);
@@ -123,27 +276,16 @@ export const soakCommand: Command = {
     const pin = loadFamily(demoPath).auth.demo_pin;
     if (!pin) throw new Error(`${demoPath} has no demo PIN`);
     const fleet = io.fleet();
-    const busy = (await fleet.list(GLASS_ANY_PREFIX)).map((s) => s.name);
-    if (busy.length) throw new Error(`a glass is alive (${busy.join(", ")}): the one slot is busy`);
-    const release = takeSlot(SLOT_LOCK, "W5 soak", io.now());
-    const deps: SoakDeps = { http: doorHttp(base), fleet, sleep: (ms) => io.sleep(ms), now: () => io.now(), log: io.out };
-    const ids: string[] = [];
-    let ok = 0;
-    try {
-      for (let i = 1; i <= n; i++) {
-        const b = await oneBirth(deps, pin);
-        if (b.incident_id) ids.push(b.incident_id);
-        if (b.ok) ok++;
-        io.out(`birth ${i}/${n}: incident ${b.incident_id ?? "none"}: ${b.ok ? "ok" : "FAILED"} (${b.detail})`);
-        if (!b.ok) break;
-      }
-    } finally {
-      release();
+    const run = await runSoak({ http: doorHttp(base), fleet, sleep: (ms) => io.sleep(ms), now: () => io.now(), log: io.out, lock: SLOT_LOCK }, pin, n);
+    if (run.stuck.length) {
+      io.err(`soak: ${run.stopped}. Delete each with sprite destroy --force -s <name>, confirm the 404, then remove ${SLOT_LOCK}.`);
+      return 1;
     }
+    if (run.stopped) io.err(`soak: stopped: ${run.stopped}`);
     const ledger = await doorLedger(io, "dev", flagValue(args, "ledger"));
     try {
-      const s = await summarize(fleet, ledger.path, ids, ok);
-      io.out(`births ${s.births}, ok ${s.ok}, confirm_404 rows ${s.confirmed404}, PIN → ER sheet p50 ${s.erSheetP50 ?? "–"} s, p95 ${s.erSheetP95 ?? "–"} s, glasses left: ${s.glassesLeft.length ? s.glassesLeft.join(", ") : "none"}`);
+      const s = await summarize(fleet, ledger.path, run.ids, run.ok);
+      io.out(`births ${s.births}, ok ${s.ok}, confirm_404 rows ${s.confirmed404}, PIN → ER sheet p50 ${s.erSheetP50 ?? "–"} s, p95 ${s.erSheetP95 ?? "–"} s, glasses left: ${s.glassesLeft.length ? s.glassesLeft.join(", ") : "none"}, slot A held at most ${round(run.longestHoldMs / 60_000, 1)} min at a time`);
       return s.ok === n && s.confirmed404 === n && s.glassesLeft.length === 0 ? 0 : 1;
     } finally {
       ledger.cleanup();
