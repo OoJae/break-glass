@@ -15,6 +15,8 @@ export const BUNDLE_ENTRIES = {
   glass: "src/glass/main.ts",
   desk: "src/desk/main.ts",
   door: "src/door/main.ts",
+  /** W5's shelf builder, run on bg-door by `shelf build --prod` (bg-door has no npm, so bundles only). */
+  shelf: "src/cli/shelf-fetch.ts",
 } as const;
 export type BundleName = keyof typeof BUNDLE_ENTRIES;
 export const BUNDLE_NAMES = Object.keys(BUNDLE_ENTRIES) as BundleName[];
@@ -122,7 +124,7 @@ export function copyPublic(src: string, dest: string): void {
 
 export const bundleCommand: Command = {
   summary: "build dist/<name>.js and dist/<name>.manifest.json",
-  usage: "bundle <glass|desk|door|all> [--out <dir>]",
+  usage: "bundle <glass|desk|door|shelf|all> [--out <dir>]",
   async run(args, io) {
     const which = args.positional[0];
     const names: BundleName[] = which === "all" ? BUNDLE_NAMES : BUNDLE_NAMES.filter((n) => n === which);

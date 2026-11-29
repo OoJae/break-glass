@@ -81,6 +81,6 @@ describe("bundles", () => {
   test("the bundle command refuses an unknown name with a usage error", async () => {
     const io = memIo();
     expect(await main(["bundle", "kitchen"], io)).toBe(2);
-    expect(io.errors.join("\n")).toContain("expected glass | desk | door | all");
+    expect(io.errors.join("\n")).toContain("expected glass | desk | door | shelf | all");
   });
 });

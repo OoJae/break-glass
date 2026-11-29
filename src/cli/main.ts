@@ -12,6 +12,7 @@ import { labelLinksCommand } from "./labels.ts";
 import { cliAgentHome, processIo, type CliIo, type Command } from "./io.ts";
 import { reapCommand } from "./reap.ts";
 import { reportCommand } from "./report.ts";
+import { shelfCommand } from "./shelf.ts";
 import { soakCommand } from "./soak.ts";
 import { statusCommand } from "./status.ts";
 import { usageCommand } from "./usage.ts";
@@ -32,6 +33,7 @@ export const COMMANDS: Readonly<Record<string, Command>> = {
   usage: usageCommand,
   "label-links": labelLinksCommand,
   soak: soakCommand,
+  shelf: shelfCommand,
   connectors: connectorsCommand,
 };
 
