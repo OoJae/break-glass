@@ -431,7 +431,7 @@ export function createRuntime(ctx: DoorContext, input: RuntimeInput): Runtime {
         fakeSeed: incident.mode === "demo" && ctx.cfg.backends.box === "fake" ? input.fakeSeed() : null,
         pinAtMs,
       },
-      { fleet, now: ctx.now, onStep: stepper(birthing) },
+      { fleet, now: ctx.now, onStep: stepper(birthing), onCreate: (sprite) => void ops.noteCreation({ sprite, mode: incident.mode, incident_id: id, at_ms: ctx.now().getTime() }) },
     );
     leftoversOf(birthing, result.leftovers);
     if (!result.ok) return failIncident(birthing, `${result.error}: ${result.detail}`);

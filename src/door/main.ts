@@ -1,9 +1,10 @@
 /**
  * The door (BUILD_SPEC §1, §5 W1): `bun run src/door/main.ts serve | selftest [--stub-glass] | label-links`.
  *
- * startDoor() wires the door: door.lock, ops.db, the HMAC key, the families, the Sprites fleet, the pager (W6), the
- * desk link (lease, I-34), the courier, the incident runtime (runtime.ts, which picks up the live incidents of a door
- * that restarted), the reaper, the keep-awake (bg-door) and W4's startServer with this door's routes and viewer hook.
+ * startDoor() wires the door: door.lock, ops.db (plus the creates the ledger recorded, for the demo budget of
+ * budget.ts), the HMAC key, the families, the Sprites fleet, the pager (W6), the desk link (lease, I-34), the courier,
+ * the incident runtime (runtime.ts, which picks up the live incidents of a door that restarted), the reaper, the
+ * keep-awake (bg-door) and W4's startServer with this door's routes and viewer hook.
  *   selftest     Setup B live check (M2): one demo glass in the org's one slot, its ER sheet, resolve, the 404.
  *   label-links  one signed /label/:token link per deck and labeler, for the person who hands them out.
  */
@@ -11,11 +12,13 @@ import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createFleet, fleetFs, localFs, transportFromEnv } from "../core/fleet.ts";
+import { ledger } from "../core/ledger.ts";
 import { heartbeat } from "../core/sprite.ts";
 import { PATHS, newEpoch, type Emit, type Fleet, type IncidentMode, type RoleId, type SpriteFs, type UiAudience, type UiEvent, type UiEventType } from "../shared/contracts.ts";
 import { emit as emitUi, startServer } from "../ui/server.ts";
 import { createDoorApi, createPageSender, type DoorContext } from "./api.ts";
 import { createPinGate, lockoutAlertPages } from "./auth.ts";
+import { importLedgerCreations } from "./budget.ts";
 import { doorConfigFromEnv, doorPaths, familyFor, loadFamilies } from "./config.ts";
 import { createPhoneRegistry } from "./computers.ts";
 import { createCourier } from "./courier.ts";
@@ -78,6 +81,12 @@ export async function startDoor(opts: StartDoorOptions = {}): Promise<DoorHandle
   process.env.AGENT_HOME ??= paths.agentHome;
   const lock = acquireDoorLock(paths.lock, now());
   const ops = openOps(paths.ops);
+  // The creates this door's ledger recorded before ops.db kept them count against the token's reserve (budget.ts).
+  try {
+    importLedgerCreations(ops, ledger().db);
+  } catch (err) {
+    console.error(`door: the ledger's earlier creates were not read: ${(err as Error).message}`);
+  }
   const families = loadFamilies(cfg);
   const tokens = createTokens(loadOrCreateKey(paths.hmacKey), now);
   const fleet = opts.fleet ?? createFleet(transportFromEnv(env), "door", { mode: cfg.mode });

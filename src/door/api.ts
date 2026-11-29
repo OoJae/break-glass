@@ -53,6 +53,7 @@ import type { DoorPager } from "./pager/index.ts";
 import { runProof } from "./proof.ts";
 import { capabilityMatches, type PinGate } from "./auth.ts";
 import { buildBill, readUsage } from "./bill.ts";
+import { demoRefusal } from "./budget.ts";
 import { computerRows, newestFirst, phoneRows, type AccessSeen, type PhoneRegistry } from "./computers.ts";
 import { doorPaths, familyFor, renderContextOf, type DoorConfig, type Families } from "./config.ts";
 import type { Courier } from "./courier.ts";
@@ -276,6 +277,8 @@ export function createDoorApi(ctx: DoorContext) {
   /** Who may see an incident: anyone for a demo; its own token (incident or demo session) otherwise. */
   const canSee = (row: IncidentRow, viewer: UiViewer) => MODE_RULES[row.mode].audience === "public" || viewer.incident_id === row.incident_id;
   const demoByClient = new Map<string, number>();
+  /** The demo budget's last refusal reason, so the door's log says it once, not once per request. */
+  let saidBudget: string | null = null;
   /** Open an incident, page every on-call role, then start the birth (I-14: pages never wait on the birth). */
   const summary = (row: IncidentRow) => summaryOf(row, familyFor(ctx.families, row.mode)?.tz);
   /**
@@ -393,6 +396,15 @@ export function createDoorApi(ctx: DoorContext) {
       const left = Math.max(1, Math.ceil((Date.parse(demo.opened_at) + demo.max_age_s * 1000 - t) / 1000));
       return fail(429, "queue_full", { retry_after_s: Math.min(left, 86_400) });
     }
+    // The door-wide demo birth budget (budget.ts, SEC-12): §3.7's 503 for "no free slot for a demo", which the drill
+    // page shows as "Not available right now. Try again in N s.".
+    const refused = demoRefusal(ctx.ops, ctx.cfg.demoBudget, { now: ctx.now(), restrictedToken: ctx.cfg.backends.transport === "token" });
+    if (refused) {
+      if (saidBudget !== refused.why) console.error(`door: demos refused: ${refused.detail}`);
+      saidBudget = refused.why;
+      return fail(503, "not_available", refused.retry_after_s === null ? {} : { retry_after_s: refused.retry_after_s });
+    }
+    saidBudget = null;
     if (live.length >= ctx.cfg.maxGlasses) return fail(503, "not_available");
     demoByClient.set(client, t);
     const paging = await open("demo", "er_visit");

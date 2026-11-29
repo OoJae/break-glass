@@ -5,8 +5,17 @@
  *   BG_DEMO_FAMILY  the Demo Family (demo/family.demo.json in dev, PATHS.door.demoFamily in prod). Required.
  * Each file must pass V.family and familyIssues(); the door refuses to start otherwise. real and drill incidents use
  * the real family; demos use the Demo Family.
+ *
+ * The demo birth budget (budget.ts, SEC-12); real and drill births are never limited by it:
+ *   BG_DEMO_PER_HOUR    demos opened per rolling hour, door-wide (default 12; 0 stops demos)
+ *   BG_DEMO_PER_DAY     demos opened per UTC day, door-wide (default 100)
+ *   BG_DEMO_RESERVE     with BG_TRANSPORT=token: no new demo once one more create would leave fewer than this many of
+ *                       the token's creations (default 200)
+ *   BG_TOKEN_CREATIONS  the restricted token's max_sprites_total (default 1000)
+ *   BG_TOKEN_MINTED_AT  when that token was minted (ISO 8601); creates kept before it do not count. Default: the
+ *                       token file's mtime (BG_TOKEN_FILE), else every kept create counts
  */
-import { readFileSync } from "node:fs";
+import { readFileSync, statSync } from "node:fs";
 import { homedir, hostname } from "node:os";
 import { join } from "node:path";
 import {
@@ -48,7 +57,27 @@ export interface DoorConfig {
   boxConnections: { binder: string | null; demo: string | null };
   familyPath: string | null;
   demoFamilyPath: string;
+  demoBudget: DemoBudget;
 }
+
+/** The demo birth budget (see the header and budget.ts). */
+export interface DemoBudget {
+  perHour: number;
+  perDay: number;
+  reserve: number;
+  tokenCreations: number;
+  /** When the restricted token was minted (ms), or null: every kept create counts. */
+  mintedAtMs: number | null;
+}
+
+export const DEMO_BUDGET_ENV = {
+  perHour: "BG_DEMO_PER_HOUR",
+  perDay: "BG_DEMO_PER_DAY",
+  reserve: "BG_DEMO_RESERVE",
+  tokenCreations: "BG_TOKEN_CREATIONS",
+  mintedAt: "BG_TOKEN_MINTED_AT",
+} as const;
+export const DEMO_BUDGET_DEFAULTS: Readonly<Omit<DemoBudget, "mintedAtMs">> = { perHour: 12, perDay: 100, reserve: 200, tokenCreations: 1000 };
 
 export function loadFamily(path: string): FamilyConfig {
   const raw: unknown = JSON.parse(readFileSync(path, "utf8"));
@@ -97,6 +126,32 @@ function intEnv(env: Record<string, string | undefined>, key: string, fallback: 
   return n;
 }
 
+function mtimeMs(path: string): number | null {
+  try {
+    return statSync(path).mtimeMs;
+  } catch {
+    return null;
+  }
+}
+
+/** The demo budget from the environment (see the header). Throws RangeError on a value out of range. */
+export function demoBudgetFromEnv(env: Record<string, string | undefined>, backends: Pick<Backends, "transport">): DemoBudget {
+  const minted = env[DEMO_BUDGET_ENV.mintedAt];
+  let mintedAtMs: number | null = null;
+  if (minted) {
+    mintedAtMs = Date.parse(minted);
+    if (!/^\d{4}-\d{2}-\d{2}T/.test(minted) || !Number.isFinite(mintedAtMs)) throw new RangeError(`${DEMO_BUDGET_ENV.mintedAt}=${minted}: expected an ISO 8601 time`);
+  } else if (backends.transport === "token") mintedAtMs = mtimeMs(env[ENV.tokenFile] ?? PATHS.door.token);
+  const d = DEMO_BUDGET_DEFAULTS;
+  return {
+    perHour: intEnv(env, DEMO_BUDGET_ENV.perHour, d.perHour, 0, 1000),
+    perDay: intEnv(env, DEMO_BUDGET_ENV.perDay, d.perDay, 0, 10_000),
+    reserve: intEnv(env, DEMO_BUDGET_ENV.reserve, d.reserve, 0, 1_000_000),
+    tokenCreations: intEnv(env, DEMO_BUDGET_ENV.tokenCreations, d.tokenCreations, 1, 1_000_000),
+    mintedAtMs,
+  };
+}
+
 export function doorConfigFromEnv(env: Record<string, string | undefined> = process.env): DoorConfig {
   const mode = modeFromEnv(env);
   const backends = backendsFromEnv(env);
@@ -117,6 +172,7 @@ export function doorConfigFromEnv(env: Record<string, string | undefined> = proc
     boxConnections: parseBoxConnections(env[ENV.boxConnections]),
     familyPath: env[ENV.family] || null,
     demoFamilyPath: env[ENV.demoFamily] ?? (mode === "prod" ? PATHS.door.demoFamily : "demo/family.demo.json"),
+    demoBudget: demoBudgetFromEnv(env, backends),
   };
 }
 

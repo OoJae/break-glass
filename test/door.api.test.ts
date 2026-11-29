@@ -12,7 +12,7 @@ import { fleetFs } from "../src/core/fleet.ts";
 import { MAX_SUMMARIES, createDoorApi, createPageSender, routeLabel, type DoorContext } from "../src/door/api.ts";
 import { createPhoneRegistry } from "../src/door/computers.ts";
 import { lockoutAlertPages, createPinGate } from "../src/door/auth.ts";
-import { familyFor, type DoorConfig } from "../src/door/config.ts";
+import { DEMO_BUDGET_DEFAULTS, familyFor, type DemoBudget, type DoorConfig } from "../src/door/config.ts";
 import { createCourier } from "../src/door/courier.ts";
 import { openIncident, transition } from "../src/door/incidents.ts";
 import { openOps, type IncidentRow } from "../src/door/opslog.ts";
@@ -29,13 +29,23 @@ process.env.AGENT_HOME ??= join(home, "agent");
 const T0 = new Date("2026-11-29T08:07:16Z");
 const BASE = "http://door.test";
 
-function setup(opts: { mode?: "dev" | "prod"; family?: boolean } = {}) {
-  const ops = openOps(join(mkdtempSync(join(home, "state-")), "ops.db"));
+interface SetupOptions {
+  mode?: "dev" | "prod";
+  family?: boolean;
+  /** ops.db to open (default: a new one), so a test can open the same state again as a restarted door would. */
+  opsPath?: string;
+  backends?: Partial<DoorConfig["backends"]>;
+  budget?: Partial<DemoBudget>;
+}
+
+function setup(opts: SetupOptions = {}) {
+  const opsPath = opts.opsPath ?? join(mkdtempSync(join(home, "state-")), "ops.db");
+  const ops = openOps(opsPath);
   const families = { real: opts.family === false ? null : testFamily(), demo: demoFamily() };
   const cfg: DoorConfig = {
     mode: opts.mode ?? "dev",
     idKind: "dev",
-    backends: { ...DEV_PRESET },
+    backends: { ...DEV_PRESET, ...opts.backends },
     doorHome: home,
     doorUrl: BASE,
     doorId: "laptop:test",
@@ -45,8 +55,10 @@ function setup(opts: { mode?: "dev" | "prod"; family?: boolean } = {}) {
     boxConnections: { binder: null, demo: null },
     familyPath: null,
     demoFamilyPath: "demo/family.demo.json",
+    demoBudget: { ...DEMO_BUDGET_DEFAULTS, mintedAtMs: null, ...opts.budget },
   };
-  const now = () => T0;
+  let nowMs = T0.getTime();
+  const now = () => new Date(nowMs);
   const tokens = createTokens(new Uint8Array(32).fill(3), now);
   const events: Array<{ type: string; payload: Record<string, unknown>; audience: UiAudience }> = [];
   const emit = (type: string, payload: Record<string, unknown>, audience: UiAudience = "public") => void events.push({ type, payload, audience });
@@ -96,7 +108,7 @@ function setup(opts: { mode?: "dev" | "prod"; family?: boolean } = {}) {
     const res = await api.handle(new Request(url, { method, headers: { "content-type": "application/json", ...headers }, body: body === undefined ? undefined : JSON.stringify(body) }), url);
     return res ? { status: res.status, body: (await res.json().catch(() => null)) as Record<string, unknown>, headers: res.headers } : null;
   };
-  return { ops, families, tokens, pager, fake, deskFs, courier, events, births, resolved, timeline, api, call, ctx, sent };
+  return { ops, opsPath, families, tokens, pager, fake, deskFs, courier, events, births, resolved, timeline, api, call, ctx, sent, tick: (ms: number) => (nowMs += ms) };
 }
 
 const scan = (pin = TEST_PIN, extra: Record<string, unknown> = {}) => ({ cap: TEST_CAPABILITY, pin, ...extra });
@@ -283,6 +295,91 @@ describe("demos and session routes", () => {
     transition(s.ops, id, "birthing", { glass });
     s.courier.attachGlass(id, glass);
     expect((await s.call("POST", `/api/incidents/${id}/edit`, { token, edit_id: "ada_first_tonight" }))?.status).toBe(202);
+  });
+});
+
+describe("the demo birth budget (SEC-12)", () => {
+  /** A demo from `client`, closed at once (as a scripted client resolving each demo would), so the next one may start. */
+  const demoFrom = async (s: ReturnType<typeof setup>, client: string) => {
+    const r = await s.call("POST", "/api/demo", { demo_pin: "4242" }, { "x-forwarded-for": client });
+    if (r?.status === 200) s.ops.updateIncident(r.body.incident_id as string, { state: "resolved", resolved_at: s.ctx.now().toISOString() });
+    return r;
+  };
+  const closeAll = (s: ReturnType<typeof setup>) => {
+    for (const r of s.ops.incidents()) s.ops.updateIncident(r.incident_id, { state: "resolved" });
+  };
+
+  test("rotating clients get 12 demos per rolling hour door-wide, then 503 not_available with retry_after_s; real and drill scans still open", async () => {
+    const s = setup();
+    for (let i = 1; i <= 12; i++) {
+      expect((await demoFrom(s, `198.51.100.${i}`))?.status).toBe(200);
+      s.tick(20_000);
+    }
+    const refused = await demoFrom(s, "198.51.100.99");
+    expect(refused?.status).toBe(503);
+    expect(refused?.body).toEqual({ error: "not_available", retry_after_s: 3600 - 12 * 20 });
+    expect(validate(API_SCHEMAS.ApiError, refused?.body)).toEqual([]);
+    expect(s.births).toHaveLength(12);
+    // Real and drill incidents are never limited by the budget.
+    const drill = await s.call("POST", "/api/scan", scan(TEST_PIN, { drill: true }));
+    expect(drill?.status).toBe(200);
+    const real = await s.call("POST", "/api/scan", scan());
+    expect(real?.status).toBe(200);
+    expect(real?.body.incident_id).not.toBe(drill?.body.incident_id);
+    expect(s.births).toHaveLength(14);
+    closeAll(s);
+    // The first demo leaves the window exactly an hour after it opened.
+    s.tick((3600 - 12 * 20 - 1) * 1000);
+    expect((await demoFrom(s, "198.51.100.100"))?.body).toEqual({ error: "not_available", retry_after_s: 1 });
+    s.tick(1000);
+    expect((await demoFrom(s, "198.51.100.101"))?.status).toBe(200);
+  });
+
+  test("the budget is kept in ops.db: a restarted door over the same state still refuses", async () => {
+    const s = setup();
+    for (let i = 1; i <= 12; i++) {
+      expect((await demoFrom(s, `198.51.100.${i}`))?.status).toBe(200);
+      s.tick(20_000);
+    }
+    const restarted = setup({ opsPath: s.opsPath });
+    restarted.tick(12 * 20_000);
+    expect((await demoFrom(restarted, "203.0.113.50"))?.body).toEqual({ error: "not_available", retry_after_s: 3600 - 12 * 20 });
+  });
+
+  test("at most BG_DEMO_PER_DAY per UTC day: retry_after_s runs to the next UTC midnight", async () => {
+    const s = setup({ budget: { perDay: 3 } });
+    for (let i = 1; i <= 3; i++) {
+      expect((await demoFrom(s, `198.51.100.${i}`))?.status).toBe(200);
+      s.tick(2 * 3600_000);
+    }
+    const now = s.ctx.now().getTime();
+    expect((await demoFrom(s, "198.51.100.9"))?.body).toEqual({ error: "not_available", retry_after_s: Math.ceil((Date.UTC(2026, 10, 30) - now) / 1000) });
+    s.tick(Date.UTC(2026, 10, 30) - now);
+    expect((await demoFrom(s, "198.51.100.10"))?.status).toBe(200);
+    // A budget of 0 stops demos without a retry time.
+    const off = setup({ budget: { perHour: 0 } });
+    expect((await demoFrom(off, "198.51.100.1"))?.body).toEqual({ error: "not_available" });
+  });
+
+  test("with the restricted token, no demo once one more create would leave fewer than the reserve; creates before the mint do not count", async () => {
+    const minted = T0.getTime() - 86_400_000;
+    const kept = (s: ReturnType<typeof setup>, n: number, atMs: number, tag: string) => {
+      for (let i = 0; i < n; i++) s.ops.noteCreation({ sprite: `bgx-glass-r-${tag}${i}`, mode: "real", incident_id: "800001", at_ms: atMs });
+    };
+    const s = setup({ backends: { transport: "token" }, budget: { mintedAtMs: minted } });
+    kept(s, 500, minted - 1, "old"); // the token before this one
+    kept(s, 799, minted + 1000, "new"); // 1000 - 799 - 1 = 200: still the reserve
+    expect((await demoFrom(s, "198.51.100.1"))?.status).toBe(200);
+    kept(s, 1, minted + 2000, "last");
+    const refused = await demoFrom(s, "198.51.100.2");
+    expect(refused?.status).toBe(503);
+    expect(refused?.body).toEqual({ error: "not_available" });
+    // The reserve is for real and drill births.
+    expect((await s.call("POST", "/api/scan", scan(TEST_PIN, { drill: true })))?.status).toBe(200);
+    // Over `sprite api` (Setup B) births do not spend the restricted token: only the hour and day budgets apply.
+    const cli = setup({ budget: { mintedAtMs: minted } });
+    kept(cli, 900, minted + 1000, "cli");
+    expect((await demoFrom(cli, "198.51.100.1"))?.status).toBe(200);
   });
 });
 

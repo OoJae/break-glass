@@ -10,7 +10,7 @@ import { fleetFs } from "../../../src/core/fleet.ts";
 import { createDoorApi, createPageSender, type DoorContext } from "../../../src/door/api.ts";
 import { createPinGate } from "../../../src/door/auth.ts";
 import { createPhoneRegistry } from "../../../src/door/computers.ts";
-import { familyFor, type DoorConfig, type Families } from "../../../src/door/config.ts";
+import { DEMO_BUDGET_DEFAULTS, familyFor, type DoorConfig, type Families } from "../../../src/door/config.ts";
 import { createCourier } from "../../../src/door/courier.ts";
 import { openOps } from "../../../src/door/opslog.ts";
 import { createPager } from "../../../src/door/pager/index.ts";
@@ -64,6 +64,7 @@ export function setup(o: RuntimeSetupOptions = {}) {
     boxConnections: { binder: null, demo: null },
     familyPath: null,
     demoFamilyPath: "demo/family.demo.json",
+    demoBudget: { ...DEMO_BUDGET_DEFAULTS, mintedAtMs: null },
     ...o.cfg,
     backends: { ...DEV_PRESET, shelf: o.shelf ?? "off", ...o.cfg?.backends },
   };

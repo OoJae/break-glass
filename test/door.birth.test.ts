@@ -96,7 +96,10 @@ describe("birth order (§6)", () => {
     expect(a.fake.calls.filter((c) => c.op === "destroy")).toEqual([]);
     const b = setup("demo");
     await b.fake.fleet.create(`bgx-glass-d-${b.row.incident_id}`);
-    const r2 = await birth(b.input, { fleet: b.fake.fleet, now: () => T0 });
+    const told: string[] = [];
+    const r2 = await birth(b.input, { fleet: b.fake.fleet, now: () => T0, onCreate: (sprite) => void told.push(sprite) });
+    // SEC-12: each create sent is told before it goes, refused or not (each may spend one of the token's creations).
+    expect(told).toEqual([`bgx-glass-d-${b.row.incident_id}`, `bgx-glass-d-${b.row.incident_id}-2`]);
     expect(r2).toMatchObject({ ok: true, attempt: 2 });
     expect(b.fake.calls.filter((c) => c.op === "destroy")).toEqual([]);
     expect(b.fake.sprites.has(`bgx-glass-d-${b.row.incident_id}`)).toBe(true);

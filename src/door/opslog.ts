@@ -2,7 +2,8 @@
  * ops.db: the door's own state on bun:sqlite (BUILD_SPEC §1, §3.2). It holds what the door must not forget across a
  * restart: incidents and their states, the last incident id of each kind, PIN failures and locks, the courier's
  * cursors, glass_out counts for the covert-channel caps, page-id counters, the ASKs sent and their verdicts, the
- * adopted on-call order of each incident, its latest needs (for allow_auto), the desk's logistics answers and decks.
+ * adopted on-call order of each incident, its latest needs (for allow_auto), the desk's logistics answers and decks,
+ * and every glass create the door sent (`creations`: the restricted token's lifetime cap, the demo budget of budget.ts).
  *
  * It never holds a question, a token, a signed link or anything from the binder (I-8). Family-scoped facts (who is on
  * call) are role ids. Pages are kept only as their UI copy (PageView: every link replaced, I-26), so a reload after
@@ -67,6 +68,14 @@ export interface RosterRow {
   pending: { on_call: RoleId[]; plan_version: number; edited_by: RoleId | null; confirm_id: string } | null;
 }
 
+/** One create the door sent (POST /v1/sprites): each spends one of the restricted token's lifetime creations. */
+export interface CreationRow {
+  sprite: string;
+  mode: IncidentMode;
+  incident_id: string;
+  at_ms: number;
+}
+
 export interface Ops extends PinStore {
   readonly path: string;
   lastIncidentId(kind: "prod" | "dev"): string | null;
@@ -75,6 +84,12 @@ export interface Ops extends PinStore {
   updateIncident(id: string, patch: Partial<Omit<IncidentRow, "incident_id">>): void;
   incident(id: string): IncidentRow | null;
   incidents(): IncidentRow[];
+  /** When each incident of `mode` opened at or after `sinceIso`, oldest first (the demo budget's windows). */
+  openedSince(mode: IncidentMode, sinceIso: string): string[];
+  /** Keep one create; false if that sprite name was already kept (a create is sent once per name). */
+  noteCreation(row: CreationRow): boolean;
+  /** Creates kept at or after `sinceMs` (every mode). */
+  creationsSince(sinceMs: number): number;
   cursor(stream: string): Cursor | null;
   setCursor(stream: string, cursor: Cursor): void;
   /** glass_out files of `kind` accepted so far for the incident, and the `at` (ms) of the last one. */
@@ -164,6 +179,8 @@ CREATE TABLE IF NOT EXISTS dial_states (namespace TEXT PRIMARY KEY, body TEXT NO
 CREATE TABLE IF NOT EXISTS lessons (incident_id TEXT PRIMARY KEY, body TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS page_views (incident_id TEXT PRIMARY KEY, body TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS replay (incident_id TEXT NOT NULL, n INTEGER NOT NULL, body TEXT NOT NULL, PRIMARY KEY (incident_id, n));
+CREATE TABLE IF NOT EXISTS creations (sprite TEXT PRIMARY KEY, mode TEXT NOT NULL, incident_id TEXT NOT NULL, at_ms INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS incidents_opened ON incidents (mode, opened_at);
 `;
 /** Replay events kept per demo (API_SCHEMAS.ReplayFile allows 5000). */
 export const REPLAY_MAX_EVENTS = 5000;
@@ -218,6 +235,9 @@ export function openOps(path: string): Ops {
     },
     incident: (id) => one<IncidentRow>("SELECT * FROM incidents WHERE incident_id = ?", id),
     incidents: () => all<IncidentRow>("SELECT * FROM incidents ORDER BY opened_at, incident_id"),
+    openedSince: (mode, sinceIso) => all<{ opened_at: string }>("SELECT opened_at FROM incidents WHERE mode = ? AND opened_at >= ? ORDER BY opened_at", mode, sinceIso).map((r) => r.opened_at),
+    noteCreation: (c) => run("INSERT INTO creations (sprite, mode, incident_id, at_ms) VALUES (?, ?, ?, ?) ON CONFLICT(sprite) DO NOTHING", c.sprite, c.mode, c.incident_id, c.at_ms).changes === 1,
+    creationsSince: (sinceMs) => one<{ n: number }>("SELECT COUNT(*) AS n FROM creations WHERE at_ms >= ?", sinceMs)!.n,
     pinFailures: (familyId, sinceMs) => one<{ n: number }>("SELECT COUNT(*) AS n FROM pin_failures WHERE family_id = ? AND at_ms >= ?", familyId, sinceMs)!.n,
     addPinFailure: (familyId, atMs) => void run("INSERT INTO pin_failures (family_id, at_ms) VALUES (?, ?)", familyId, atMs),
     clearPinFailures: (familyId) => void run("DELETE FROM pin_failures WHERE family_id = ?", familyId),

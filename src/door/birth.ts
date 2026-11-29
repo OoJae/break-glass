@@ -106,6 +106,8 @@ export interface BirthDeps {
   now?: () => Date;
   /** Told about each finished step (the UI's computer rows, the glass_born and egress_locked events). */
   onStep?: (step: BirthStep, sprite: string, ok: boolean) => void;
+  /** Told just before each create is sent, whatever it answers: each may spend one of the token's lifetime creations. */
+  onCreate?: (sprite: string) => void;
 }
 
 export type BirthResult =
@@ -198,6 +200,7 @@ export async function birth(input: BirthInput, deps: BirthDeps): Promise<BirthRe
     const sprite = glassName(mode, input.incident.incident_id, attempt);
     const incident: IncidentFile = { ...first, sprite };
     try {
+      deps.onCreate?.(sprite);
       await run(sprite, "create", attempt, () => fleet.create(sprite).catch((e: unknown) => Promise.reject(createError(e))), "create_5xx");
       if (!registryPhase) {
         await run(sprite, "egress_set", attempt, () => fleet.setPolicy(sprite, "network", { rules: GLASS_EGRESS }), "policy_failed");
