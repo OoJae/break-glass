@@ -7,6 +7,10 @@
  *   bun run src/demo/seed.ts check   rebuild them in memory; exit 0 only if each is byte-identical (no git needed)
  *   bun run src/demo/seed.ts check-real <dir> [--family <family.json>]
  *                                     check a real family's binder folder before upload (realcheck.ts)
+ *   bun run src/demo/seed.ts box-ids --connection <id>        (a test glass with the Box grant, after the human script)
+ *   bun run src/demo/seed.ts box-family Ben=<id> Ada=<id> Mom=<id>
+ *   bun run src/demo/seed.ts check-family <family.json> --box fake|gateway
+ *                                     the Demo Family's Box user ids on real Box (boxusers.ts)
  *
  * seedBox() puts a seed's agent-owned files into a real Box through any BoxPort. Every write through a Box connection is
  * authored by the agent account, so human files (README, plan.md, medical/*) are never written here: people make them
@@ -17,6 +21,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join, resolve, sep } from "node:path";
 import { validate, type JsonSchema } from "../core/schema.ts";
 import { BINDER_ROOTS, FAKE_EDIT_IDS, S, V, agentMayWrite, type BinderRoot, type BoxPort, type FakeBoxSeed, type FakeEditId } from "../shared/contracts.ts";
+import { boxFamilyCli, boxIdsCli, checkFamilyCli, readFamily } from "./boxusers.ts";
 import { fakeSeedIssues } from "./fakebox.ts";
 import { buildOrCheck } from "./generated.ts";
 import { checkRealCli } from "./realcheck.ts";
@@ -198,8 +203,26 @@ function filesUnder(dir: string): string[] {
     .sort();
 }
 
-if (import.meta.main) {
-  const [cmd, ...args] = process.argv.slice(2);
-  const usage = "usage: bun run src/demo/seed.ts build | check | check-real <dir> [--family <family.json>]";
-  process.exit(cmd === "check-real" ? checkRealCli(args) : buildOrCheck(cmd, usage, () => SEEDS.map((s) => ({ file: join(DEMO_DIR, s.seed), text: seedJson(buildSeed(s.history)) }))));
+/** The committed Demo Family (its box_user_ids are the fake Box's). */
+export const DEMO_FAMILY_FILE = join(DEMO_DIR, "family.demo.json");
+
+async function main(cmd: string | undefined, args: string[]): Promise<number> {
+  const usage = "usage: bun run src/demo/seed.ts build | check | check-real <dir> [--family <family.json>] | box-ids --connection <id> | box-family <person>=<id> … | check-family <family.json> --box fake|gateway";
+  switch (cmd) {
+    case "check-real":
+      return checkRealCli(args);
+    case "check-family":
+      return checkFamilyCli(args, loadDemoSeed());
+    case "box-family":
+      return boxFamilyCli(args, readFamily(DEMO_FAMILY_FILE), loadDemoSeed());
+    case "box-ids": {
+      // W2's gateway adapter (its §5 export), loaded only here: no other command touches Box or the network.
+      const { createGatewayBox } = await import("../glass/box-gateway.ts");
+      return boxIdsCli(args, { seed: loadDemoSeed(), family: readFamily(DEMO_FAMILY_FILE), boxFor: async (connectionId) => createGatewayBox({ connectionId, actor: "demo" }) });
+    }
+    default:
+      return buildOrCheck(cmd, usage, () => SEEDS.map((s) => ({ file: join(DEMO_DIR, s.seed), text: seedJson(buildSeed(s.history)) })));
+  }
 }
+
+if (import.meta.main) process.exit(await main(process.argv[2], process.argv.slice(3)));

@@ -35,6 +35,16 @@ problems). It reads only the local folder, never Box:
 bun run src/demo/seed.ts check-real ~/family-binder --family <path to family.json>
 ```
 
+`family.demo.json` names the fake Box's user ids (`u-ben`, `u-ada`, `u-mom`). On real Box the glass can attribute a
+plan.md edit only to a roster `box_user_id`, so a door on the gateway Box needs the people's own account ids
+(`box-human-script.md`, "The Box user ids"):
+
+```
+bun run src/demo/seed.ts box-ids --connection <id>                  # on a test glass, after the human script
+bun run src/demo/seed.ts box-family Ben=<id> Ada=<id> Mom=<id> > <file outside the repo>
+bun run src/demo/seed.ts check-family <family.json> --box gateway   # exit 1 for this folder's family.demo.json
+```
+
 JSON has no comments. Files whose shape is a contract (`family.demo.json`, the seeds, the decks, the scenarios) stay
 exactly in that shape, so every consumer validates them unchanged; the text inside the seeds carries the banner. W6's
 own JSON formats lead with `"banner"` and `"synthetic": true`.

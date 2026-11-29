@@ -72,6 +72,36 @@ number is off, stop and tell W6: the glass and the captions count on them.
 Do not upload anything from `records/`, `records/sources/` or `Proposals/` yourself. Those must be the agent's: a
 proposal counts as approved only when a person, not the agent, made its ticked version.
 
+## The Box user ids (the team, 5 minutes, right after step 10)
+
+The glass knows who edited plan.md only by Box user id: it looks up the account that made the version in family.json.
+`demo/family.demo.json` holds the fake Box's ids (`u-ben`, `u-ada`, `u-mom`). With it, Ada's edit on real Box belongs
+to nobody: the door does not page her as #1, and the ER sheet says "Linda Demo" where it should say "Mom". So, before
+anyone films:
+
+1. Tell the team the uploads are done. They read the three ids from the version history you just made, on a test glass
+   (only `bgx-glass-` Sprites hold the Box grant), during the S0.9 checks. They take the glass slot first (BUILD_SPEC
+   §2.4) and destroy the glass afterwards. From the repo root:
+
+   ```bash
+   git archive HEAD src demo package.json | sprite exec --stdin -s <test glass> -- bash -c 'mkdir -p ~/w6 && tar xf - -C ~/w6'
+   sprite exec --no-stdin -s <test glass> -- bash -lc 'cd ~/w6 && bun run src/demo/seed.ts box-ids --connection <Box connection id>'
+   ```
+
+   It prints the account that made each version in the table above, then one id per person. It exits 0 only if every
+   version came from the account the table names, each person used one account, and nobody shared one.
+2. Write the Demo Family for real Box outside the repo, with the ids from the last line `box-ids` printed:
+
+   ```bash
+   mkdir -p ~/bg-secrets
+   bun run src/demo/seed.ts box-family Ben=<id> Ada=<id> Mom=<id> > ~/bg-secrets/family.demo.box.json
+   bun run src/demo/seed.ts check-family ~/bg-secrets/family.demo.box.json --box gateway   # must end with "ok:"
+   ```
+
+3. Start the door with `BG_DEMO_FAMILY=~/bg-secrets/family.demo.box.json`. W5's `deploy door --prod` copies it to
+   bg-door's `secrets/family.demo.json`; the laptop door (Setup B) reads it where it is. Leave `demo/family.demo.json`
+   as it is: the fake Box needs its ids.
+
 ## The agent's files (not you)
 
 From a test glass on the first Box day, `seedBox` writes `records/dad.record.md` (2 versions),
@@ -92,4 +122,5 @@ Never rehearse on plan.md: its version numbers are on camera.
 In Ada's account on her phone, open `plan.md` in Box's editor. Move `1. Ada — child_a` to the top of `## On call`,
 renumber Ben to 2, and add the line `Tonight I'm first, I'm five minutes away. (Ada)` under the first paragraph. The
 result is exactly `demo/edits/ada_first_tonight.plan.md`. Save once. Box shows **plan.md v6 · Ada**, and within one
-5-second poll the glass reads the new order and the door pages Ada as #1.
+5-second poll the glass reads the new order and the door pages Ada as #1. That page needs the door started with the
+Box user ids from the step above.
