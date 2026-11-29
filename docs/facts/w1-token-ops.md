@@ -92,6 +92,7 @@ Not tried with this token: restore (glasses never restore, and the door has no d
   - Nothing took over 2.5 s.
 - **Across all 288 door-side attempts:** 0 timeouts, and one 5xx: the fs/rename 500 above (an immediate error about the wiped directory, not a stall). The slow attempts were only the 16 MiB writes, which are slow by size.
 - **So the retry was never exercised door-side.** The 4% stall rate was measured from the laptop (spike-fleet.md), and it did not show up from bg-door in this window.
+- **From the laptop, later (w1-setup-b.md §3, 10:25 UTC):** 6 calls timed out on their first 3 s attempt in one Setup B run; the retry saved 3 (a destroy, a desk read, a 404 check). The 3 it did not save were fs/writes to a glass, 2 within seconds of its create; the birth retry (`-2`) recovered.
 - **One laptop data point:** in spike 2, `PUT /services/probe` right after a privileges restart timed out twice at 3 s (both Fleet attempts), so the call failed. With a 20 s budget, the same PUT succeeded in spike 3.
 
 ## 4. The privileges policy, `/dev/shm`, and services
