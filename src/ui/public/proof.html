@@ -1,0 +1,254 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#0E0F11">
+  <title>Proof · Break Glass</title>
+  <meta name="description" content="The measured numbers behind Break Glass, each linked to its source in the repo, and what we do not claim.">
+  <meta property="og:title" content="Break Glass: measured, not claimed">
+  <meta property="og:image" content="https://bg-door-b642d.sprites.app/img/og-image.png">
+  <link rel="icon" href="/img/favicon-brand.svg" type="image/svg+xml">
+  <link rel="preload" href="/fonts/big-shoulders-display.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="/fonts/public-sans.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="/fonts/martian-mono.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/css/brand.css">
+  <link rel="stylesheet" href="/css/site.css">
+  <script type="module" src="/vendor/motion/motion.min.js"></script>
+  <script type="module" src="/js/site.js"></script>
+</head>
+<body class="page-proof">
+  <a class="skip" href="#main">Skip to content</a>
+
+  <header class="site-header">
+    <div class="site-header__in">
+      <a class="brandmark" href="/home.html" aria-label="Break Glass, home">
+        <img class="brandmark__glyph" src="/img/brand/glyph.svg" alt="" width="28" height="28">
+        <span class="brandmark__word" aria-hidden="true">Break Glass</span>
+      </a>
+      <nav class="site-nav" aria-label="Site">
+        <ul>
+          <li><a href="/how.html">How it works</a></li>
+          <li><a href="/proof.html" aria-current="page">Proof</a></li>
+          <li><a href="/brand.html">Brand</a></li>
+        </ul>
+      </nav>
+      <a class="btn btn--alarm" href="/drill" data-drill>Try the live drill</a>
+    </div>
+  </header>
+
+  <main id="main">
+    <section class="page-hero intro" aria-labelledby="proof-title">
+      <div class="wrap grid">
+        <p class="kicker intro-fade">Proof</p>
+        <h1 class="display page-hero__title" id="proof-title">
+          <span class="line"><span>Measured,</span></span>
+          <span class="line"><span>not claimed.</span></span>
+        </h1>
+        <div class="page-hero__lede intro-fade intro-fade--late">
+          <p class="lede">Every number here comes from the door's ledger or a file in the repo, and each one links to its source. Setup A is the setup we filmed: the door on the Sprite bg-door, the desk on bgx-desk. The family in every run is made up.</p>
+        </div>
+      </div>
+    </section>
+
+    <section class="section rule-top" aria-labelledby="numbers-title">
+      <div class="wrap">
+        <div class="grid sec-head">
+          <h2 class="display" id="numbers-title" data-lines><span class="line"><span>The numbers</span></span></h2>
+          <p data-reveal>A median here is nearest rank, and n says how many runs it covers. Times are from the PIN unless a card says otherwise.</p>
+        </div>
+        <div class="grid figs">
+          <article class="fig fig--lead" data-reveal>
+            <p class="fig__n">0.16<small>s</small></p>
+            <div>
+              <p class="fig__what">From the PIN to the first page. Everyone on call is paged before the computer that can read the binder exists.</p>
+              <p class="fig__meta">Median of 8 incidents (p95 0.26 s) · m1.pin_to_first_page_s</p>
+              <p class="fig__src">Source: <a href="https://github.com/OoJae/break-glass/blob/main/docs/metrics/metrics.json">docs/metrics/metrics.json</a></p>
+            </div>
+          </article>
+          <article class="fig fig--access" data-reveal>
+            <p class="fig__n window"><span>403</span><span class="arrow" aria-hidden="true">→</span><span class="visually-hidden">, then </span><span class="ok">200</span><span class="arrow" aria-hidden="true">→</span><span class="visually-hidden">, then </span><span>403</span></p>
+            <p class="fig__what">The access window. Before the glass, Box refused the desk and the door. During the emergency it answered the glass. After Resolve it refused both again.</p>
+            <p class="fig__meta">3 of 8 incidents read refused, 200, refused · m2.access_windows. Runs before the real Box was connected read 404 for every caller.</p>
+            <p class="fig__src">Sources: <a href="https://github.com/OoJae/break-glass/blob/main/docs/facts/setup-a-rehearsal.md">docs/facts/setup-a-rehearsal.md</a>, <a href="https://github.com/OoJae/break-glass/blob/main/docs/metrics/metrics.json">metrics.json</a></p>
+          </article>
+          <article class="fig" data-reveal>
+            <p class="fig__n">3.4<small>s</small></p>
+            <p class="fig__what">From the PIN to the ER sheet, written by code inside the glass.</p>
+            <p class="fig__meta">Median of 6 births (p95 10.8 s) · 10.8 s in the filmed run, with the real Box · budget 15 s</p>
+            <p class="fig__src">Sources: <a href="https://github.com/OoJae/break-glass/blob/main/docs/metrics/metrics.json">metrics.json</a>, <a href="https://github.com/OoJae/break-glass/blob/main/docs/facts/setup-a-rehearsal.md">setup-a-rehearsal.md</a></p>
+          </article>
+
+          <article class="fig" data-reveal>
+            <p class="fig__n">0<small>bytes</small></p>
+            <p class="fig__what">From the glass to model providers. Its model runs on the glass itself.</p>
+            <p class="fig__meta">6 incidents · m9.provider_bytes_out</p>
+            <p class="fig__src">Source: <a href="https://github.com/OoJae/break-glass/blob/main/docs/metrics/metrics.json">metrics.json</a></p>
+          </article>
+          <article class="fig" data-reveal>
+            <p class="fig__n">16<small>of 16</small></p>
+            <p class="fig__what">Required checks passed in the filmed run, incident 2252, with the real Box. The checker fails the run if any one is missing.</p>
+            <p class="fig__meta">391 events and 15 responses valid</p>
+            <p class="fig__src">Sources: <a href="https://github.com/OoJae/break-glass/blob/main/docs/facts/setup-a-rehearsal.md">setup-a-rehearsal.md</a>, <a href="https://github.com/OoJae/break-glass/blob/main/scripts/beats.ts">scripts/beats.ts</a></p>
+          </article>
+          <article class="fig" data-reveal>
+            <p class="fig__n">182<small>s</small></p>
+            <p class="fig__what">How long the filmed run's glass lived. Resolve to a confirmed 404 took 8.7 s.</p>
+            <p class="fig__meta">Incident 2252 · 0 of 30 Box writes fell outside its window</p>
+            <p class="fig__src">Source: <a href="https://github.com/OoJae/break-glass/blob/main/docs/facts/setup-a-rehearsal.md">setup-a-rehearsal.md</a></p>
+          </article>
+
+          <article class="fig fig--wide" data-reveal>
+            <p class="fig__n">30,200<small>bytes</small></p>
+            <p class="fig__what">Crossed the airlock out of the glass, all of it typed records. None was quarantined.</p>
+            <p class="fig__meta">76 files, 43 distinct field names · m9.glass_out_bytes, m9.airlock_rejects</p>
+            <p class="fig__src">Source: <a href="https://github.com/OoJae/break-glass/blob/main/docs/metrics/metrics.json">metrics.json</a></p>
+          </article>
+          <article class="fig fig--wide" data-reveal>
+            <p class="fig__n">7<small>of 7</small></p>
+            <p class="fig__what">Deleted glasses confirmed gone by a 404. DELETE to a 404 took 730 ms.</p>
+            <p class="fig__meta">Median of 7 (p95 1.59 s) · m1.confirmed_404, m1.delete_to_404_ms</p>
+            <p class="fig__src">Source: <a href="https://github.com/OoJae/break-glass/blob/main/docs/metrics/metrics.json">metrics.json</a></p>
+          </article>
+
+          <article class="fig" data-reveal>
+            <p class="fig__n">1.4<small>s</small></p>
+            <p class="fig__what">For the desk to answer a city question from memory, in Pinecone.</p>
+            <p class="fig__meta">Median of 18 lookups · m8.search_from_memory_s</p>
+            <p class="fig__src">Source: <a href="https://github.com/OoJae/break-glass/blob/main/docs/metrics/metrics.json">metrics.json</a></p>
+          </article>
+          <article class="fig" data-reveal>
+            <p class="fig__n">6<small>of 8</small></p>
+            <p class="fig__what">Births that reached the ER sheet. We count the failures too.</p>
+            <p class="fig__meta">75% · m1.birth_success_rate</p>
+            <p class="fig__src">Source: <a href="https://github.com/OoJae/break-glass/blob/main/docs/metrics/metrics.json">metrics.json</a></p>
+          </article>
+          <article class="fig" data-reveal>
+            <p class="fig__n">20<small>of 20</small></p>
+            <p class="fig__what">Test births where the glass's egress rule read back exactly as it was set.</p>
+            <p class="fig__meta">The fleet spike · every delete of the 20 was confirmed by a 404</p>
+            <p class="fig__src">Source: <a href="https://github.com/OoJae/break-glass/blob/main/docs/facts/spike-fleet.md">docs/facts/spike-fleet.md</a></p>
+          </article>
+        </div>
+
+        <div class="grid figs figs--small">
+          <div class="fig fig--wide" data-reveal>
+            <p class="label">Birth, step by step</p>
+            <table class="ledger">
+              <caption class="visually-hidden">Median call time of each birth step</caption>
+              <tbody>
+                <tr><td class="w">create</td><td class="g">514 ms</td><td class="d">p95 772 ms</td></tr>
+                <tr><td class="w">egress set</td><td class="g">129 ms</td><td class="d">p95 226 ms</td></tr>
+                <tr><td class="w">read back</td><td class="g">185 ms</td><td class="d">p95 196 ms</td></tr>
+                <tr><td class="w">push</td><td class="g">204 ms</td><td class="d">p95 278 ms</td></tr>
+                <tr><td class="w">service</td><td class="g">129 ms</td><td class="d">p95 155 ms</td></tr>
+              </tbody>
+            </table>
+            <p class="fig__meta">Medians of 7 births · m1.step.*</p>
+            <p class="fig__src">Source: <a href="https://github.com/OoJae/break-glass/blob/main/docs/metrics/metrics.json">metrics.json</a></p>
+          </div>
+          <div class="fig fig--wide" data-reveal>
+            <p class="label">Locked down, measured on the platform</p>
+            <table class="ledger">
+              <caption class="visually-hidden">Hardening measured on the Sprites</caption>
+              <tbody>
+                <tr><td class="w">glass service</td><td class="g">NoNewPrivs 1 · CapEff 0</td></tr>
+                <tr><td class="w">its model server</td><td class="g">NoNewPrivs 1 · CapEff 0</td></tr>
+                <tr><td class="w">door token, on hg-dev</td><td class="no">403 · must start with 'bgx-'</td></tr>
+                <tr><td class="w">door token, on bg-door</td><td class="no">403 · it can't touch itself</td></tr>
+              </tbody>
+            </table>
+            <p class="fig__src">Sources: <a href="https://github.com/OoJae/break-glass/blob/main/docs/facts/w2-model-on-glass.md">w2-model-on-glass.md</a>, <a href="https://github.com/OoJae/break-glass/blob/main/docs/facts/prod-setup.md">prod-setup.md</a></p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section rule-top" aria-labelledby="checks-title">
+      <div class="wrap">
+        <div class="grid sec-head">
+          <h2 class="display" id="checks-title" data-lines><span class="line"><span>The 16 checks of the filmed run</span></span></h2>
+          <p data-reveal>The beat checker drives one run through the door's public API and event stream, and fails unless every check fires in that run. Incident 2252 passed all 16.</p>
+        </div>
+        <ol class="checks" data-reveal>
+          <li><span class="no">01</span><span>Before the glass, Box refuses the desk and the door (403)</span><span class="pass">pass</span></li>
+          <li><span class="no">02</span><span>Pages go out before the glass is born</span><span class="pass">pass</span></li>
+          <li><span class="no">03</span><span>The ER sheet is written within 15 s of the PIN</span><span class="pass">pass</span></li>
+          <li><span class="no">04</span><span>Someone acknowledges a page</span><span class="pass">pass</span></li>
+          <li><span class="no">05</span><span>An unanswered page rings again</span><span class="pass">pass</span></li>
+          <li><span class="no">06</span><span>During the emergency, Box answers the glass (200)</span><span class="pass">pass</span></li>
+          <li><span class="no">07</span><span>Someone answers one of the desk's asks</span><span class="pass">pass</span></li>
+          <li><span class="no">08</span><span>An edit to plan.md pages the new #1</span><span class="pass">pass</span></li>
+          <li><span class="no">09</span><span>The desk answers a city question from memory</span><span class="pass">pass</span></li>
+          <li><span class="no">10</span><span>The local model's answer is saved in Box</span><span class="pass">pass</span></li>
+          <li><span class="no">11</span><span>The postmortem is written before the delete</span><span class="pass">pass</span></li>
+          <li><span class="no">12</span><span>The family's lessons are kept</span><span class="pass">pass</span></li>
+          <li><span class="no">13</span><span>After Resolve, Box refuses the desk and the door again (403)</span><span class="pass">pass</span></li>
+          <li><span class="no">14</span><span>The glass is deleted, and a GET reads 404</span><span class="pass">pass</span></li>
+          <li><span class="no">15</span><span>No Box write falls outside the access window</span><span class="pass">pass</span></li>
+          <li><span class="no">16</span><span>Every event and response matches its contract</span><span class="pass">pass</span></li>
+        </ol>
+        <p class="fact" data-reveal>Live in the filmed run: Box, TypeSafe (Jev) and Pinecone. Simulated: nothing. Pushover is connected and test-paged two phones, but the run used the phones on the page, and no Apify run happened in it.</p>
+      </div>
+    </section>
+
+    <section class="section rule-top" aria-labelledby="claims-title">
+      <div class="wrap">
+        <div class="grid sec-head">
+          <h2 class="display" id="claims-title" data-lines><span class="line"><span>What we do not claim</span></span></h2>
+          <p data-reveal>The honest edges, from the note to the judges and the README. <a href="https://github.com/OoJae/break-glass/blob/main/docs/submission/judges-note.md">Read the note</a>.</p>
+        </div>
+        <ol class="caveats">
+          <li data-reveal><div><h3>A memory cap</h3><p>The memory policy is accepted but not enforced.</p></div></li>
+          <li data-reveal><div><h3>Measured costs</h3><p>Costs are estimates from each glass's cpu.stat, not a bill. In the metrics report, 2 of 6 Jev calls were answered by fixtures, and the report marks those records synthetic.</p></div></li>
+          <li data-reveal><div><h3>One glass per binder</h3><p>One Box connection serves the demo glasses too, so the Box account is invited to the Demo Family only.</p></div></li>
+          <li data-reveal><div><h3>Box versions</h3><p>The free Box plans show only who saved a file last, so nothing here shows or claims a version.</p></div></li>
+          <li data-reveal><div><h3>Safety from a taken-over door</h3><p>A door that was taken over could create a glass with its token, and nothing would page anyone. The reaper deletes such a glass after 30 minutes at the earliest, or never. The org owner can exec into any Sprite.</p></div></li>
+          <li data-reveal><div><h3>Private Pushover rows, yet</h3><p>Until the pager scopes them, the door's Pushover calls for a family's incident are public ledger rows. They name no one, but show that pages went out, how many, and when.</p></div></li>
+        </ol>
+      </div>
+    </section>
+
+    <section class="cta rule-top" aria-labelledby="cta-title">
+      <div class="wrap grid">
+        <h2 class="display cta__title" id="cta-title" data-lines><span class="line"><span>Check it live</span></span></h2>
+        <div class="cta__body" data-reveal>
+          <p class="lede">The drill page shows who can open the binder right now, and a proof terminal that runs fixed checks inside the glass. Type the demo PIN, 4242. The family is made up.</p>
+          <div class="cta__actions">
+            <a class="btn btn--alarm btn--big" href="/drill" data-drill>Try the live drill</a>
+            <a class="btn btn--quiet btn--big" href="https://github.com/OoJae/break-glass">Read the code</a>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="wrap grid site-footer__grid">
+      <div class="site-footer__mark"><img src="/img/brand/logo.svg" alt="Break Glass" width="190" height="27" loading="lazy"></div>
+      <p class="site-footer__made">The family is made up. Dad, Mom, Ben, Ada and Aunt Rosa are fictional, and so is everything in their binder. In a real emergency, call 911 first.</p>
+      <ul class="site-footer__links">
+        <li><a href="https://github.com/OoJae/break-glass">Code on GitHub</a></li>
+        <li><a href="/home.html">Home</a></li>
+        <li><a href="/how.html">How it works</a></li>
+        <li><a href="/brand.html">Brand</a></li>
+      </ul>
+      <p class="site-footer__legal label"><span>Fly.io Hacksgiving 2026</span><span>Built on Fly.io Sprites</span></p>
+    </div>
+  </footer>
+
+  <div class="crackflash" data-crackflash aria-hidden="true">
+    <svg class="crackflash__lines" viewBox="-140 -140 280 280" focusable="false">
+      <path pathLength="1" d="M0 0 L34 -14 L52 -12 L96 -38 L132 -44"/>
+      <path pathLength="1" d="M0 0 L22 26 L26 48 L58 92 L64 128"/>
+      <path pathLength="1" d="M0 0 L-30 16 L-58 14 L-104 40"/>
+      <path pathLength="1" d="M0 0 L-12 -30 L-30 -46 L-44 -96 L-70 -126"/>
+      <path pathLength="1" d="M0 0 L10 -36 L8 -60 L22 -104"/>
+      <path pathLength="1" d="M0 0 L-24 -6 L-40 -24 L-92 -36"/>
+      <path pathLength="1" d="M34 -14 L22 26 L-30 16 L-12 -30 L10 -36 Z"/>
+    </svg>
+  </div>
+</body>
+</html>

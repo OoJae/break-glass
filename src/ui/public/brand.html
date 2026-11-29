@@ -1,0 +1,385 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#0E0F11">
+  <title>Brand · Break Glass</title>
+  <meta name="description" content="The Break Glass brand sheet: logo, glyph, colors, type, components, motion and usage rules.">
+  <meta property="og:title" content="Break Glass brand sheet">
+  <meta property="og:image" content="https://bg-door-b642d.sprites.app/img/og-image.png">
+  <link rel="icon" href="/img/favicon-brand.svg" type="image/svg+xml">
+  <link rel="preload" href="/fonts/big-shoulders-display.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="/fonts/big-shoulders-stencil.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="/fonts/public-sans.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="/fonts/martian-mono.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/css/brand.css">
+  <link rel="stylesheet" href="/css/site.css">
+  <script type="module" src="/vendor/motion/motion.min.js"></script>
+  <script type="module" src="/js/site.js"></script>
+</head>
+<body class="page-brand">
+  <a class="skip" href="#main">Skip to content</a>
+
+  <header class="site-header">
+    <div class="site-header__in">
+      <a class="brandmark" href="/home.html" aria-label="Break Glass, home">
+        <img class="brandmark__glyph" src="/img/brand/glyph.svg" alt="" width="28" height="28">
+        <span class="brandmark__word" aria-hidden="true">Break Glass</span>
+      </a>
+      <nav class="site-nav" aria-label="Site">
+        <ul>
+          <li><a href="/how.html">How it works</a></li>
+          <li><a href="/proof.html">Proof</a></li>
+          <li><a href="/brand.html" aria-current="page">Brand</a></li>
+        </ul>
+      </nav>
+      <a class="btn btn--alarm" href="/drill" data-drill>Try the live drill</a>
+    </div>
+  </header>
+
+  <main id="main">
+    <section class="page-hero intro" aria-labelledby="brand-title">
+      <div class="wrap grid">
+        <p class="kicker intro-fade">Brand sheet</p>
+        <h1 class="display page-hero__title" id="brand-title">
+          <span class="line"><span>The box</span></span>
+          <span class="line"><span>on the wall.</span></span>
+        </h1>
+        <div class="page-hero__lede intro-fade intro-fade--late">
+          <p class="lede">Break Glass looks like the thing it is: the red key box by the door, an ER intake form, a kitchen at 2 a.m. One red. One loud moment per page. Everything else quiet and exact.</p>
+          <p class="note">Use this sheet to bring the app pages (the drill, the scan page, the phone and confirm pages) into the same family. The tokens live in <code>/css/brand.css</code>.</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- Logo -->
+    <section class="bsec" aria-labelledby="s-logo">
+      <div class="wrap grid">
+        <div class="bsec__head">
+          <p class="kicker">01</p>
+          <h2 class="display" id="s-logo">Logo</h2>
+          <p>The glyph and the wordmark, set in Big Shoulders Display at weight 800 and converted to paths. Use the lockup whole. On Form Paper, use the ink version.</p>
+        </div>
+        <div class="bsec__body">
+          <div class="logo-plates">
+            <div class="plate plate--wide"><img src="/img/brand/logo.svg" alt="Break Glass logo on Night" width="620" height="88" loading="lazy"><span class="plate__label">logo.svg · on Night</span></div>
+            <div class="plate plate--paper"><img src="/img/brand/logo-on-paper.svg" alt="Break Glass logo on Form Paper" width="420" height="60" loading="lazy"><span class="plate__label">logo-on-paper.svg</span></div>
+            <div class="plate"><span class="clearspace"><img src="/img/brand/logo.svg" alt="" width="340" height="48" loading="lazy"></span><span class="plate__label">Clear space: the glyph's frame width on every side</span></div>
+          </div>
+          <p class="note">Smallest lockup: 120 px wide. Below that, use the glyph alone. Never stretch, recolor, outline or put the logo on Enamel Red.</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- Glyph -->
+    <section class="bsec" aria-labelledby="s-glyph">
+      <div class="wrap grid">
+        <div class="bsec__head">
+          <p class="kicker">02</p>
+          <h2 class="display" id="s-glyph">Glyph</h2>
+          <p>A pane in a square red frame, split by one crack. The right piece has dropped a little: it is the box after someone broke it. It reads at 16 px.</p>
+        </div>
+        <div class="bsec__body">
+          <div class="glyph-sizes">
+            <figure><img class="g16" src="/img/favicon-brand.svg" alt="Glyph at 16 pixels" width="16" height="16"><figcaption>16 · favicon</figcaption></figure>
+            <figure><img class="g24" src="/img/brand/glyph.svg" alt="Glyph at 24 pixels" width="24" height="24"><figcaption>24</figcaption></figure>
+            <figure><img class="g32" src="/img/brand/glyph.svg" alt="Glyph at 32 pixels" width="32" height="32"><figcaption>32</figcaption></figure>
+            <figure><img class="g64" src="/img/brand/glyph.svg" alt="Glyph at 64 pixels" width="64" height="64"><figcaption>64</figcaption></figure>
+            <figure><img class="g128" src="/img/brand/glyph.svg" alt="Glyph at 128 pixels" width="128" height="128"><figcaption>128 · glyph.svg</figcaption></figure>
+          </div>
+          <p class="note">favicon-brand.svg has a wider crack and a thinner frame, tuned for 16 px. The glyph is never redrawn without its frame.</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- Color -->
+    <section class="bsec" aria-labelledby="s-color">
+      <div class="wrap grid">
+        <div class="bsec__head">
+          <p class="kicker">03</p>
+          <h2 class="display" id="s-color">Color</h2>
+          <p>Five colors, each with one job. Enamel Red is the only accent, and it is never a background wash.</p>
+        </div>
+        <div class="bsec__body">
+          <div class="swatches">
+            <div class="swatch"><div class="swatch__chip swatch__chip--night"></div><div class="swatch__info"><span class="swatch__name">Night</span><span class="swatch__hex">#0E0F11</span><span class="swatch__var">--night</span><span class="swatch__role">The page: a wall at 2 a.m., with 3–4% grain.</span></div></div>
+            <div class="swatch"><div class="swatch__chip swatch__chip--enamel"></div><div class="swatch__info"><span class="swatch__name">Enamel Red</span><span class="swatch__hex">#D7261E</span><span class="swatch__var">--enamel</span><span class="swatch__role">The box frame, the crack, the primary action. Nothing else.</span></div></div>
+            <div class="swatch"><div class="swatch__chip swatch__chip--paper"></div><div class="swatch__info"><span class="swatch__name">Form Paper</span><span class="swatch__hex">#F3EFE6</span><span class="swatch__var">--paper</span><span class="swatch__role">Ink on Night, and light panels: forms, the ER sheet, plan.md.</span></div></div>
+            <div class="swatch"><div class="swatch__chip swatch__chip--glass"></div><div class="swatch__info"><span class="swatch__name">Glass</span><span class="swatch__hex">#A9C7CB</span><span class="swatch__var">--glass</span><span class="swatch__role">Only the pane, the shards and the glass computer. Usually translucent.</span></div></div>
+            <div class="swatch"><div class="swatch__chip swatch__chip--graphite"></div><div class="swatch__info"><span class="swatch__name">Graphite</span><span class="swatch__hex">#8B9097</span><span class="swatch__var">--graphite</span><span class="swatch__role">Secondary text and rules on Night. On Paper, use #5C6168.</span></div></div>
+          </div>
+          <div class="ratios table-wrap">
+            <table class="tbl">
+              <caption class="visually-hidden">Contrast ratios</caption>
+              <thead><tr><th scope="col">Pair</th><th scope="col">Contrast</th><th scope="col">Use</th></tr></thead>
+              <tbody>
+                <tr><th scope="row">Form Paper on Night</th><td>16.7 : 1</td><td>All text</td></tr>
+                <tr><th scope="row">Glass on Night</th><td>10.7 : 1</td><td>Sprite names, live states</td></tr>
+                <tr><th scope="row">Graphite on Night</th><td>6.0 : 1</td><td>Secondary text, labels</td></tr>
+                <tr><th scope="row">Graphite ink #5C6168 on Paper</th><td>5.4 : 1</td><td>Secondary text on panels</td></tr>
+                <tr><th scope="row">Form Paper on Enamel Red</th><td>4.4 : 1</td><td>Large bold only: buttons at 19 px, weight 800</td></tr>
+                <tr><th scope="row">White on Enamel Red</th><td>5.0 : 1</td><td>When red needs small text</td></tr>
+                <tr><th scope="row">Enamel Red on Night</th><td>3.8 : 1</td><td>Never for text</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Type -->
+    <section class="bsec" aria-labelledby="s-type">
+      <div class="wrap grid">
+        <div class="bsec__head">
+          <p class="kicker">04</p>
+          <h2 class="display" id="s-type">Type</h2>
+          <p>Three families, all under the SIL Open Font License and self-hosted as Latin subsets in <code>/fonts</code>.</p>
+        </div>
+        <div class="bsec__body">
+          <div class="specimen">
+            <p class="specimen__meta"><strong>Big Shoulders Display</strong>Display. Made for the City of Chicago's signage. Uppercase, weight 800, line height 0.9, tracking −0.01em.</p>
+            <div class="specimen__show"><p class="display sp-hero">No emergency, no computer.</p><p class="sp-glyphs">ABCDEFGHIJKLMNOPQRSTUVWXYZ 0123456789 → #</p></div>
+          </div>
+          <div class="specimen">
+            <p class="specimen__meta"><strong>Big Shoulders Stencil Display</strong>Only on the box: the stenciled capitals on the frame. Weight 800–900, tracking +0.1em.</p>
+            <div class="specimen__show"><span class="sp-stencil-plate"><span class="sp-stencil">Break glass</span></span></div>
+          </div>
+          <div class="specimen">
+            <p class="specimen__meta"><strong>Public Sans</strong>Body. The US government's typeface for civic forms. 16–19 px, line height 1.6.</p>
+            <div class="specimen__show"><p class="sp-body">Ben, Ada and Mom are paged before any computer exists. The order comes from the family's plan, and each page says who is #1.</p></div>
+          </div>
+          <div class="specimen">
+            <p class="specimen__meta"><strong>Martian Mono</strong>Utility: timestamps, ledger lines, Sprite names, data. Labels are 12 px uppercase with +0.1em tracking.</p>
+            <div class="specimen__show"><p class="sp-mono">02:00:01.12 · bgx-glass-d-2252 · 585 ms</p><p class="sp-label">PIN to first page · median of 8</p></div>
+          </div>
+          <ul class="scale">
+            <li><code>--step-hero</code><span class="display s-hero">Break it</span></li>
+            <li><code>--step-1</code><span class="display display--1">Then it's deleted.</span></li>
+            <li><code>--step-2</code><span class="display display--2">The airlock</span></li>
+            <li><code>--step-3</code><span class="display display--3">Knows the city</span></li>
+            <li><code>--step-lede</code><span class="lede">Box opens the binder for one kind of computer only.</span></li>
+            <li><code>--step-body</code><span>The glass has no internet.</span></li>
+            <li><code>--step-label</code><span class="label">The door's ledger</span></li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <!-- Components -->
+    <section class="bsec" aria-labelledby="s-parts">
+      <div class="wrap grid">
+        <div class="bsec__head">
+          <p class="kicker">05</p>
+          <h2 class="display" id="s-parts">Components</h2>
+          <p>The parts the site is built from. Each one is a class in <code>/css/site.css</code>.</p>
+        </div>
+        <div class="bsec__body">
+          <div class="parts">
+            <div class="part">
+              <p class="part__name">Buttons · .btn .btn--alarm .btn--quiet</p>
+              <div class="part__row">
+                <a class="btn btn--alarm" href="/drill" data-drill>Try the live drill</a>
+                <button type="button" class="btn btn--quiet">How it works</button>
+              </div>
+              <p>They press like an alarm button: scale 0.97 with an inset shadow, 0.2 s. Only one red button in view at a time. The drill link plays a short crack flash before it goes.</p>
+            </div>
+            <div class="part">
+              <p class="part__name">Timestamp · .beat__time</p>
+              <div class="beat__time"><time datetime="PT1.12S"><span class="dim">02:00:</span>01.12</time><span class="beat__delta">+1.12 s</span></div>
+              <p>Times from the door's ledger, counted from the PIN. The hour is dim; the part that moves is bright.</p>
+            </div>
+            <div class="part">
+              <p class="part__name">Ledger · .ledger</p>
+              <table class="ledger">
+                <caption class="visually-hidden">Example ledger lines</caption>
+                <tbody>
+                  <tr><td class="t">01.12</td><td class="w">create</td><td class="g">bgx-glass-d-2252</td></tr>
+                  <tr><td class="t">03:03.86</td><td class="w">GET</td><td class="yes">404</td></tr>
+                  <tr><td class="t">03:04.08</td><td class="w">door → Box</td><td class="no">403</td></tr>
+                </tbody>
+              </table>
+            </div>
+            <div class="part">
+              <p class="part__name">Page · .pager</p>
+              <div class="pager">
+                <p class="pager__top"><img src="/img/brand/glyph.svg" alt="" width="16" height="16"><span class="pager__app">Break Glass</span><span class="pager__time">02:00:00.17</span></p>
+                <p class="pager__text">DRILL · Dad → Northwestern Memorial ER. You're #1 on call (02:00).</p>
+                <span class="pager__to">To Ben</span>
+              </div>
+            </div>
+            <div class="part">
+              <p class="part__name">The box, sealed · .box</p>
+              <div class="box box--sealed" aria-hidden="true">
+                <div class="box__frame">
+                  <span class="box__screw box__screw--tl"></span><span class="box__screw box__screw--tr"></span>
+                  <span class="box__screw box__screw--bl"></span><span class="box__screw box__screw--br"></span>
+                  <p class="box__top">In case of emergency</p>
+                  <div class="box__window"><div class="box__recess"><p class="box__empty">No computer can open the binder.</p></div><div class="pane"><div class="pane__whole"></div><div class="pane__sheen"></div></div></div>
+                  <p class="box__bottom">Break glass</p>
+                </div>
+              </div>
+              <p>Between emergencies. The stencil is the only place the stencil face appears.</p>
+            </div>
+            <div class="part">
+              <p class="part__name">The box, open · .glasscard</p>
+              <div class="box box--open" aria-hidden="true">
+                <div class="box__frame">
+                  <span class="box__screw box__screw--tl"></span><span class="box__screw box__screw--tr"></span>
+                  <span class="box__screw box__screw--bl"></span><span class="box__screw box__screw--br"></span>
+                  <p class="box__top">In case of emergency</p>
+                  <div class="box__window"><div class="box__recess">
+                    <div class="glasscard">
+                      <p class="glasscard__kicker"><span class="glasscard__dot"></span>Glass · 2252</p>
+                      <p class="glasscard__name">bgx-glass-d-2252</p>
+                      <dl class="glasscard__facts"><div><dt>egress</dt><dd>api.sprites.dev</dd></div><div><dt>binder</dt><dd>can read it</dd></div></dl>
+                    </div>
+                  </div></div>
+                  <p class="box__bottom">Break glass</p>
+                </div>
+              </div>
+              <p>During one. The glass computer is the only thing drawn in Glass.</p>
+            </div>
+            <div class="part part--wide">
+              <p class="part__name">Form · .paper</p>
+              <article class="paper ersheet" aria-label="Example form panel">
+                <header class="ersheet__head"><h3 class="ersheet__title">ER sheet<span>Robert Demo (“Dad”)</span></h3><span class="ersheet__stamp">Made-up family</span></header>
+                <dl>
+                  <div class="ersheet__row"><dt>Allergies</dt><dd>Penicillin: hives, moderate</dd></div>
+                  <div class="ersheet__row"><dt>Medications</dt><dd>Warfarin 5 mg, nightly · <span class="ersheet__flag">anticoagulant</span></dd></div>
+                </dl>
+                <p class="ersheet__foot">bgx-glass-d-2252 · deterministic renderer · no model</p>
+              </article>
+              <p>Form Paper panels hold what a person reads under stress: the ER sheet, plan.md, the card on the fridge. Night ink, mono labels, ruled rows.</p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Motion -->
+    <section class="bsec" aria-labelledby="s-motion">
+      <div class="wrap grid">
+        <div class="bsec__head">
+          <p class="kicker">06</p>
+          <h2 class="display" id="s-motion">Motion</h2>
+          <p>One loud thing per page. On the home page it is the pane breaking, and sealing again at the end.</p>
+        </div>
+        <div class="bsec__body">
+          <div class="table-wrap">
+            <table class="tbl">
+              <caption class="visually-hidden">Motion tokens</caption>
+              <thead><tr><th scope="col">Token</th><th scope="col">Value</th><th scope="col">Where</th></tr></thead>
+              <tbody>
+                <tr><th scope="row"><code>--ease-out</code></th><td>cubic-bezier(0.16, 1, 0.3, 1)</td><td>Everything: GSAP's expo.out</td></tr>
+                <tr><th scope="row"><code>--dur-press</code></th><td>0.2 s</td><td>Buttons press to 0.97</td></tr>
+                <tr><th scope="row"><code>--dur-reveal</code></th><td>1.1 s</td><td>Headlines rise by line from a mask, once, at 85% of the viewport</td></tr>
+                <tr><th scope="row"><code>--dur-shutter</code></th><td>0.62 s</td><td>A red enamel shutter between pages (cross-document View Transition)</td></tr>
+                <tr><th scope="row">Scroll</th><td>Lenis, lerp 0.1</td><td>Smooth scroll; off with reduced motion</td></tr>
+              </tbody>
+            </table>
+          </div>
+          <p class="note">Move only transform and opacity. With reduced motion, nothing pins or scrubs: the pane is shown already broken open, and text fades instead of rising. No cursor followers, no marquees.</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- Voice and usage -->
+    <section class="bsec" aria-labelledby="s-rules">
+      <div class="wrap grid">
+        <div class="bsec__head">
+          <p class="kicker">07</p>
+          <h2 class="display" id="s-rules">Voice and usage</h2>
+          <p>Write from the visitor's side, for someone with an aging parent at 2 a.m., and for an engineer checking every claim.</p>
+        </div>
+        <div class="bsec__body">
+          <div class="rules">
+            <div class="rules__col rules__col--do">
+              <h3>Do</h3>
+              <ul>
+                <li>Plain verbs, sentence case, specific: “The door pages her as #1.”</li>
+                <li>Put “Call 911 first” before anything else a family has to do.</li>
+                <li>Take every number from docs/metrics/metrics.json or a facts file, with its n.</li>
+                <li>Say the family is made up wherever its records appear.</li>
+                <li>Use Glass only for things that are glass: the pane, the shards, the glass computer.</li>
+                <li>Keep one red action in view at a time.</li>
+              </ul>
+            </div>
+            <div class="rules__col rules__col--dont">
+              <h3>Don't</h3>
+              <ul>
+                <li>Wash a background in Enamel Red, or set small text in it.</li>
+                <li>Claim more than the facts files say: no version numbers from Box, no real phones in the public demo.</li>
+                <li>Say “AI-powered”, “seamless” or “secure by default”. Show the 403 instead.</li>
+                <li>Use the stencil face anywhere but the box.</li>
+                <li>Add gradients, glows or grain to Form Paper panels.</li>
+                <li>Animate anything but transform and opacity.</li>
+              </ul>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Tokens and files -->
+    <section class="bsec" aria-labelledby="s-files">
+      <div class="wrap grid">
+        <div class="bsec__head">
+          <p class="kicker">08</p>
+          <h2 class="display" id="s-files">Tokens and files</h2>
+          <p>Load <code>/css/brand.css</code> first on any page; it defines tokens and fonts only, so it changes no layout.</p>
+        </div>
+        <div class="bsec__body">
+          <pre class="tokens-code"><code>:root {
+  --night: #0E0F11;   --enamel: #D7261E;   --paper: #F3EFE6;
+  --glass: #A9C7CB;   --graphite: #8B9097; --graphite-ink: #5C6168;
+  --font-display: "Big Shoulders Display", …;
+  --font-body: "Public Sans", …;
+  --font-mono: "Martian Mono", …;
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --radius-button: 4px; --radius-card: 6px;
+}</code></pre>
+          <ul class="downloads">
+            <li><a href="https://github.com/OoJae/break-glass/blob/main/docs/brand/logo.svg">logo.svg</a><span>lockup, on Night</span></li>
+            <li><a href="https://github.com/OoJae/break-glass/blob/main/docs/brand/logo-on-paper.svg">logo-on-paper.svg</a><span>lockup, on Paper</span></li>
+            <li><a href="https://github.com/OoJae/break-glass/blob/main/docs/brand/glyph.svg">glyph.svg</a><span>the mark</span></li>
+            <li><a href="https://github.com/OoJae/break-glass/blob/main/docs/brand/favicon-brand.svg">favicon-brand.svg</a><span>16 px</span></li>
+            <li><a href="https://github.com/OoJae/break-glass/blob/main/docs/brand/og-image.png">og-image.png</a><span>1200 × 630</span></li>
+            <li><a href="https://github.com/OoJae/break-glass/blob/main/docs/brand/tokens.css">tokens.css</a><span>the tokens alone</span></li>
+            <li><a href="https://github.com/OoJae/break-glass/blob/main/docs/brand/README.md">README.md</a><span>usage notes</span></li>
+            <li><a href="/fonts/OFL.txt">OFL.txt</a><span>font licenses</span></li>
+          </ul>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="wrap grid site-footer__grid">
+      <div class="site-footer__mark"><img src="/img/brand/logo.svg" alt="Break Glass" width="190" height="27" loading="lazy"></div>
+      <p class="site-footer__made">The family is made up. Dad, Mom, Ben, Ada and Aunt Rosa are fictional, and so is everything in their binder. In a real emergency, call 911 first.</p>
+      <ul class="site-footer__links">
+        <li><a href="https://github.com/OoJae/break-glass">Code on GitHub</a></li>
+        <li><a href="/home.html">Home</a></li>
+        <li><a href="/how.html">How it works</a></li>
+        <li><a href="/proof.html">Proof</a></li>
+      </ul>
+      <p class="site-footer__legal label"><span>Fly.io Hacksgiving 2026</span><span>Built on Fly.io Sprites</span></p>
+    </div>
+  </footer>
+
+  <div class="crackflash" data-crackflash aria-hidden="true">
+    <svg class="crackflash__lines" viewBox="-140 -140 280 280" focusable="false">
+      <path pathLength="1" d="M0 0 L34 -14 L52 -12 L96 -38 L132 -44"/>
+      <path pathLength="1" d="M0 0 L22 26 L26 48 L58 92 L64 128"/>
+      <path pathLength="1" d="M0 0 L-30 16 L-58 14 L-104 40"/>
+      <path pathLength="1" d="M0 0 L-12 -30 L-30 -46 L-44 -96 L-70 -126"/>
+      <path pathLength="1" d="M0 0 L10 -36 L8 -60 L22 -104"/>
+      <path pathLength="1" d="M0 0 L-24 -6 L-40 -24 L-92 -36"/>
+      <path pathLength="1" d="M34 -14 L22 26 L-30 16 L-12 -30 L10 -36 Z"/>
+    </svg>
+  </div>
+</body>
+</html>

@@ -1,0 +1,248 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#0E0F11">
+  <title>How it works · Break Glass</title>
+  <meta name="description" content="Three Fly.io Sprites: the door, the glass and the desk. Box answers only the glass, the cloud models answer only the desk, and only typed records cross between them.">
+  <meta property="og:title" content="How Break Glass works">
+  <meta property="og:image" content="https://bg-door-b642d.sprites.app/img/og-image.png">
+  <link rel="icon" href="/img/favicon-brand.svg" type="image/svg+xml">
+  <link rel="preload" href="/fonts/big-shoulders-display.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="/fonts/public-sans.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="/fonts/martian-mono.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/css/brand.css">
+  <link rel="stylesheet" href="/css/site.css">
+  <script type="module" src="/vendor/motion/motion.min.js"></script>
+  <script type="module" src="/js/site.js"></script>
+</head>
+<body class="page-how">
+  <a class="skip" href="#main">Skip to content</a>
+
+  <header class="site-header">
+    <div class="site-header__in">
+      <a class="brandmark" href="/home.html" aria-label="Break Glass, home">
+        <img class="brandmark__glyph" src="/img/brand/glyph.svg" alt="" width="28" height="28">
+        <span class="brandmark__word" aria-hidden="true">Break Glass</span>
+      </a>
+      <nav class="site-nav" aria-label="Site">
+        <ul>
+          <li><a href="/how.html" aria-current="page">How it works</a></li>
+          <li><a href="/proof.html">Proof</a></li>
+          <li><a href="/brand.html">Brand</a></li>
+        </ul>
+      </nav>
+      <a class="btn btn--alarm" href="/drill" data-drill>Try the live drill</a>
+    </div>
+  </header>
+
+  <main id="main">
+    <section class="page-hero intro" aria-labelledby="how-title">
+      <div class="wrap grid">
+        <p class="kicker intro-fade">How it works</p>
+        <h1 class="display page-hero__title" id="how-title">
+          <span class="line"><span>Three computers.</span></span>
+          <span class="line"><span>One can open</span></span>
+          <span class="line"><span>the binder.</span></span>
+        </h1>
+        <div class="page-hero__lede intro-fade intro-fade--late">
+          <p class="lede">Break Glass splits one emergency across three Fly.io Sprites. Each connector checks who is calling by the Sprite's name or label, so the permission isn't a key someone holds. It's whether the right computer exists.</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- What each computer can and cannot reach -->
+    <section class="section rule-top" aria-labelledby="reach-title">
+      <div class="wrap">
+        <div class="grid sec-head">
+          <h2 class="display" id="reach-title" data-lines><span class="line"><span>Who can reach what</span></span></h2>
+          <p data-reveal>No computer holds a Box key. The Sprites gateway holds the connection and answers by name: Box answers only names that start with <code>bgx-glass-</code>, and one exists only during an emergency.</p>
+        </div>
+        <p class="reach-hint">Point at a computer, or tab to it, to light what it can reach.</p>
+        <table class="reach" data-reach>
+          <caption class="visually-hidden">What the door, the glass and the desk can reach</caption>
+          <thead>
+            <tr>
+              <th scope="col">Reaches</th>
+              <th scope="col">
+                <button type="button" class="computer computer--door" data-computer="door" aria-pressed="false"
+                  data-summary="The door reaches Pushover, and the Sprites API for bgx- names only. Box and the cloud models refuse it, and it runs no model.">
+                  <span class="computer__name">Door</span>
+                  <span class="computer__sprite">bg-door</span>
+                  <span class="computer__does">Checks the PIN, pages the family, creates and deletes the glass, and carries records between glass and desk.</span>
+                </button>
+              </th>
+              <th scope="col">
+                <button type="button" class="computer computer--glass" data-computer="glass" aria-pressed="false"
+                  data-summary="The glass reaches Box and nothing else. Its network is api.sprites.dev only, the cloud connectors refuse it, and its model runs on the glass itself.">
+                  <span class="computer__name">Glass</span>
+                  <span class="computer__sprite">bgx-glass-d-2252</span>
+                  <span class="computer__does">One per emergency. Copies the binder into memory, writes the ER sheet with code, answers with a local model. Deleted at Resolve.</span>
+                </button>
+              </th>
+              <th scope="col">
+                <button type="button" class="computer computer--desk" data-computer="desk" aria-pressed="false"
+                  data-summary="The desk reaches Claude, TypeSafe, Pinecone and Apify. Box refuses it, so it never sees the binder.">
+                  <span class="computer__name">Desk</span>
+                  <span class="computer__sprite">bgx-desk · label bg-desk</span>
+                  <span class="computer__does">Plans the night: when to act alone, what's open in the city, and what the family learned last time.</span>
+                </button>
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <th scope="row"><span class="reach__svc">Box: Dad's binder</span><span class="reach__policy">answers names starting bgx-glass-</span></th>
+              <td data-col="door" data-label="Door"><span class="st st--no">Refused</span><span class="why">403, “sprite name must start with ‘bgx-glass-’”</span></td>
+              <td data-col="glass" data-label="Glass"><span class="st st--yes">Reaches</span><span class="why">200. Its name is the permission.</span></td>
+              <td data-col="desk" data-label="Desk"><span class="st st--no">Refused</span><span class="why">403, the same answer as the door</span></td>
+            </tr>
+            <tr>
+              <th scope="row"><span class="reach__svc">Pushover: real phones</span><span class="reach__policy">answers bg-door</span></th>
+              <td data-col="door" data-label="Door"><span class="st st--yes">Reaches</span><span class="why">It pages the people on call.</span></td>
+              <td data-col="glass" data-label="Glass"><span class="st st--no">Refused</span><span class="why">Its name isn't bg-door.</span></td>
+              <td data-col="desk" data-label="Desk"><span class="st st--no">Refused</span><span class="why">403, “sprite name must start with ‘bg-door’”</span></td>
+            </tr>
+            <tr>
+              <th scope="row"><span class="reach__svc">Claude, TypeSafe, Pinecone, Apify</span><span class="reach__policy">answer Sprites labeled bg-desk</span></th>
+              <td data-col="door" data-label="Door"><span class="st st--no">Refused</span><span class="why">403, “sprite is missing required labels: bg-desk”</span></td>
+              <td data-col="glass" data-label="Glass"><span class="st st--no">Refused</span><span class="why">No label, so no cloud model can be called from the glass.</span></td>
+              <td data-col="desk" data-label="Desk"><span class="st st--yes">Reaches</span><span class="why">Jev decides, Pinecone remembers, Apify looks things up.</span></td>
+            </tr>
+            <tr>
+              <th scope="row"><span class="reach__svc">The open internet</span><span class="reach__policy">each Sprite's egress policy</span></th>
+              <td data-col="door" data-label="Door"><span class="st st--no">Refused</span><span class="why">api.sprites.dev only</span></td>
+              <td data-col="glass" data-label="Glass"><span class="st st--no">Refused</span><span class="why">api.sprites.dev only, set and read back before the binder arrives. Other names answer REFUSED.</span></td>
+              <td data-col="desk" data-label="Desk"><span class="st st--part">Partly</span><span class="why">api.sprites.dev and api.apify.com only</span></td>
+            </tr>
+            <tr>
+              <th scope="row"><span class="reach__svc">A language model</span><span class="reach__policy">where the thinking happens</span></th>
+              <td data-col="door" data-label="Door"><span class="st st--no">None</span><span class="why">The door runs no model.</span></td>
+              <td data-col="glass" data-label="Glass"><span class="st st--yes">Local</span><span class="why">An Ollama model on the glass, with no internet. It never writes the ER sheet.</span></td>
+              <td data-col="desk" data-label="Desk"><span class="st st--yes">Cloud</span><span class="why">Jev through TypeSafe, Claude through the gateway. Neither sees the binder.</span></td>
+            </tr>
+          </tbody>
+        </table>
+        <p class="reach__live" data-reach-live aria-live="polite"></p>
+      </div>
+    </section>
+
+    <!-- The airlock -->
+    <section class="section rule-top" aria-labelledby="airlock-title">
+      <div class="wrap">
+        <div class="grid sec-head">
+          <h2 class="display" id="airlock-title" data-lines><span class="line"><span>The airlock</span></span></h2>
+          <p data-reveal>Only typed records cross between the glass and the desk: enums, bounded numbers and ids. The door carries each one and checks it against its schema first.</p>
+        </div>
+        <div class="grid airlock" data-reveal>
+          <div class="airlock__node airlock__node--glass">
+            <p class="label">Glass</p>
+            <h3>Knows the binder</h3>
+            <p>Sends out what the night needs, never what the binder says.</p>
+          </div>
+          <div class="airlock__node airlock__node--door">
+            <p class="label">Door</p>
+            <h3>Checks every record</h3>
+            <p>Free text in any field is rejected. So is a record that names an incident the door isn't running.</p>
+            <div class="airlock__lanes">
+              <div class="lane"><h4>Glass to door</h4><ul class="chips chips--glass"><li>status</li><li>needs</li><li>roster</li><li>answer_ready</li><li>postmortem_ready</li></ul></div>
+              <div class="lane"><h4>Door to glass</h4><ul class="chips chips--glass"><li>event</li><li>shelf_ready</li><li>resolve</li></ul></div>
+              <div class="lane"><h4>Door to desk</h4><ul class="chips"><li>session</li><li>needs</li><li>roster</li><li>verdict</li><li>logistics_query</li><li>ops_lessons</li></ul></div>
+              <div class="lane"><h4>Desk to door</h4><ul class="chips"><li>decisions</li><li>logistics_answer</li><li>dial_state</li><li>desk_status</li><li>lessons_stored</li></ul></div>
+              <div class="lane"><h4>Never crosses</h4><ul class="chips chips--no"><li>free text</li><li>the binder</li><li>the family's question</li></ul></div>
+            </div>
+          </div>
+          <div class="airlock__node">
+            <p class="label">Desk</p>
+            <h3>Knows the city</h3>
+            <p>Gets needs and the on-call order. Answers with decisions and places.</p>
+          </div>
+        </div>
+        <p class="fact" data-reveal>In the Setup A ledger: 30,200 bytes in 76 files left the glass, using 43 distinct field names. 0 files quarantined. 0 bytes from the glass to model providers.</p>
+      </div>
+    </section>
+
+    <!-- One glass, start to finish -->
+    <section class="section rule-top" aria-labelledby="life-title">
+      <div class="wrap">
+        <div class="grid sec-head">
+          <h2 class="display" id="life-title" data-lines><span class="line"><span>One glass, start to finish</span></span></h2>
+          <p data-reveal>Each step is one call from the door to the Sprites API. The times are medians of 7 births on Setup A.</p>
+        </div>
+        <ol class="life" data-reveal>
+          <li><span class="life__step">Create</span><span class="life__ms">514 ms</span><span class="life__what">A new Sprite named bgx-glass-…, after everyone is paged.</span></li>
+          <li><span class="life__step">Lock</span><span class="life__ms">129 ms</span><span class="life__what">Egress set to api.sprites.dev only.</span></li>
+          <li><span class="life__step">Read back</span><span class="life__ms">185 ms</span><span class="life__what">The rule must match exactly, or the glass is destroyed.</span></li>
+          <li><span class="life__step">Push</span><span class="life__ms">204 ms</span><span class="life__what">The glass's program, with no keys in its environment.</span></li>
+          <li><span class="life__step">Start</span><span class="life__ms">129 ms</span><span class="life__what">A hardened service: NoNewPrivs 1, CapEff 0.</span></li>
+          <li><span class="life__step">Delete</span><span class="life__ms">730 ms</span><span class="life__what">At Resolve: DELETE, then a GET must read 404.</span></li>
+        </ol>
+      </div>
+    </section>
+
+    <!-- The grants, verbatim -->
+    <section class="section rule-top" aria-labelledby="grants-title">
+      <div class="wrap">
+        <div class="grid sec-head">
+          <h2 class="display" id="grants-title" data-lines><span class="line"><span>Who each connector answers</span></span></h2>
+          <p data-reveal>The policies as they are set on the Sprites connectors. The gateway enforces them, whatever our code does.</p>
+        </div>
+        <div class="table-wrap" data-reveal>
+          <table class="tbl">
+            <thead><tr><th scope="col">Connector</th><th scope="col">Answers</th><th scope="col">Policy</th></tr></thead>
+            <tbody>
+              <tr><th scope="row">Box</th><td>Sprites whose name starts with bgx-glass-</td><td><code>{"name_prefix":"bgx-glass-"}</code></td></tr>
+              <tr><th scope="row">Pushover</th><td>The door</td><td><code>{"name_prefix":"bg-door"}</code></td></tr>
+              <tr><th scope="row">Claude, TypeSafe, Pinecone, Apify, Ollama</th><td>Sprites labeled bg-desk</td><td><code>{"sprite_labels":["bg-desk"]}</code></td></tr>
+              <tr><th scope="row">The door's Sprites token</th><td>Sprites whose name starts with bgx-, so not the door itself</td><td><code>{"name_prefix":"bgx-"}</code></td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p class="kicker thesis__pattern" data-reveal>The pattern: break-glass Sprites. A computer's existence is the permission.</p>
+      </div>
+    </section>
+
+    <section class="cta rule-top" aria-labelledby="cta-title">
+      <div class="wrap grid">
+        <h2 class="display cta__title" id="cta-title" data-lines><span class="line"><span>See it run</span></span></h2>
+        <div class="cta__body" data-reveal>
+          <p class="lede">Type the demo PIN, 4242, and the door creates a real glass for the Demo Family, a made-up family, with the real Box, Jev and Pinecone answering. Watch who can open the binder change as it goes.</p>
+          <div class="cta__actions">
+            <a class="btn btn--alarm btn--big" href="/drill" data-drill>Try the live drill</a>
+            <a class="btn btn--quiet btn--big" href="/proof.html">See the proof</a>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="wrap grid site-footer__grid">
+      <div class="site-footer__mark"><img src="/img/brand/logo.svg" alt="Break Glass" width="190" height="27" loading="lazy"></div>
+      <p class="site-footer__made">The family is made up. Dad, Mom, Ben, Ada and Aunt Rosa are fictional, and so is everything in their binder. In a real emergency, call 911 first.</p>
+      <ul class="site-footer__links">
+        <li><a href="https://github.com/OoJae/break-glass">Code on GitHub</a></li>
+        <li><a href="/home.html">Home</a></li>
+        <li><a href="/proof.html">Proof</a></li>
+        <li><a href="/brand.html">Brand</a></li>
+      </ul>
+      <p class="site-footer__legal label"><span>Fly.io Hacksgiving 2026</span><span>Built on Fly.io Sprites</span></p>
+    </div>
+  </footer>
+
+  <div class="crackflash" data-crackflash aria-hidden="true">
+    <svg class="crackflash__lines" viewBox="-140 -140 280 280" focusable="false">
+      <path pathLength="1" d="M0 0 L34 -14 L52 -12 L96 -38 L132 -44"/>
+      <path pathLength="1" d="M0 0 L22 26 L26 48 L58 92 L64 128"/>
+      <path pathLength="1" d="M0 0 L-30 16 L-58 14 L-104 40"/>
+      <path pathLength="1" d="M0 0 L-12 -30 L-30 -46 L-44 -96 L-70 -126"/>
+      <path pathLength="1" d="M0 0 L10 -36 L8 -60 L22 -104"/>
+      <path pathLength="1" d="M0 0 L-24 -6 L-40 -24 L-92 -36"/>
+      <path pathLength="1" d="M34 -14 L22 26 L-30 16 L-12 -30 L10 -36 Z"/>
+    </svg>
+  </div>
+</body>
+</html>
