@@ -671,6 +671,11 @@ const MODEL_TEXT = {
   failed: "failed",
 };
 
+function modelText(m) {
+  if (m.closed) return m.model && m.model !== "off" ? "deleted with the glass" : MODEL_TEXT.off;
+  return m.model ? MODEL_TEXT[m.model] : "no glass yet";
+}
+
 function answerLine(a, box) {
   const head = `${a.q_id} · ${a.ok ? `answered in ${(a.ms / 1000).toFixed(1)} s` : "the model could not answer"}`;
   const where = !a.ok
@@ -689,7 +694,7 @@ export function renderAsk(model, { enabled, box, pending = [] }) {
   const shelf = model.shelf ? `Shelf: ${model.shelf.chunks_done} of ${model.shelf.chunks_total} chunks (${bytes(model.shelf.bytes)}) over the Sprites API` : null;
   const ready = model.model === "ready";
   return nodes(
-    h("p", { class: cls("model-line", ready && "ready"), "data-key": "model" }, `Local model${model.model_id ? ` ${model.model_id}` : ""}: ${model.model ? MODEL_TEXT[model.model] : "no glass yet"}`),
+    h("p", { class: cls("model-line", ready && !model.closed && "ready"), "data-key": "model" }, `Local model${model.model_id ? ` ${model.model_id}` : ""}: ${modelText(model)}`),
     shelf && h("p", { class: "note", "data-key": "shelf" }, shelf),
     h(
       "form",

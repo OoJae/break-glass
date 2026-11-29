@@ -441,7 +441,9 @@ export function proofModel(state, incidentId) {
 /** The Ask panel: the local model's state on the glass, the shelf push, and the answers so far. */
 export function askModel(state, incidentId) {
   const status = state.glass.get(incidentId) ?? null;
+  const inc = incidentId ? state.incidents.get(incidentId) : undefined;
   return {
+    closed: !!inc && !isOpen(inc),
     model: status?.model ?? null,
     model_id: status?.model_id ?? null,
     shelf: state.shelf.get(incidentId) ?? null,

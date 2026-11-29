@@ -268,6 +268,9 @@ describe("airlock, proof, bill, logistics, ask", () => {
     applyEvent(s, ev({ type: "answer", incident_id: ID, q_id: "q02", ok: true, ms: 5000, version: 1, box_file_id: "1234567890" }));
     const links = allElements(mountAll(renderAsk(askModel(s, ID), { enabled: true, box: "gateway" }))).filter((e) => e.localName === "a");
     expect(links.map((a) => a.getAttribute("href"))).toEqual(["https://app.box.com/file/1234567890"]);
+    applyEvent(s, ev({ type: "incident", incident: summary({ state: "resolving" }) }));
+    applyEvent(s, ev({ type: "incident", incident: summary({ state: "resolved" }) }));
+    expect(mountAll(renderAsk(askModel(s, ID), { enabled: false, box: "fake" })).textContent).toContain("Local model qwen3:4b-instruct: deleted with the glass");
   });
 
   test("hostile display text stays text in every M2 panel", () => {

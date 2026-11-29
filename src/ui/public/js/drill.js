@@ -299,6 +299,7 @@ $("#start").addEventListener("submit", async (e) => {
     ui.claims = tokenClaims(r.body.token);
     history.replaceState(null, "", `#t=${r.body.token}`);
     ui.focus = r.body.incident_id;
+    ui.join = { state: "idle" };
     ui.pendingAsks = [];
     if (r.body.queue_position > 0) ui.message = `You are number ${r.body.queue_position} in the queue.`;
   } else ui.message = errorText(r.status, r.body);

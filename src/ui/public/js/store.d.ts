@@ -121,6 +121,8 @@ export interface ProofModel {
   results: ProofResult[];
 }
 export interface AskModel {
+  /** The incident is over: its glass and everything in it are deleted. */
+  closed: boolean;
   model: ModelState | null;
   model_id: ModelId | null;
   shelf: ShelfProgress | null;
