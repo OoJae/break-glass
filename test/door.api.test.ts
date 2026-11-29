@@ -1,0 +1,220 @@
+/**
+ * The door's routes (src/door/api.ts) over in-memory backends and W6's webphones pager: the scan (capability, PIN,
+ * lockout → 423 + lockout_alert, every on-call role paged before the birth, I-14), CORS, tokens (forged, expired or
+ * wrong action → 403, I-15), link GETs never change state (I-33), real and drill incidents off public routes and
+ * streams (I-27), and the question never persisted on the door (I-8).
+ */
+import { describe, expect, test } from "bun:test";
+import { existsSync, mkdtempSync, readFileSync, readdirSync, statSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fleetFs } from "../src/core/fleet.ts";
+import { createDoorApi, createPageSender, type DoorContext } from "../src/door/api.ts";
+import { lockoutAlertPages, createPinGate } from "../src/door/auth.ts";
+import { familyFor, type DoorConfig } from "../src/door/config.ts";
+import { createCourier } from "../src/door/courier.ts";
+import { openIncident, transition } from "../src/door/incidents.ts";
+import { openOps, type IncidentRow } from "../src/door/opslog.ts";
+import { createPager } from "../src/door/pager/index.ts";
+import { createTokens } from "../src/door/tokens.ts";
+import { createOutbox, memFs } from "../src/shared/airlock-io.ts";
+import { validate } from "../src/core/schema.ts";
+import { API_SCHEMAS, DEV_PRESET, PATHS, type DecisionRecord, type UiAudience } from "../src/shared/contracts.ts";
+import { TEST_CAPABILITY, TEST_PIN, demoFamily, testFamily } from "./fixtures/door/families.ts";
+import { fakeFleet } from "./fixtures/door/fake-fleet.ts";
+
+const home = mkdtempSync(join(tmpdir(), "bg-door-home-"));
+process.env.AGENT_HOME ??= join(home, "agent");
+const T0 = new Date("2026-11-29T08:07:16Z");
+const BASE = "http://door.test";
+
+function setup(opts: { mode?: "dev" | "prod"; family?: boolean } = {}) {
+  const ops = openOps(join(mkdtempSync(join(home, "state-")), "ops.db"));
+  const families = { real: opts.family === false ? null : testFamily(), demo: demoFamily() };
+  const cfg: DoorConfig = {
+    mode: opts.mode ?? "dev",
+    idKind: "dev",
+    backends: { ...DEV_PRESET },
+    doorHome: home,
+    doorUrl: BASE,
+    doorId: "laptop:test",
+    port: 0,
+    maxGlasses: 1,
+    demoMaxAgeS: 600,
+    boxConnections: { binder: null, demo: null },
+    familyPath: null,
+    demoFamilyPath: "demo/family.demo.json",
+  };
+  const now = () => T0;
+  const tokens = createTokens(new Uint8Array(32).fill(3), now);
+  const events: Array<{ type: string; payload: Record<string, unknown>; audience: UiAudience }> = [];
+  const emit = (type: string, payload: Record<string, unknown>, audience: UiAudience = "public") => void events.push({ type, payload, audience });
+  const fake = fakeFleet({ now });
+  const deskFs = memFs(now);
+  const births: string[] = [];
+  const ctx = {} as DoorContext;
+  const sent: string[] = [];
+  const pager = createPager("webphones", {
+    emit,
+    onEvent: (e) => void (e.kind === "sent" && sent.push(e.page.page_id)),
+    family: (mode) => familyFor(families, mode)!,
+    modeOf: (id) => ops.incident(id)?.mode ?? null,
+    now,
+    escalationPage: (id, to, slots) => createPageSender(ctx).build(ops.incident(id)!, to, "escalation", slots),
+  });
+  const pins = createPinGate({ store: ops, nowMs: () => T0.getTime(), onLockout: (familyId) => void Promise.all(lockoutAlertPages(familyId === "demo" ? families.demo : families.real!, () => ops.nextPageId(null), T0).map((p) => pager.send(p))) });
+  const courier = createCourier({ ops, families, link: "off", glassFs: (s) => fleetFs(fake.fleet, s), deskFs, emit, now, handlers: { onGlass: async () => undefined, onDesk: async () => undefined } });
+  Object.assign(ctx, {
+    cfg,
+    ops,
+    families,
+    tokens,
+    pins,
+    pager,
+    fleet: fake.fleet,
+    courier,
+    emit,
+    now,
+    startBirth: (row: IncidentRow) => void births.push(`${row.incident_id}:${pager.views(row.incident_id).length} pages`),
+    rosterDeps: (row: IncidentRow) => ({ ops, family: familyFor(families, row.mode)!, pages: createPageSender(ctx), writeDesk: (id: string, body: never) => courier.writeDesk("roster", id, body), timeline: async () => undefined }),
+  } satisfies DoorContext);
+  const api = createDoorApi(ctx);
+  const call = async (method: string, path: string, body?: unknown, headers: Record<string, string> = {}) => {
+    const url = new URL(path, BASE);
+    const res = await api.handle(new Request(url, { method, headers: { "content-type": "application/json", ...headers }, body: body === undefined ? undefined : JSON.stringify(body) }), url);
+    return res ? { status: res.status, body: (await res.json().catch(() => null)) as Record<string, unknown>, headers: res.headers } : null;
+  };
+  return { ops, families, tokens, pager, fake, deskFs, courier, events, births, api, call, ctx, sent };
+}
+
+const scan = (pin = TEST_PIN, extra: Record<string, unknown> = {}) => ({ cap: TEST_CAPABILITY, pin, ...extra });
+
+describe("the scan (I-14)", () => {
+  test("health answers in its schema", async () => {
+    const s = setup();
+    const r = await s.call("GET", "/health");
+    expect(r?.status).toBe(200);
+    expect(validate(API_SCHEMAS.Health, r?.body)).toEqual([]);
+  });
+
+  test("a bad capability is 401; 4 bad PINs count down; the 5th is 423 and pages lockout_alert (p-sys-NNN)", async () => {
+    const s = setup();
+    expect((await s.call("POST", "/api/scan", { cap: "x".repeat(22), pin: TEST_PIN }))?.body).toEqual({ error: "bad_capability" });
+    for (const left of [4, 3, 2, 1]) expect((await s.call("POST", "/api/scan", scan("0000")))?.body).toEqual({ error: "bad_pin", tries_left: left });
+    const locked = await s.call("POST", "/api/scan", scan("0000"));
+    expect(locked?.status).toBe(423);
+    expect(locked?.body).toMatchObject({ error: "locked", retry_after_s: 3600 });
+    await Bun.sleep(5);
+    expect(s.sent).toEqual(["p-sys-001", "p-sys-002", "p-sys-003"]);
+    expect((await s.call("POST", "/api/scan", scan()))?.status).toBe(423);
+  });
+
+  test("a good scan opens a real incident and pages every on-call role before the birth starts", async () => {
+    const s = setup();
+    const r = await s.call("POST", "/api/scan", scan(TEST_PIN, { situation: "er_visit" }));
+    expect(r?.status).toBe(200);
+    expect(validate(API_SCHEMAS.ScanResponse, r?.body)).toEqual([]);
+    const id = r!.body.incident_id as string;
+    expect(s.births).toEqual([`${id}:3 pages`]);
+    expect(s.pager.views(id).map((p) => [p.role, p.template_id, p.priority])).toEqual([
+      ["child_b", "incident_open", 2],
+      ["child_a", "incident_open", 2],
+      ["spouse", "incident_open", 2],
+    ]);
+    const again = await s.call("POST", "/api/scan", scan());
+    expect(again?.body.incident_id).toBe(id);
+    expect(s.births).toHaveLength(1);
+  });
+
+  test("no real family configured → 503 not_available", async () => {
+    expect((await setup({ family: false }).call("POST", "/api/scan", scan()))?.status).toBe(503);
+  });
+
+  test("CORS: family.cors_origins in prod, * in dev", async () => {
+    const prod = setup({ mode: "prod" });
+    expect((await prod.call("POST", "/api/scan", scan("0000"), { origin: "https://oojae.github.io" }))?.headers.get("access-control-allow-origin")).toBe("https://oojae.github.io");
+    expect((await prod.call("POST", "/api/scan", scan("0000"), { origin: "https://evil.example" }))?.headers.get("access-control-allow-origin")).toBeNull();
+    expect((await setup().call("POST", "/api/scan", scan("0000"), { origin: "http://192.168.1.5:8080" }))?.headers.get("access-control-allow-origin")).toBe("*");
+  });
+});
+
+describe("links (I-15, I-33)", () => {
+  async function opened() {
+    const s = setup();
+    const r = await s.call("POST", "/api/scan", scan());
+    const id = r!.body.incident_id as string;
+    return { s, id, page: s.pager.views(id)[0]! };
+  }
+
+  test("a forged, expired or wrong-action token is 403; a valid ack link acks its page", async () => {
+    const { s, id, page } = await opened();
+    const good = s.tokens.issue("ack", { i: id, p: page.page_id, r: "child_b" });
+    const forged = createTokens(new Uint8Array(32).fill(4), () => T0).issue("ack", { i: id, p: page.page_id, r: "child_b" });
+    const expired = createTokens(new Uint8Array(32).fill(3), () => new Date(T0.getTime() - 3 * 3600_000)).issue("ack", { i: id, p: page.page_id, r: "child_b" });
+    const wrong = s.tokens.issue("incident", { i: id });
+    expect((await s.call("POST", `/a/${forged}`))?.body).toEqual({ error: "forbidden" });
+    expect((await s.call("POST", `/a/${expired}`))?.body).toEqual({ error: "expired" });
+    expect((await s.call("POST", `/a/${wrong}`))?.status).toBe(403);
+    expect(s.pager.views(id)[0]!.acked_at).toBeNull();
+    expect((await s.call("POST", `/a/${good}`))?.status).toBe(200);
+    expect(s.pager.views(id)[0]!.acked_at).not.toBeNull();
+  });
+
+  test("GET /a/:token and GET /q/:token are not state changes: the door does not handle them, and nothing changes", async () => {
+    const { s, id, page } = await opened();
+    const decision = { decision_id: `d-${id}-001`, step: "pet_care", on_yes: null } as unknown as DecisionRecord;
+    s.ops.putAsk({ decision_id: decision.decision_id, incident_id: id, step: "pet_care", to_role: "child_b", page_id: page.page_id, verdict: null, decision });
+    const ack = s.tokens.issue("ack", { i: id, p: page.page_id, r: "child_b" });
+    const verdict = s.tokens.issue("verdict", { i: id, d: decision.decision_id, r: "child_b" });
+    expect(await s.call("GET", `/a/${ack}`)).toBeNull();
+    expect(await s.call("GET", `/q/${verdict}?v=yes`)).toBeNull();
+    expect(s.pager.views(id)[0]!.acked_at).toBeNull();
+    expect(s.ops.ask(decision.decision_id)?.verdict).toBeNull();
+    expect((await s.call("POST", `/q/${verdict}`, { v: "yes" }))?.status).toBe(200);
+    expect(s.ops.ask(decision.decision_id)?.verdict).toBe("yes");
+    expect((await s.call("POST", `/q/${verdict}`, { v: "no" }))?.body).toEqual({ error: "busy" });
+  });
+});
+
+describe("audiences (I-27)", () => {
+  test("a drill never reaches a public route or stream; its token shows it; a demo is public", async () => {
+    const s = setup();
+    const r = await s.call("POST", "/api/scan", scan(TEST_PIN, { drill: true }));
+    const id = r!.body.incident_id as string;
+    const token = r!.body.token as string;
+    const demo = openIncident(s.ops, { mode: "demo", familyId: "demo", situation: "er_visit", kind: "dev", now: new Date(T0.getTime() + 60_000) });
+    expect(((await s.call("GET", "/api/incidents"))?.body as unknown as Array<{ incident_id: string }>).map((x) => x.incident_id)).toEqual([demo.incident_id]);
+    expect((await s.call("GET", `/api/incidents/${id}`))?.status).toBe(404);
+    expect(((await s.call("GET", `/api/incidents?token=${token}`))?.body as unknown as Array<{ incident_id: string }>).map((x) => x.incident_id)).toEqual([id, demo.incident_id]);
+    const view = await s.call("GET", `/api/incidents/${id}?token=${token}`);
+    expect(validate(API_SCHEMAS.IncidentView, view?.body)).toEqual([]);
+    const forDrill = s.events.filter((e) => JSON.stringify(e.payload).includes(`"${id}"`));
+    expect(forDrill.length).toBeGreaterThan(0);
+    expect(forDrill.every((e) => e.audience === `incident:${id}`)).toBe(true);
+    expect(s.api.viewer(new Request(`${BASE}/events?token=${token}`), new URL(`${BASE}/events?token=${token}`))).toEqual({ incident_id: id });
+    expect(s.api.viewer(new Request(`${BASE}/events`), new URL(`${BASE}/events`))).toBeNull();
+  });
+});
+
+describe("the question is never persisted on the door (I-8)", () => {
+  test("ask writes the question only to the glass's /dev/shm; ledger.db, its WAL, ops.db and BG_DOOR_HOME never hold it", async () => {
+    const s = setup();
+    const r = await s.call("POST", "/api/scan", scan());
+    const id = r!.body.incident_id as string;
+    const glass = `bgx-glass-r-${id}`;
+    await s.fake.fleet.create(glass);
+    for (const st of ["birthing", "live"] as const) transition(s.ops, id, st, { glass });
+    s.courier.attachGlass(id, await createOutbox({ fs: fleetFs(s.fake.fleet, glass), dir: PATHS.glass.in, direction: "glass_in", now: () => T0 }));
+    const question = "Is Dad still taking warfarin zq-7781 at night?";
+    const asked = await s.call("POST", `/api/incidents/${id}/ask`, { token: r!.body.token, question });
+    expect(asked).toMatchObject({ status: 202, body: { q_id: "q01" } });
+    const onGlass = [...s.fake.sprites.get(glass)!.files.entries()].filter(([, f]) => new TextDecoder().decode(f.data).includes("zq-7781"));
+    expect(onGlass.map(([p]) => p.startsWith(`${PATHS.glass.in}/`))).toEqual([true]);
+    const needle = Buffer.from("zq-7781");
+    const walk = (dir: string): string[] => readdirSync(dir).flatMap((n) => (statSync(join(dir, n)).isDirectory() ? walk(join(dir, n)) : [join(dir, n)]));
+    const files = [...walk(home), ...[process.env.AGENT_HOME!].flatMap((d) => (existsSync(d) ? walk(d) : []))];
+    expect(files.some((f) => f.endsWith("ops.db"))).toBe(true);
+    expect(files.filter((f) => readFileSync(f).includes(needle))).toEqual([]);
+    expect((await s.call("POST", `/api/incidents/${id}/ask`, { token: s.tokens.issue("incident", { i: "1234" }), question }))?.status).toBe(403);
+  });
+});

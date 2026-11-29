@@ -6,7 +6,7 @@
  * While a family is locked even the right PIN is refused, so a guesser learns nothing more.
  */
 import { createHash, timingSafeEqual } from "node:crypto";
-import { MODE_RULES, PAGE_TEMPLATES, localTime, renderPage, type FamilyConfig, type OutgoingPage, type RoleId } from "../shared/contracts.ts";
+import { PAGE_TEMPLATES, localTime, renderPage, type FamilyConfig, type OutgoingPage, type RoleId } from "../shared/contracts.ts";
 import { onCallOf, renderContextOf } from "./config.ts";
 
 export const PIN_MAX_FAILS = 5;
@@ -62,7 +62,8 @@ export function createPinGate(opts: { store: PinStore; onLockout: (familyId: str
 
 /**
  * The lockout_alert pages for a family that just got locked: one per on-call role and one for the owner (a system
- * page, p-sys-NNN, no incident). The real family's pages are emergency priority; the Demo Family's are 0.
+ * page, p-sys-NNN, no incident). A system page is never a drill, so the emergency template goes out at priority 2
+ * (the pager's pagePriority rule). Only the real family's scan has a PIN lockout; the public demo PIN is rate-limited.
  */
 export function lockoutAlertPages(family: FamilyConfig, nextPageId: () => string, now: Date): OutgoingPage[] {
   const mode = family.family_id === "demo" ? "demo" : "real";
@@ -70,6 +71,6 @@ export function lockoutAlertPages(family: FamilyConfig, nextPageId: () => string
   const slots = { local_time: localTime(now.toISOString(), family.tz) };
   const text = renderPage("lockout_alert", slots, { ...ctx, urls: {} });
   const roles: RoleId[] = [...new Set([...onCallOf(family), family.owner])];
-  const priority = PAGE_TEMPLATES.lockout_alert.priority === "emergency" ? MODE_RULES[mode].emergency_priority : 0;
+  const priority = PAGE_TEMPLATES.lockout_alert.priority === "emergency" ? 2 : 0;
   return roles.map((role) => ({ page_id: nextPageId(), incident_id: null, role, template_id: "lockout_alert", text, priority, drill: false, url: null }));
 }
