@@ -197,6 +197,7 @@ describe("glass_out", () => {
     }
     s.setNow(T0.getTime() + 1_000);
     await s.courier.pollGlass(s.live());
+    await s.courier.pollGlass(s.live()); // INBOX_MAX_PER_POLL files per poll
     expect(verdicts(s.events)).toEqual(Array.from({ length: 10 }, () => "status:reject"));
     // A writer whose epoch says it started after the envelope's date is refused too.
     const s2 = setup();
@@ -402,6 +403,34 @@ describe("glass_in lanes and desk writes", () => {
     expect(s.ops.cursor(`glass:${s.row.incident_id}`)).toMatchObject({ seq: 2 });
     // Both polls told the runtime (its first-status deadline is checked there), the failed one too.
     expect(s.seen.polled).toEqual([s.row.incident_id, s.row.incident_id]);
+  });
+});
+
+const logisticsAnswer = (n: number): BodiesByDirection["desk_out"]["logistics_answer"] => ({
+  query_id: `l-0333-${String(n).padStart(3, "0")}`,
+  need: "pharmacy_24h",
+  place: "hosp_02",
+  source: "memory",
+  latency_ms: 490,
+  cost_usd: 0,
+  answer: null,
+  actor: null,
+  recipe: null,
+  kind: "places",
+  candidates: [],
+});
+
+describe("desk_out batches", () => {
+  test("a read that fails now and then costs only its small batch: a 20-file backlog still arrives (with 50 per poll, none ever did)", async () => {
+    const desk = memFs(() => T0);
+    let reads = 0;
+    const flaky: SpriteFs = { ...desk, where: "flaky-desk", read: async (p) => (++reads % 12 === 0 ? Promise.reject(new Error("GET …/hg-dev/fs/read: no answer within 5000 ms")) : desk.read(p)) };
+    const s = setup("demo", { deskFs: flaky });
+    const out = await createOutbox({ fs: desk, dir: PATHS.desk.out, direction: "desk_out", epoch: newEpoch(T0.getTime(), () => 0.6) });
+    for (let n = 1; n <= 20; n++) await out.write("logistics_answer", null, logisticsAnswer(n));
+    for (let poll = 0; poll < 10 && s.seen.desk.length < 20; poll++) await s.courier.pollDesk().catch(() => undefined);
+    expect(s.seen.desk).toHaveLength(20);
+    expect(s.ops.cursor("desk")).toEqual({ epoch: out.epoch, seq: 20 });
   });
 });
 

@@ -16,7 +16,7 @@
  * Gaps get reject rows too. Cursors are kept in ops.db after each item, so a restarted door resumes where it stopped.
  * One item that fails in its handler is reported (onError and a banner) and the rest of the poll goes on. A poll whose
  * read fails drops its reader, so the next poll reads again from the ops.db cursor and nothing read before the
- * failure is lost.
+ * failure is lost. A poll reads at most INBOX_MAX_PER_POLL files, so a failed read costs only the few before it.
  * The door's own writes (desk_in, glass_in) get pass rows as well; their sha256 is of the body, since the outbox
  * builds the file. The question is the exception: free family text leaves no row and no hash (I-8).
  *
@@ -73,6 +73,12 @@ import type { IncidentRow, Ops } from "./opslog.ts";
 
 export const POLL_MS = 500;
 export const DESK_AFTER_WRITE_MS = 60_000;
+/**
+ * Files read per poll of a glass or the desk. A poll whose read fails drops what it read (see the header), so a small
+ * batch keeps the cost of one failed read to a few reads and moves the ops.db cursor batch by batch. MEASURED live
+ * (800950, a 112-file desk out/ on the laptop link): with airlock-io's default of 50, one poll completed in 4 minutes.
+ */
+export const INBOX_MAX_PER_POLL = 8;
 /** How far ahead of the door's clock a status may be dated (the rate is checked on the envelope's own `at`). */
 export const CLOCK_SKEW_MS = 5_000;
 const EMPTY_SHA = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
@@ -366,7 +372,7 @@ export function createCourier(deps: CourierDeps): Courier {
       let inbox = glassInboxes.get(incident.glass);
       const key = `glass:${incident.incident_id}`;
       if (!inbox) {
-        inbox = createInbox({ fs: deps.glassFs(incident.glass), dir: PATHS.glass.out, direction: "glass_out", cursor: ops.cursor(key) ?? undefined, nowMs });
+        inbox = createInbox({ fs: deps.glassFs(incident.glass), dir: PATHS.glass.out, direction: "glass_out", cursor: ops.cursor(key) ?? undefined, maxPerPoll: INBOX_MAX_PER_POLL, nowMs });
         glassInboxes.set(incident.glass, inbox);
       }
       try {
@@ -386,7 +392,7 @@ export function createCourier(deps: CourierDeps): Courier {
     async pollDesk() {
       if (!deps.deskFs || !deskOn()) return;
       if (deskQueue.length) await flushDesk();
-      const inbox = (deskInbox ??= createInbox({ fs: deps.deskFs, dir: `${deskRoot}/out`, direction: "desk_out", cursor: ops.cursor("desk") ?? undefined, nowMs }));
+      const inbox = (deskInbox ??= createInbox({ fs: deps.deskFs, dir: `${deskRoot}/out`, direction: "desk_out", cursor: ops.cursor("desk") ?? undefined, maxPerPoll: INBOX_MAX_PER_POLL, nowMs }));
       const { items, gaps } = await inbox.poll().catch((err: unknown) => {
         deskInbox = null; // as for a glass: read again from ops.db's cursor
         throw err;
