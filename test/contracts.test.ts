@@ -471,7 +471,9 @@ describe("core schema validator", () => {
 // --------------------------------------------------------------------------------------------
 
 describe("core gateway", () => {
-  /** A fake far end: /refuse answers Pushover's 400, /ok answers 200, /hang never answers. */
+  /** Requests per path that got a stalled answer. */
+  const hits = new Map<string, number>();
+  /** A fake far end: /refuse answers Pushover's 400, /ok answers 200, /stall-body stops after the headers, /hang never answers. */
   function farEnd() {
     const server = Bun.serve({
       port: 0,
@@ -479,6 +481,9 @@ describe("core gateway", () => {
         const path = new URL(req.url).pathname;
         if (path.endsWith("/refuse")) return Response.json({ user: "invalid", errors: [`user identifier is invalid ${MEDICAL}`], status: 0 }, { status: 400 });
         if (path.endsWith("/ok")) return Response.json({ status: 1, request: "r-1", receipt: "rcpt-1" });
+        hits.set(path, (hits.get(path) ?? 0) + 1);
+        // The headers and the first bytes of a JSON body, then nothing more, ever.
+        if (path.endsWith("/stall-body")) return new Response(new ReadableStream({ start: (c) => c.enqueue(new TextEncoder().encode('{"status":')) }), { headers: { "content-type": "application/json" } });
         return new Promise<Response>(() => {});
       },
     });
@@ -532,6 +537,24 @@ describe("core gateway", () => {
         [400, { public: null }],
         [400, null],
         [200, { family: { receipt: "rcpt-1" } }],
+      ]);
+    } finally {
+      far.stop();
+    }
+  });
+
+  test("a body that stalls after the headers ends at timeoutMs, like a stalled header; a GET retries it, a POST does not", async () => {
+    const far = farEnd();
+    const actor = `gw-body-${Date.now()}`;
+    try {
+      const t0 = performance.now();
+      await expect(callUrl("box", `${far.base}/get/stall-body`, { method: "GET", retries: 1, timeoutMs: 150, actor })).rejects.toBeInstanceOf(GatewayError);
+      await expect(callUrl("box", `${far.base}/post/stall-body`, { method: "POST", json: {}, retries: 3, timeoutMs: 150, actor })).rejects.toBeInstanceOf(GatewayError);
+      expect(performance.now() - t0).toBeLessThan(3_000);
+      expect([hits.get("/get/stall-body"), hits.get("/post/stall-body")]).toEqual([2, 1]);
+      expect(rowsOf(actor).map((r) => [r.status, /failed: .*abort/i.test(r.summary)])).toEqual([
+        [0, true],
+        [0, true],
       ]);
     } finally {
       far.stop();

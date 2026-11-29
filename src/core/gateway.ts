@@ -34,8 +34,8 @@ let cache: Discovery | null = null;
 export async function discover(force = false): Promise<Discovery> {
   if (cache && !force) return cache;
   const t0 = performance.now();
-  const res = await fetchWithRetry(`${GATEWAY_ROOT}/list`, { method: "GET" }, { retries: 4, timeoutMs: 20_000 });
-  const body = (await res.json()) as {
+  const { res, text } = await fetchTextWithRetry(`${GATEWAY_ROOT}/list`, { method: "GET" }, { retries: 4, timeoutMs: 20_000 });
+  const body = JSON.parse(text) as {
     available?: Array<{ provider: string }>;
     connections?: Array<Record<string, unknown>>;
   };
@@ -193,19 +193,19 @@ export async function callUrl<T = unknown>(
     ? 0
     : estimateBytes(body) + Object.entries(headers).reduce((n, [k, v]) => n + k.length + v.length + 4, 0);
   const scope = scopeOf(opts);
+  const retry: RetryOptions = {
+    retries: opts.retries ?? 3,
+    timeoutMs: opts.timeoutMs ?? 110_000,
+    retryOn: opts.retryOn,
+    retryNetwork: opts.retryNetwork ?? method === "GET",
+  };
   const t0 = performance.now();
   let res: Response;
+  let text = "";
   try {
-    res = await fetchWithRetry(
-      u.toString(),
-      { method, headers, body },
-      {
-        retries: opts.retries ?? 3,
-        timeoutMs: opts.timeoutMs ?? 110_000,
-        retryOn: opts.retryOn,
-        retryNetwork: opts.retryNetwork ?? method === "GET",
-      },
-    );
+    // A raw caller reads the body itself, under its own deadline; every other body is read here under `timeoutMs`.
+    if (opts.raw) res = await fetchWithRetry(u.toString(), { method, headers, body }, retry);
+    else ({ res, text } = await fetchTextWithRetry(u.toString(), { method, headers, body }, retry));
   } catch (err) {
     const ms = performance.now() - t0;
     ledger().record({
@@ -241,7 +241,6 @@ export async function callUrl<T = unknown>(
     return { status: res.status, data: res as unknown as T, ms, bytesOut, bytesIn: len, costUsd: 0, headers: res.headers };
   }
 
-  const text = await res.text();
   const bytesIn = Buffer.byteLength(text);
   let parsed: unknown = text;
   if ((res.headers.get("content-type") ?? "").includes("json") || /^[\s]*[[{]/.test(text)) {
@@ -284,38 +283,69 @@ export async function callUrl<T = unknown>(
 
 const RETRY_STATUS = new Set([408, 409, 425, 429, 500, 502, 503, 504, 529]);
 
-/** fetch with timeout, exponential backoff + jitter, and Retry-After support. */
-export async function fetchWithRetry(
+export interface RetryOptions {
+  retries?: number;
+  /** Per attempt. fetchWithRetry: until the headers. fetchTextWithRetry: until the whole body is read. */
+  timeoutMs?: number;
+  retryOn?: number[];
+  retryNetwork?: boolean;
+}
+
+/**
+ * fetch with timeout, exponential backoff + jitter, and Retry-After support. The timer stops at the headers, so the
+ * caller reads the body under a deadline of its own (a large download), or uses fetchTextWithRetry().
+ */
+export function fetchWithRetry(url: string, init: RequestInit, opts: RetryOptions = {}): Promise<Response> {
+  return attempts(url, init, opts, async (res) => res);
+}
+
+/**
+ * fetchWithRetry, then the whole body as text under the same per-attempt timer: a body that stalls after the headers
+ * ends at `timeoutMs` too, instead of never (MEASURED by W2's verifier: a stalled body was still pending after 330 s).
+ * A body that times out is a network error, so it is retried only where one is (`retryNetwork`).
+ */
+export function fetchTextWithRetry(url: string, init: RequestInit, opts: RetryOptions = {}): Promise<{ res: Response; text: string }> {
+  return attempts(url, init, opts, async (res, signal) => ({ res, text: await Promise.race([res.text(), abortOf(signal)]) }));
+}
+
+/** The retry loop. `read` runs while the attempt's timer is still armed; a retried answer's body is discarded. */
+async function attempts<T>(
   url: string,
   init: RequestInit,
-  {
-    retries = 3,
-    timeoutMs = 110_000,
-    retryOn,
-    retryNetwork = true,
-  }: { retries?: number; timeoutMs?: number; retryOn?: number[]; retryNetwork?: boolean } = {},
-): Promise<Response> {
+  { retries = 3, timeoutMs = 110_000, retryOn, retryNetwork = true }: RetryOptions,
+  read: (res: Response, signal: AbortSignal) => Promise<T>,
+): Promise<T> {
   const retrySet = retryOn ? new Set(retryOn) : RETRY_STATUS;
-  let attempt = 0;
   let lastErr: unknown;
-  while (attempt <= retries) {
+  for (let attempt = 0; attempt <= retries; attempt++) {
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+    let wait: number;
     try {
       const res = await fetch(url, { ...init, signal: ctrl.signal });
-      clearTimeout(timer);
-      if (!retrySet.has(res.status) || attempt === retries) return res;
+      if (!retrySet.has(res.status) || attempt === retries) return await read(res, ctrl.signal);
+      res.body?.cancel().catch(() => {});
       const ra = Number(res.headers.get("retry-after"));
-      await sleep(Number.isFinite(ra) && ra > 0 ? Math.min(ra * 1000, 30_000) : backoff(attempt));
+      wait = Number.isFinite(ra) && ra > 0 ? Math.min(ra * 1000, 30_000) : backoff(attempt);
     } catch (err) {
-      clearTimeout(timer);
       lastErr = err;
       if (attempt === retries || !retryNetwork) throw err;
-      await sleep(backoff(attempt));
+      wait = backoff(attempt);
+    } finally {
+      clearTimeout(timer);
     }
-    attempt++;
+    await sleep(wait);
   }
   throw lastErr instanceof Error ? lastErr : new Error("fetchWithRetry exhausted");
+}
+
+/** Rejects when `signal` aborts. A backstop: Bun already ends a pending res.text() on abort (MEASURED, Bun 1.4.5). */
+function abortOf(signal: AbortSignal): Promise<never> {
+  return new Promise((_, reject) => {
+    const fail = () => reject(signal.reason);
+    if (signal.aborted) fail();
+    else signal.addEventListener("abort", fail, { once: true });
+  });
 }
 
 function backoff(attempt: number): number {
