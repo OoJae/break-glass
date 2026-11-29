@@ -1,7 +1,10 @@
-# Break Glass: build spec v2 (2026-11-29, about 07:30 UTC, architect)
+# Break Glass: build spec v2.1 (2026-11-29, v2 at about 07:30 UTC; v2.1 contract sync at about 09:45 UTC, architect)
 
 v2 folds in the engineer's and judges' critiques, the three spikes (fleet, models, city) and the prod setup the user
 approved at 06:15 UTC. **§9 "Decisions from spikes" lists every design change and the measurement behind it.**
+
+v2.1 is the sync between the builders' pass 1 and pass 2. It is additive: every new field is optional, so v2 payloads
+still validate. The changes are D32–D43 in §9; the requests not taken are listed under them.
 
 Read with:
 - `docs/strategy/CHAMPION.md`: the why (private, not in git).
@@ -30,6 +33,7 @@ Terms:
    - Shared and frozen: `src/shared/**`, `src/core/{gateway,ledger,sprite,util,schema}.ts`, `tsconfig.json`, `tsconfig/*.json`, `test/contracts.test.ts`, `test/airlock-io.test.ts` and this file.
    - A field that crosses a boundary and is missing: keep it in your module, list it in your report; only the architect edits contracts.
 2. **Imports.** Never import another workstream's module except the factories under "Exports" in §5. Everything else goes through the ports in contracts §11 (`Fleet`, `SpriteFs`, `BoxPort`, `Pager`, `JevPort`), injected from outside. Every airlock file goes through `src/shared/airlock-io.ts`; a static test fails if `src/door|glass|desk` builds envelope names itself.
+   - A factory's own types come with it: W1 may import `DoorPager`, `PagerDeps` and `PagerEvent` from `src/door/pager/index.ts` with `createPager` (§4.2).
 3. **Tests** run offline by default (fixtures, fakes, `memFs()`, temp dirs). Run them on hg-dev, each workstream in `~/dev-wN`, against your own tsconfig, so a half-written file elsewhere cannot fail you:
    ```
    COPYFILE_DISABLE=1 tar --no-xattrs -czf - --exclude node_modules --exclude .git . | sprite exec --stdin -s hg-dev -- bash -c 'rm -rf ~/dev-wN && mkdir -p ~/dev-wN && tar xzf - -C ~/dev-wN'
@@ -44,6 +48,7 @@ Terms:
    - Never delete hg-dev or bg-door.
    - On hg-dev, never touch checkpoints, policies or the `ollama` service.
    - On bg-door, never POST the privileges policy (it is set; a change restarts or kills services). Its network policy changes only through W5's `shelf build`, with read-back.
+   - Never POST the privileges policy on a glass either (I-25, D32). The guard refuses it once `setPolicy` passes `ctx.policy`.
 6. **Credentials.**
    - Never mint a token, PATCH or create a connector, or read the org token.
    - Never print, copy or log `/home/sprite/bg-door/secrets/token`.
@@ -144,13 +149,13 @@ hg-dev, so a door on bg-door can never read or write hg-dev's desk directories. 
 
 - **Now:** hg-dev + bg-door + **one glass**.
   - `BG_MAX_GLASSES=1`. Demos run one at a time; others get 429 `queue_full` with a queue position.
-  - A real or drill scan preempts a demo glass. DELETE frees the slot at once (MEASURED 3/3), and delete → create takes about 0.6 s door-side.
+  - A real or drill scan preempts this door's demo glass, and a real scan also preempts this door's drill glass (D37: a drill is practice, and with one slot a real emergency during a drill would otherwise get no glass). A door never preempts another door's glass. DELETE frees the slot at once (MEASURED 3/3), and delete → create takes about 0.6 s door-side.
 - Every door checks `fleet.list("bgx-glass-")` before a create. A glass that is not its own counts as busy, so laptop builders and bg-door coordinate through the API, not through `/tmp`.
 - **With a card:** add bgx-desk and keep hg-dev. Allow 2 glasses (`BG_MAX_GLASSES=2`), so a demo can run beside a real scan.
 - **Reaper:**
   - It deletes the glasses of its own incidents past `limits.max_age_s`.
-  - It deletes strays (any `bgx-glass-*` name that is not a valid glass, or a valid name with no incident in its ops.db) only when older than 30 minutes, with a `reap` ledger row and a banner. A valid name whose age it cannot tell is never deleted.
-  - It never touches `TEST_INCIDENT_RE` ids.
+  - It deletes strays only when older than 30 minutes, with a `reap` ledger row and a banner. A stray is any `bgx-glass-*` name that is not a valid glass, or a valid name **in this door's own id range** with no incident in its ops.db: `incidentIdKind(id)` is `dev` for a laptop door and `prod` for bg-door (D37). bg-door and a laptop door both list every glass, so without the range rule each would reap the other's 8-hour real glass after 30 minutes. A valid name whose age it cannot tell is never deleted.
+  - It never touches `TEST_INCIDENT_RE` ids (`incidentIdKind` → `test`).
   - It runs at every wake, and every 60 s while any glass exists.
 
 ### 2.5 Backends and environment (`backendsFromEnv()`, `ENV`, `DEV_PRESET`, `PROD_PRESET`)
@@ -182,8 +187,8 @@ hg-dev, so a door on bg-door can never read or write hg-dev's desk directories. 
 | Sprite | Network policy | Privileges (exec sessions) + services | fs ops allowed under |
 |---|---|---|---|
 | bg-door | `DOOR_EGRESS` (set, read back 06:23) | `{noNewPrivileges:true}` (set; **never again**) + `hardenedService` | `/home/sprite/bg-door` (CLI only) |
-| bgx-desk | `DESK_EGRESS` | once, before the first service, + `hardenedService` | `/home/sprite/bg-desk` |
-| bgx-glass-* | `GLASS_EGRESS`, read back before the first write | once, in parallel with egress, before `putService` | `/home/sprite/bg`, `/dev/shm/bg` |
+| bgx-desk | `DESK_EGRESS` | once, first (at `init --prod`), then wait ≥ 60 s before any desk write or service PUT; + `hardenedService` | `/home/sprite/bg-desk` |
+| bgx-glass-* | `GLASS_EGRESS`, read back before the first write | **never** (I-25, D32); `hardenedService`, and exec only `FIXED_COMMANDS` | `/home/sprite/bg`, `/dev/shm/bg` |
 | hg-dev | never changed | never changed; its `bg-desk` service is still hardened | `/home/sprite/bg-desk` |
 
 Glass layout: code and weights are on disk (`/home/sprite/bg/{app,shelf,ollama}`). **Everything that can hold family
@@ -193,7 +198,9 @@ Box and its seed.
 MEASURED, and what follows from it:
 - **The privileges policy constrains exec sessions only.**
   - Services run with `NoNewPrivs 0` and can `sudo` to root, so every service is defined with `hardenedService()` (setpriv: `NoNewPrivs 1`, `CapEff 0`).
-  - A change on a live Sprite restarted the environment (wiping `/dev/shm`) or killed services, so the policy is set once, before the first service.
+  - A change on a live Sprite restarted the environment (wiping `/dev/shm`) or killed services.
+  - **Even the first POST restarts a fresh Sprite** (`docs/facts/w1-token-ops.md` §4): the cgroup reset 0.66 s after it and `/dev/shm` was wiped 0.7–5 s after it. For tens of seconds afterwards, `fs/write` and a newly started service did not see the same `/dev/shm`; the round trip worked again at about 40 s. With no policy, `fs/write` and a hardened service share `/dev/shm` both ways.
+  - So glasses never get it (incident.json would not reach the glass service), bg-door keeps the one it got at 06:23, and bgx-desk gets it first, then waits ≥ 60 s.
 - **The memory policy is accepted but not enforced.** Births skip it, nothing sets it, and nothing claims a memory cap.
 - **The network policy applies live** with no restart and holds against root.
 - **fs API and /dev/shm.**
@@ -272,6 +279,16 @@ Consequences:
 **Envelope:** `{v:1, epoch, seq, kind, incident_id, from, at, body}`.
 - Size limit: 16 KiB, except 64 KiB for decisions and shelf_ready, and 256 KiB for decks.
 - `incident_id` is null only for incident-less desk traffic: logistics queries, labels, dial_state, decks, desk_status, lessons.
+- **A glass with no incident id writes nothing.** Every glass_out kind needs `incident_id`, so a glass whose incident.json is missing or not JSON stays silent, and the door's 60 s birth deadline (§6) fails the incident. There is no `waiting_incident` phase (D35). An incident.json that parses but fails its checks still gets `failed/incident_invalid`.
+
+**Namespaces on incident-less desk records (D39).** The desk keeps stats, lessons and labels per namespace (`demo`, `fam-<id>`).
+- `dial_state.namespace`: the desk always sets it. A `desk_in.dial_state` replay without it is logged and not applied.
+- `logistics_query` has no namespace field on purpose. With an incident it is the session's; with `incident_id` null it comes from the public drill page and is always `demo`.
+- `lessons_stored` carries the `incident_id` of the `ops_lessons` it answers.
+- **Decks:** `DeckBody.namespace` (absent: `demo`) and `DeckBody.p_source` (`jev` | `synthetic`; absent: `synthetic`), read with `deckScope()`.
+  - Decks reach the desk two ways: the desk builds them (the Jev tabletop batch, `p_source: jev`), or W5 `deploy desk` copies W6's demo decks to `PATHS.desk.decks/<deck_id>.json` (`V.deck`).
+  - The desk registers every deck at start and publishes it as `desk_out.deck`, so the door can serve it blind.
+  - Labels count only for items of a registered deck, in the deck's namespace. **Graduation counts only `p_source: jev` decks**; synthetic-p labels still exercise the label flow.
 
 **Single entry point:** `parseEnvelope(direction, bytes, fileName)` checks the size, UTF-8 JSON, name/content agreement and `validateEnvelope()` (shape only). The courier then checks:
 - `domainIssues(BODY_SCHEMAS[d][k], body, {role, place})`: every role and place is the family's;
@@ -284,7 +301,7 @@ Consequences:
 | glass_out | needs | `NeedsBody` | airlock | `desk_in.needs` (same body, new seq) |
 | glass_out | roster | `RosterBody` | airlock | §3.6 roster rules, then `desk_in.roster` |
 | glass_out | answer_ready | `AnswerReady` | airlock | UI `answer` (version, box_file_id), timeline `question_answered` |
-| glass_out | postmortem_ready | `PostmortemReady` | airlock | the resolve flow |
+| glass_out | postmortem_ready | `PostmortemReady` | airlock | the resolve flow; UI `postmortem` and `IncidentView.postmortem`; ledger `incident/resolved` (`box_writes_outside_window`) |
 | glass_in | event | `TimelineEvent` | airlock | one Box file per event (§3.4) |
 | glass_in | question | `QuestionBody` | **free** | the local model. In `/dev/shm`. The door keeps it in RAM and never logs it |
 | glass_in | resolve | `ResolveBody` | airlock | postmortem |
@@ -299,9 +316,9 @@ Consequences:
 | desk_in | dial_state | `DialStateBody` | airlock | the desk, replayed after a restore |
 | desk_out | decisions | `DecisionsBody` | airlock | `splitDecisions` → pager; UI `decision`; timeline |
 | desk_out | logistics_answer | `LogisticsAnswer` | **display** | UI `logistics` and `GET /api/info/:token` only. Never paged, never sent to the glass |
-| desk_out | lessons_stored | `LessonsStored` | airlock | UI, timeline `lessons_kept` |
+| desk_out | lessons_stored | `LessonsStored` | airlock | UI `lessons` and `IncidentView.lessons`, timeline `lessons_kept` |
 | desk_out | desk_status | `DeskStatus` | airlock | UI bill |
-| desk_out | deck | `DeckBody` | airlock | ops.db; served blind by `GET /api/decks/:id` (no p) |
+| desk_out | deck | `DeckBody` | airlock | ops.db; served blind by `GET /api/decks/:id` (no p, no `p_source`) |
 | desk_out | dial_state | `DialStateBody` | airlock | ops.db, so it can be replayed after a restore |
 
 **The courier** (`src/door/courier.ts`, W1):
@@ -324,6 +341,8 @@ desk:  every 500 ms while any incident is live, and for 60 s after any desk_in w
 ### 3.3 Decisions and the autonomy dial (`DecisionRecord`, `DIAL`, `decisionIssues()`, `splitDecisions()`)
 
 **Fields:** `{decision_id, step, tier, p, decision, reason, template_id, slots, to, on_yes, stats{n,k,lb95,tau,drill_n,drill_k}, judgment, query_id, lesson_ids}`.
+
+**Decision ids** are `d-<incident>-NNN` (D36). The desk numbers 001–899. 900–999 (`DOOR_DECISION_SEQ_MIN`) belong to the door, for the yes/no pages it makes itself (`roster_confirm`). `decisionIssues()` refuses a desk decision in the door's range, so `splitDecisions` drops it alone and a verdict token's `d` always names one thing.
 
 | Decision | `template_id` | `slots` | `to` | `on_yes` |
 |---|---|---|---|---|
@@ -355,6 +374,7 @@ desk:  every 500 ms while any incident is live, and for 60 s after any desk_in w
 
 **Graduation:**
 - Among family-labeled judgments of the step with p ≥ τ: n ≥ 30 and a Wilson 95% lower bound ≥ 0.90.
+- A label counts only for an item of a deck the desk registered, in that deck's namespace, and only if the deck's `p_source` is `jev` (§3.2, D39). W6's placeholder decks never graduate a step.
 - 34/34 → 0.898 fails and 35/35 → 0.901 passes; one "no" in 40 fails (39/40 → 0.871); 68/70 → 0.902 passes.
 - **Label budget (150):** one 70-item graduation deck for `notify_relative`, plus 80 calibration items across the other Jev questions, stratified by p.
 - The decisions table shows computed numbers only, including an honest "not graduated: k/n, LB" row.
@@ -509,6 +529,14 @@ New in v2:
 - `GET /api/decks/:id`, `POST /api/labels`, `GET /label/:token`: blind labeling.
 - `GET /api/incidents/:id/replay`: demos only, for `site/replay.html`.
 
+New in v2.1 (D38, D40). Every field is optional, so a v2 door still validates:
+- **UI event `postmortem`** `{incident_id, result: PostmortemReady}`, once the courier passes the glass's `postmortem_ready`; and **`IncidentView.postmortem`**. The Resolve shot and the beat checker read `box_writes_outside_window` here.
+- **UI event `lessons`** `{incident_id, stored: LessonsStored}`, when the desk answers the incident's `ops_lessons`; and **`IncidentView.lessons`**. Kept, superseded and the canary audit come from here. With `incident_id` null it may go out only as `public`, and only for namespace `demo`.
+- Both are emitted with `audienceFor(mode, id)`.
+- `IncidentSummary.tz` (family.tz): the page shows every clock in the family's zone without parsing timeline text.
+- `PhoneRow.rank` (null = notify only): every `phone` event re-sorts the panel after a plan edit, including in a replay, which cannot re-fetch `/api/phones`.
+- `PageView.decision_id`: set on `ask_yes_no`, on action templates sent as an ASK, and on the door's `roster_confirm`; an on-page phone POSTs `/verdict` with it.
+
 | Status | Error codes |
 |---|---|
 | 200/201/202 | success |
@@ -568,7 +596,7 @@ New in v2:
 
 | Kind | Payload | Feeds |
 |---|---|---|
-| incident | opened / resolved / failed / preempted / expired | M1, M12 |
+| incident | opened / resolved / failed / preempted / expired; on `resolved` and `expired` also `box_writes_outside_window` (from `postmortem_ready`) and `provider_bytes_out` (from the last glass status), null when the glass sent none (D38) | M1, M2, M9, M12 |
 | birth | one row per `BIRTH_STEPS` step: ms, t_ms since the PIN, attempt, error (no `resources` step) | M1 p50/p95, failure taxonomy |
 | page, ack | template, backend, priority, t_ms, latency; system pages have a null incident | M1 PIN → first page, M12 |
 | airlock | `AirlockCrossing` (issues sanitized) | M9 |
@@ -587,7 +615,9 @@ New in v2:
 | desk configs | `V.deskConfig`, **generated by `deskConfigFromFamily()`** | `PATHS.desk.config/<namespace>.json` (`deskConfigPath()`), one per namespace | W5 deploy. No hand-written desk.json, so roles and places can't drift and fail `domainIssues` |
 | site/config.json | `V.siteConfig` | `site/config.json` | W4 owns the file; W5 init fills the values |
 | usage snapshot | `V.usage` | `PATHS.door.usage` | W5 `usage --push` (the door's token cannot read `/v1/usage`) |
-| fakebox seed | `V.fakeBoxSeed` | `demo/binder.seed.json` → `PATHS.glass.fakeSeed` (RAM), pushed after the read-back | W6 |
+| fakebox seed | `V.fakeBoxSeed` | `demo/binder.seed.json` → `PATHS.door.fakeSeed` (bg-door) → `PATHS.glass.fakeSeed` (RAM), pushed after the read-back | W6; W5 deploys it |
+| label decks | `V.deck` | W6's demo decks → `PATHS.desk.decks/<deck_id>.json` | W6 builds them, W5 `deploy desk` copies them, the desk registers them |
+| door bundles | – | `dist/door.js` → `PATHS.door.bundle` (`public/` beside it); `dist/glass.js` → `PATHS.door.glassBundle` | W5 `deploy door` |
 | shelf manifest | `V.shelfManifest` | `PATHS.door.shelf/manifest.json` | W5 `shelf build` |
 | metrics | `V.metrics` | `docs/metrics/metrics.json`, `PATHS.door.metrics`, desk `reports/metrics.json` | W5 (W3 writes the desk records) |
 | probe report | `V.probe` | desk `reports/probe.json` | W3 writes, W5 scores on the laptop |
@@ -631,9 +661,10 @@ export function parseExecFrames(body: Uint8Array): { stdout: string; stderr: str
 | destroy | `DELETE` → 204, then GET until 404 (≤ 30 s) | 0.31 s + 0.19 s door-side |
 | exec | `POST …/exec?cmd=…&env=K=V…`, stdin in the body (≤ 10 MiB); **FIXED_COMMANDS only** | frames: `0x01` stdout, `0x02` stderr, `0x03` + exit byte, no length prefix; 0.14 s door-side |
 | readFile / writeFile / listDir / rename / remove | `fs/read`, `fs/write?mkdir=true&mode=`, `fs/list`, `fs/rename`, `fs/delete` | writes create `sprite:sprite`; exactly 16 MiB passes; 16 MiB + 1 B → **502 after 12 s** |
-| set/getPolicy | `POST` (→ 204) / `GET …/policy/{network,privileges}` | network: live; privileges: once, before the first service |
+| set/getPolicy | `POST` (→ 204) / `GET …/policy/{network,privileges}`; pass `ctx.policy` to the guard | network: live; privileges: bgx-desk only, first, then wait ≥ 60 s (never a glass or bg-door, I-25) |
 | putService | `PUT …/services/{svc}?duration=1ms`, body `hardenedService(...)` | **defines AND starts**; a re-PUT of an identical running service answers "already running … use restart": treat it as success |
 | start/stopService | `POST …/services/{svc}/start?duration=1ms` or `/stop` | `start` on a running service is a no-op |
+| serviceStatus (v2.1, optional on the port) | `GET …/services/{svc}` → `ServiceStatus` `{status, pid, started_at, hardened}`; 404 → null; guard op `service_get` | MEASURED 09:25 UTC on hg-dev: 200 with the definition and `state {status:"running", pid, started_at (ns), next_restart_at}`; 404 `service not found: <svc>` (text) |
 | checkpoint / restore | desk only (P2) | a missing id returns **HTTP 200** with `{"type":"error"}` in the NDJSON stream |
 | usage | `GET /v1/usage?start=…` (laptop only) | MEASURED 06:43: `cpu_time_sec` 0.0 for the org; `/v1/usage/<deleted>` → `{"error":"sprite_not_found"}` |
 
@@ -652,8 +683,12 @@ export function parseExecFrames(body: Uint8Array): { stdout: string; stderr: str
 ### 4.2 Pager: `webphones` | `pushover` (`Pager`; `src/door/pager/*`, now **W6**)
 
 ```ts
-export function createPager(backend: PagerBackend, deps: { emit: Emit; family: (mode: IncidentMode) => FamilyConfig; now?: () => Date }): Pager;
+// src/door/pager/index.ts (W6). DoorPager extends the Pager port with ack, setOnCall, tick, run, close and views.
+export function createPager(backend: PagerBackend, deps: PagerDeps): DoorPager;
+// PagerDeps: { emit, family(mode), now?, modeOf(incidentId), escalationPage(incidentId, to, slots), phonesFor?, onEvent?(PagerEvent), pushover? }
 ```
+- These types stay in W6's module, not in the contracts: they are an in-process API between two door modules, and the cross-process shapes they carry (`OutgoingPage`, `PageView`, `PageReceipt`, `PageStatus`) are already in contracts §11 and §13.
+- The incident's mode comes from `deps.modeOf` (the door's ops.db), the one source of truth. `OutgoingPage` does not carry a copy.
 - **webphones.** `send` emits the page copy (`renderPageCopy`) to the incident's audience and to each joined phone's `phone:<id>` audience. Ack comes from `POST /api/incidents/:id/ack` or `/phone/:token/ack`.
 - **pushover** (bg-door only):
   - Send: `call("pushover", "/1/messages.json", {method:"POST", json:{user, title, message, priority, retry?, expire?, url, url_title}, retries:0})`.
@@ -677,7 +712,7 @@ export const createFakeBox: CreateFakeBox;
 
 Both must pass the same semantics table. W6 tests the fake against it; W2 tests the adapter against box.ts fixtures:
 - A same-named write makes a new version: `version_number` + 1, new etag.
-- A stale `ifMatch` throws an error named `BoxStaleWriteError` and writes nothing.
+- A stale `ifMatch` throws `BoxStaleWriteError` and writes nothing. The error classes (`BoxStaleWriteError` 412, `BoxNotFoundError` 404, `BoxConflictError` 409) live in contracts §11, and both backends throw those classes, so `instanceof` works whichever Box the glass holds (D42).
 - `tryDelete` → `{status:403, refused:true}`. In fake mode the proof reports "simulated".
 - `findRoot` returns only the shared root and never creates it.
 - `modified_by` is the agent for agent writes, and the human for `humanWrite` and `applyEdit`.
@@ -702,15 +737,15 @@ Never rehearse on the files that will be filmed.
 - **registry-phase (demo only, I-30).**
   - MEASURED: about 107 s and 4.18 GB on a fresh egress-open Sprite.
   1. Birth sets no network policy yet.
-  2. The door runs the fixed command `install_ollama` **before** the privileges policy (install.sh needs sudo).
-  3. It then applies privileges, pushes the bundle and incident.json, and starts the service.
+  2. The door runs the fixed command `install_ollama` (install.sh needs sudo; exec sessions keep it, since a glass never gets the privileges policy, I-25).
+  3. It then pushes the bundle and incident.json and starts the hardened service.
   4. The glass pulls the model with its binder gate shut: both public names still resolve.
   5. When the model is `loading|ready|failed`, or after 150 s, the door applies `GLASS_EGRESS` and reads it back.
   6. The gate opens.
 
   Real and drill glasses never do this, because they hold the binder grant from creation. The honest claim is "no public DNS after the binder arrives".
 - **push.**
-  - After the service is up, and in parallel with the ER sheet, the door writes exact 16,777,216 B chunks to `PATHS.glass.shelf/<path>.partNNNN`, 4 in parallel, then writes `shelf_ready` with the manifest.
+  - After the service is up, and in parallel with the ER sheet, the door writes exact 16,777,216 B chunks to `PATHS.glass.shelf/<path>.partNNNN`, **8 in parallel** (`SHELF_PUSH_STREAMS`, D34), then writes `shelf_ready` with the manifest.
   - The glass joins the chunks, checks sha256, chmods, and starts a hardened `ollama serve` child on 127.0.0.1:11434.
   - It warms the model with one 1-token chat (4–6 s from the page cache, MEASURED) and reports `model:"ready"`.
   - It keeps `keep_alive` short and restarts the runner below 2 GiB MemAvailable: the prompt cache grows about 129 MiB per distinct prompt.
@@ -721,6 +756,7 @@ Never rehearse on the files that will be filmed.
   - ≥ 28 MB/s (2.5 GB in ≤ 90 s): push in every mode; film the Ollama beat unedited.
   - Slower: demos use registry-phase (captioned honestly); real and drill run push in the background with no on-camera model beat, or `off`.
   - The laptop's 0.40–0.46 MB/s (MEASURED) is never used for weights.
+  - **Decided (MEASURED 07:51–08:09 UTC, `docs/facts/w1-token-ops.md` §2):** 8 streams gave 38.6 MB/s, so **push qualifies in every mode** (2.58 GB in about 67 s). Each 16 MiB write takes 3.2–3.5 s whatever the stream count; 4 streams gave only 19.9 MB/s. Registry-phase stays as the demo fallback. "Weights over the control plane" may be claimed once a live push of the real shelf has run and passed its sha256 check.
 
 ---
 
@@ -775,7 +811,7 @@ BG_MODE=dev bun run src/door/main.ts selftest --stub-glass   # laptop, holding /
 ```
 
 **Required tests:**
-- **Birth order:** egress set + read-back before the first `writeFile` (I-2); privileges once before `putService` (I-25); `isHardened` on every `putService` (I-24); registry-phase only for demos (I-30).
+- **Birth order:** egress set + read-back before the first `writeFile` (I-2); **no privileges POST on a glass** (I-25, D32; `test/door.birth.test.ts` already asserts it); `isHardened` on every `putService` (I-24); registry-phase only for demos (I-30).
 - **Stalls:** idempotent calls time out at 3 s and retry once; a create that times out → GET by name, and create is called with `retries: 0`.
 - A restore NDJSON error at HTTP 200 → failure. A read-back mismatch → destroy + retry `-2`. Delete confirmed by 404.
 - **Reaper:** own incidents only, strays after 30 min, never test ids.
@@ -1009,9 +1045,12 @@ export function probeAccess(fleet: Fleet | null, ctx: { incident_id: string | nu
 ```
 ./break-glass init --dev            # ~/.bg/door: family files, hmac.key, PIN hash, capability; QR; then deploy desk --dev
 ./break-glass init --prod           # BG_APPROVED_ADMIN=1. Detects bg-door's policies and token and SKIPS them (never re-POSTs
-                                    # privileges); with the card: creates bgx-desk --label bg-desk, DESK_EGRESS, privileges once
-./break-glass deploy door --prod    # bundle + public + family files → bg-door; PUT hardened service door (http_port 8080); /health 20 s
-./break-glass deploy desk --dev|--prod   # bundle + deskConfigFromFamily() per namespace → desk tree; PUT hardened bg-desk
+                                    # privileges); with the card: creates bgx-desk --label bg-desk, DESK_EGRESS, privileges FIRST,
+                                    # then waits ≥ 60 s before deploy desk (the POST restarts the Sprite, D32)
+./break-glass deploy door --prod    # door.js + public/ → PATHS.door.bundle; glass.js → PATHS.door.glassBundle; demo seed →
+                                    # PATHS.door.fakeSeed; family files; PUT hardened service door (http_port 8080); /health 20 s
+./break-glass deploy desk --dev|--prod   # bundle + deskConfigFromFamily() per namespace + W6's decks → PATHS.desk.decks; PUT hardened
+                                    # bg-desk; then serviceStatus must read running and hardened (when the Fleet has it)
 ./break-glass shelf build --prod    # bg-door egress window (POST + read-back) → sha256-pinned fetch → DOOR_EGRESS + read-back
 ./break-glass access --incident <id>     # the 3 probes in a real terminal, beside `watch -n1 sprite list` (the split-screen shot)
 ./break-glass usage --push          # GET /v1/usage (laptop) → PATHS.door.usage on bg-door
@@ -1101,7 +1140,7 @@ sprite exec --no-stdin -s hg-dev -- bash -lc 'cd ~/dev-w6 && bun run src/demo/se
 
 ### W7 integration, beat checker and story (new)
 
-**Owns** `scripts/beats.ts`, `test/beats.*.test.ts`, `docs/submission/**`, `video/**` (the HyperFrames project), and `README.md` (the claims → code table, at S9).
+**Owns** `scripts/beats.ts`, `scripts/captions.ts` (the caption generator, typechecked by `tsconfig/w7.json`), `test/beats.*.test.ts` (including `test/beats.captions.test.ts`), `docs/submission/**`, `video/**` (the HyperFrames project), and `README.md` (the claims → code table, at S9).
 
 **The work:**
 - **Beat checker:** `bun run scripts/beats.ts --door <url> [--mode demo|drill --token …] [--setup A|B]`.
@@ -1114,8 +1153,8 @@ sprite exec --no-stdin -s hg-dev -- bash -lc 'cd ~/dev-w6 && bun run src/demo/se
     - a logistics answer from memory;
     - a local-model answer in Box (when the shelf is not off);
     - the postmortem;
-    - lessons kept and superseded (second run);
-    - `box_writes_outside_window` = 0.
+    - lessons kept and superseded (second run), from the `lessons` UI event;
+    - `box_writes_outside_window` = 0, from the `postmortem` UI event (or `IncidentView.postmortem` after a reload).
   - It prints a table and a timings JSON.
   - It is the integration test every workstream targets, and it doubles as the rehearsal.
 - **Integrator:**
@@ -1148,7 +1187,7 @@ bun run scripts/beats.ts --door http://localhost:8090 --setup B   # against W4's
 | 3a | door ∥ | access probe "before": desk `box_access` exec + the door's own direct call (A) | 0.3 s, off the path | 0.7 s, off the path | |
 | 4.1 | door | `POST /v1/sprites {name}` (`retries: 0`) | 0.30 s | 0.89 s | MEASURED door-side / laptop |
 | 4.2 | door | network `GLASS_EGRESS` POST, then GET → `networkPolicyMatches()` | ~0.3 s | 1.3 s | 20/20 read-backs matched |
-| 4.3 | door ∥ 4.2 | privileges `{noNewPrivileges:true}` | (0.14 s) | (0.64 s) | |
+| 4.3 | – | **no privileges policy on a glass** (I-25, D32): the POST restarts the glass and incident.json would not reach the service | 0 | 0 | MEASURED, w1-token-ops §4 |
 | 4.4 | door | fs/write ∥: glass.js (≤ 1 MiB) → disk; incident.json, events 1–3, fake seed → `/dev/shm/bg` | ~0.8 s | 1.3 s | 200 KB MEASURED |
 | 4.5 | door | `PUT services/glass?duration=1ms`, hardened | 0.14 s | 0.66 s | |
 | 5–6 | glass | Bun boot, hold, incident check, self-check (2 × getent) | 0.4 s | 0.4 s | |
@@ -1160,7 +1199,7 @@ bun run scripts/beats.ts --door http://localhost:8090 --setup B   # against W4's
 | 11 | desk | one Jev judge; 2–4 Pinecone searches ∥; `decideStep`; out/decisions | 2–3 s | 2–3 s | search 0.49 s p50 MEASURED; Jev UNMEASURED |
 | 12 | door | courier → `splitDecisions` → AUTO pages and ASK pages; timeline events | ≤ 1 s | 2–3.5 s | |
 | | | **PIN → first desk page** | **≈ 11 s** | **≈ 15–18 s** | |
-| 13 | door ∥ | shelf push after 4.5 (push), or registry-phase (demo, before 7) | off the path | off the path | S0.4 decides |
+| 13 | door ∥ | shelf push after 4.5 (push, 8 streams), or registry-phase (demo, before 7) | ≈ 67 s, off the path | off the path | MEASURED 38.6 MB/s from bg-door (D34) |
 | 14 | UI → door → glass | Ask: `/ask` → in/question (RAM) → local model → `answers/qNN.md` → `answer_ready` | 20–90 s | – | qwen3:4b-instruct, MEASURED 3–10× swings |
 | 15 | resolve | `/resolve` → in/resolve → postmortem (+ review) → `postmortem_ready` (≤ 60 s) → ops lessons → `lessons_stored` (≤ 30 s) | | | |
 | 16 | door | exec `cpu_stat` (cost = usage_usec × $0.0385/CPU-h, an estimate) → destroy → GET 404 → ledger `delete`, `confirm_404` → access probe "after" (desk, door) → `resolved` page | 1 s | 3–4 s | delete 0.31 s, 404 0.19 s door-side |
@@ -1183,7 +1222,7 @@ bun run scripts/beats.ts --door http://localhost:8090 --setup B   # against W4's
 | I-4 | Only airlock-grade records leave the glass or reach the desk | `freeTextViolations` = [] for every glass_out and desk_in kind; the mutation test (> 200 variants); courier quarantine | architect (done), W1 |
 | I-5 | The desk drops any `in/` file that fails `parseEnvelope` | unit test | W3 |
 | I-6 | Pages are fixed templates with typed slots, ≤ 1024 characters | contract tests (done); the pager sends only `renderPage` output | architect, W6 |
-| I-7 | The door runs no model and never touches Box; the glass calls no cloud model, Jev, Pinecone, Apify or Link; the desk never touches Box | static import rules (done); **at runtime**: every cloud connector needs the `bg-desk` label (applied), and `gateway_list` on a glass shows only box | architect, W2 |
+| I-7 | The door runs no model and never touches Box; the glass calls no cloud model, Jev, Pinecone, Apify or Link; the desk never touches Box | static import rules (done); **at runtime**: every cloud connector needs the `bg-desk` label (applied), and `gateway_list` on a glass exits 0 and lists only box among its `connections` (none until Box is added; D33) | architect, W2, W5 |
 | I-8 | The question is never persisted on the door | a byte scan after `ask()` | W1 |
 | I-9 | A glass is never checkpointed or restored | `fleetOpAllowed` (done) | architect, W1 |
 | I-10 | hg-dev is protected | `fleetOpAllowed`: reads, the bg-desk tree and service, `box_access` only (done); the transport throws before spawning | architect, W1 |
@@ -1196,12 +1235,12 @@ bun run scripts/beats.ts --door http://localhost:8090 --setup B   # against W4's
 | I-17 | The glass writes only agent-owned Box paths | guard; human files keep their versions | W2 |
 | I-18 | No model text on the ER sheet | `ersheet.ts` imports no model (static, done); identical output with the model on and off | W2 |
 | I-19 | 0 bytes from the glass to model providers | `provider_bytes_out` = 0; the report | W2, W5 |
-| I-20 | Demos create only `-d-` glasses on the Demo Family; a real scan preempts demos | `incidentIssues` (done) + unit test | W1 |
+| I-20 | Demos create only `-d-` glasses on the Demo Family; a real scan preempts this door's demo and drill glasses, a drill scan its demo glass, and no door preempts another's | `incidentIssues` (done) + unit test | W1 |
 | I-21 | hg-dev is never restored; bgx-desk golden restore (P2) replays `dial_state` | guard (done) + unit test | W1 |
 | I-22 | No secrets in the repo, on a glass or on the desk | token file only on bg-door (0400, `sprite`); `env_keys` proof = 0; `git grep` finds no token | W5, W1 |
 | I-23 | Agents never mint tokens or PATCH connectors | `adminCallAllowed` (done); `init --dev` makes no admin write | architect, W5 |
 | I-24 | Every service runs hardened | `isHardened` before every `putService`; live: `/proc/<pid>/status` `NoNewPrivs: 1`, `CapEff: 0`, `sudo -n true` fails | W1, W5 |
-| I-25 | The privileges policy is set once per Sprite, before its first service; never again on bg-door | fake-Fleet log; `init --prod` detects and skips | W1, W5 |
+| I-25 | **No privileges policy on a glass** (D32): every service runs through `SERVICE_HARDENING` (I-24) and exec is limited to `FIXED_COMMANDS` (I-29). bg-door keeps the one it got at 06:23 and never gets another; bgx-desk gets it once, first, then waits ≥ 60 s | fake-Fleet log: no privileges `policy_set` on a glass; `fleetOpAllowed` refuses it with `ctx.policy`; `init --prod` detects bg-door's and skips | W1, W5 |
 | **I-26** | No UI stream, route or log ever carries a signed link | `PageView.text` rejects `://` (done); webphones send `renderPageCopy` text | architect, W6, W4 |
 | **I-27** | Real and drill incidents never appear on public streams or routes | `audienceFor`/`audienceReaches` (done); `{family}` ledger rows never stream | architect, W1, W4 |
 | **I-28** | The courier enforces the covert-channel budget | `GLASS_OUT_CAPS` per kind, one status per 2 s | W1 |
@@ -1224,7 +1263,8 @@ bun run scripts/beats.ts --door http://localhost:8090 --setup B   # against W4's
 - "no root" beyond what I-24 shows;
 - "Sprites usage agrees" (usage reads 0, and 404 after delete);
 - "hybrid beats dense" (the spike shows a tie);
-- "weights over the control plane" unless S0.4 passes.
+- "weights over the control plane" until a live push of the real shelf has passed its sha256 check (the throughput test passed, D34);
+- "noNewPrivileges on the glass": the policy is not set there; the claim is "services run under setpriv: NoNewPrivs 1, CapEff 0".
 
 ## 8. Integration order
 
@@ -1242,7 +1282,7 @@ Each decision names the measurement (or the critique) that forced it and where i
 | # | Decision | Evidence | Where |
 |---|---|---|---|
 | D1 | **Setup A needs bgx-desk, so the card is a hard dependency.** Setup B (laptop door + hg-dev desk) is the working fallback; Setup A-minus (no desk) and a laptop relay are contingencies | The bgx- token gets 403 on hg-dev and on bg-door itself (prod-setup, 06:26) | §2.3; `backendsFromEnv` throws on token + hg-dev |
-| D2 | Every service is started through `setpriv`; the privileges policy is set once, before the first service, and never on bg-door again | Services ignore the policy (`NoNewPrivs 0`, sudo → root); a live change restarted the env 8 of 10 times or killed services (spike-fleet §2) | `hardenedService`, I-24, I-25 |
+| D2 | Every service is started through `setpriv`; the privileges policy is set once, before the first service, and never on bg-door again (**amended by D32: never on a glass**) | Services ignore the policy (`NoNewPrivs 0`, sudo → root); a live change restarted the env 8 of 10 times or killed services (spike-fleet §2) | `hardenedService`, I-24, I-25 |
 | D3 | The memory policy is dropped from births and claims (`RESOURCES` removed) | 3 GiB allocated under a 2 GiB limit | §2.6 |
 | D4 | **The shelf plan depends on one measurement made first thing:** door → glass push from bg-door (W1 M0.5). Push if ≥ 28 MB/s; else registry-phase for demos only. The laptop is never used for weights | Laptop push 0.40–0.46 MB/s (uplink-bound); registry phase 107 s / 4.18 GB; door-side throughput unmeasured | §4.5 |
 | D5 | **Registry-phase is allowed only for demos** | A `-r-` glass holds the binder grant from creation, while install.sh runs as root with open egress for about 107 s (critique P0-10) | `MODE_RULES.shelves`, I-30 |
@@ -1273,6 +1313,28 @@ Each decision names the measurement (or the critique) that forced it and where i
 | D30 | Real Box needs human-authored versions: W6 seeds agent paths only, and people follow a 20-minute script | Every gateway write is authored by the agent account (judges P0-5) | §3.6, W6 |
 | D31 | Video, captions and submission get an owner (W7) and a beat checker that fails unless every shot fires; captions come from metrics.json | 36 rubric points had no owner (judges P0-4) | §5 W7 |
 
+**v2.1 (pass-1 contract sync, about 09:45 UTC).** All additive: new fields are optional, so v2 payloads still validate.
+
+| # | Decision | Evidence | Where |
+|---|---|---|---|
+| D32 | **No privileges policy on a glass.** Services run hardened (I-24) and exec is fixed commands only (I-29), which is what holds. bgx-desk gets the policy first, then waits ≥ 60 s; bg-door keeps its 06:23 one. The guard refuses a privileges `policy_set` on a glass or bg-door when the caller passes `ctx.policy` | The first POST restarts a fresh glass: cgroup reset at 0.66 s, `/dev/shm` wiped 0.7–5 s later; then for tens of seconds `fs/write` and a new service do not share `/dev/shm` (2 of 2 door-side runs), working again at about 40 s; with no policy both ways work (w1-token-ops §4, raw report on bg-door). v2's order would have lost incident.json | I-25, §2.6, §6 4.3, §4.5, `PRIVILEGES`, `fleetOpAllowed` |
+| D33 | **`gateway_list` reads only `connections`** (Bun, not grep), one JSON-quoted `"provider":…` line each; a non-200 or a network error exits 1 | MEASURED 09:28 UTC: the body is `{available, connections}` on hg-dev and bg-door; `available` is the 57-entry catalogue, and v2's grep printed 56 names on hg-dev (about 30 on a glass, W1), so the I-7 proof could never pass. The new command prints 4 lines on hg-dev and none on bg-door, exit 0 | `FIXED_COMMANDS.gateway_list`, `PROOFS`, I-7 |
+| D34 | **The shelf push uses 8 parallel writes**, and push qualifies in every mode | 8 streams: 38.6 MB/s (2.58 GB in about 67 s); 4 streams: 19.9 MB/s; each 16 MiB write takes 3.2–3.5 s (w1-token-ops §2) | `SHELF_PUSH_STREAMS`, §4.5 |
+| D35 | `waiting_incident` is dropped from `GLASS_PHASES`; a glass with no incident id stays silent and the birth deadline fails the incident | Every glass_out kind needs `incident_id`, so the phase could never be sent (W2) | `GLASS_PHASES`, §3.2 |
+| D36 | Decision ids `d-<id>-900…999` belong to the door (`roster_confirm`); the desk uses 001–899 and `decisionIssues` refuses the door's range | A verdict token's `d` must name one thing; the door already numbers confirms 9NN (W1) | `DOOR_DECISION_SEQ_MIN`, `decisionSeq`, §3.3 |
+| D37 | The reaper's strays are only in its own id range (`incidentIdKind`); a real scan also preempts this door's drill glass | bg-door and a laptop door list every glass, so each would reap the other's 8-hour real glass after 30 min; with one slot, a real emergency during a drill would get no glass (W1, implemented) | §2.4, I-20 |
+| D38 | **Postmortem and lessons reach the UI and the ledger:** UI events `postmortem` and `lessons`, `IncidentView.postmortem` and `.lessons`, and `box_writes_outside_window` + `provider_bytes_out` on the ledger's `incident/resolved` row | W7's beat checker printed BLOCKED in every run (no public path for `box_writes_outside_window` or `superseded`); W5's report could not state M2 or M9 from ledger.db (W7, W5, W4) | §3.2, §3.7, §3.8 |
+| D39 | Namespaces travel with incident-less desk records: `dial_state.namespace`; decks get `namespace` and `p_source`, and W6's decks are deployed to `PATHS.desk.decks`; a logistics query with no incident is `demo` (no field) | Replays could not be applied without guessing the namespace; labels arrived for items the desk never registered; placeholder p must never graduate a step (W3, W6) | §3.2, §3.3, `deckScope`, `V.deck` |
+| D40 | UI fields: `IncidentSummary.tz`, `PhoneRow.rank`, `PageView.decision_id` | The page parsed the family's offset out of timeline text, re-fetched `/api/phones` after a plan edit (a replay cannot), and matched ASK pages to decisions by label text (W4) | §3.7 |
+| D41 | `Fleet.serviceStatus` (optional on the port for now) and guard op `service_get` | MEASURED 09:25 UTC: `GET …/services/{svc}` returns the definition and `state`; deploy could not see a desk service that crashed after its PUT (W5) | §4.1, `ServiceStatus` |
+| D42 | The Box error classes live in contracts §11, and both backends throw them | W2 and W6 each defined their own `BoxStaleWriteError`, so `instanceof` failed across backends (W6) | §4.3 |
+| D43 | `PATHS.door.bundle`, `.glassBundle`, `.fakeSeed`; W7 owns `scripts/captions.ts` (in `tsconfig/w7.json`) | The door read `app/glass.js` and `app/binder.seed.json` by hand and W5's deploy had no target (W1); the caption generator had no typechecked home (W7) | §3.9, §5 W5, §5 W7 |
+
+Requests not taken in v2.1, and why:
+- **`OutgoingPage.mode`** (W6): the door's ops.db, through `deps.modeOf`, stays the single source of an incident's mode. A copy on every page could disagree with it, and the pager already fails closed when `modeOf` returns null.
+- **`DoorPager` and `PagerEvent` in the contracts** (W6): they are an in-process API between two door modules and are still changing. §4.2 now shows the real factory, and §0 rule 2 lets W1 import its types.
+- **`LogisticsQuery.namespace`** (W3): the rule in §3.2 covers it, and an incident-less query must never address a family namespace.
+
 ## 10. Facts measured for this spec
 
 v1 facts (2026-11-29, about 02:00–02:10 UTC, from the laptop) still hold:
@@ -1299,6 +1361,10 @@ New in v2 (06:35–06:50 UTC):
   - `/v1/usage/bgx-glass-r-spike1` and `/v1/usage/bgx-glass-d-990001` (deleted) → `{"error":"sprite_not_found"}`;
   - `interval=day` → 400 `invalid_interval` (use `1d`).
 - **`sprite list` at 06:35:** `bg-door`, `hg-dev`. The spike glass is gone.
+
+New in v2.1 (09:25–09:30 UTC, read-only calls; `docs/facts/arch-contract-sync.md`):
+- **`GET /v1/sprites/hg-dev/services/bg-desk`** → 200: the definition (`cmd`, `args`, `env`, `dir`, `needs` null) plus `state {name, status:"running", pid:2693, started_at:"…08:00:48.693355575Z", next_restart_at:"0001-01-01T00:00:00Z"}`. A missing service → 404 with the text `service not found: <svc>`. The list route returns an array of the same objects.
+- **`/v1/gateway/list`** has the keys `available` (57 entries) and `connections`: 4 on hg-dev, an empty list on bg-door. v2's `gateway_list` printed 56 lines on hg-dev. The v2.1 command printed `anthropic`, `apify`, `ollama`, `pinecone` on hg-dev and nothing on bg-door, both exit 0.
 
 ## 11. Open questions for the user (afternoon; cutoff 16:00 UTC unless noted)
 

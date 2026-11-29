@@ -7,6 +7,7 @@
     "../test/contracts.test.ts",
     "../test/airlock-io.test.ts",
     "../scripts/beats.ts",
+    "../scripts/captions.ts",
     "../test/beats.*.test.ts"
   ]
 }
