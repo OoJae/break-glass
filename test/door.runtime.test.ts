@@ -24,7 +24,7 @@ import { createTokens } from "../src/door/tokens.ts";
 import { createInbox, createOutbox, memFs } from "../src/shared/airlock-io.ts";
 import { validate } from "../src/core/schema.ts";
 import { ledger } from "../src/core/ledger.ts";
-import { API_SCHEMAS, DEV_PRESET, GLASS_EGRESS, PATHS, newEpoch, validateLedgerData, type BodiesByDirection, type DecisionRecord, type UiAudience } from "../src/shared/contracts.ts";
+import { API_SCHEMAS, DEV_PRESET, GLASS_EGRESS, PATHS, newEpoch, validateLedgerData, validateUiEvent, type BodiesByDirection, type DecisionRecord, type UiAudience } from "../src/shared/contracts.ts";
 import { TEST_CAPABILITY, TEST_PIN, demoFamily, testFamily } from "./fixtures/door/families.ts";
 import { fakeFleet } from "./fixtures/door/fake-fleet.ts";
 
@@ -236,7 +236,10 @@ describe("pass 2: what the UI, the ledger and the desk see", () => {
     const answered = ofType(s.events, "timeline").find((e) => (e.payload.event as { type: string }).type === "ask_answered")!.payload.event;
     expect(answered).toMatchObject({ role: "child_b", step: "pet_care", verdict: "yes" });
     expect(moves(s.events)).toEqual(["born", "locked", "ready", "dying", "gone"]);
-    expect(ofType(s.events, "computer").at(-1)!.payload.row).toMatchObject({ name: glass, cost_usd: expect.any(Number) });
+    // (Not toMatchObject with expect.any: Bun writes the matcher into the received object, which hides the real value.)
+    const goneRow = ofType(s.events, "computer").at(-1)!.payload.row as { name: string; cost_usd: unknown };
+    expect(goneRow.name).toBe(glass);
+    expect(typeof goneRow.cost_usd).toBe("number");
     expect(ofType(s.events, "postmortem")).toHaveLength(1);
     // I-27: nothing about the drill reaches the public audience.
     expect(s.events.filter((e) => e.audience === "public" && JSON.stringify(e.payload).includes(id))).toEqual([]);
@@ -251,6 +254,9 @@ describe("pass 2: what the UI, the ledger and the desk see", () => {
     expect(validate(API_SCHEMAS.IncidentView, view)).toEqual([]);
     expect(view).toMatchObject({ tz: "America/Chicago", postmortem: { box_writes_outside_window: 0 }, lessons: null });
     expect(s.probes).toEqual(["before:desk", "before:door", "during:glass", "after:desk", "after:door"]);
+    // Every UI event the flow emitted passes W4's validateUiEvent (emit drops one that does not).
+    const bad = s.events.map((e) => ({ type: e.type, issues: validateUiEvent({ ...e.payload, type: e.type, t: 1 }).issues })).filter((e) => e.issues.length);
+    expect(bad).toEqual([]);
   });
 
   test("pager events: page and ack ledger rows, one ack event and page_acked for an ack that covers the role's earlier page; nothing rings after resolve", async () => {
