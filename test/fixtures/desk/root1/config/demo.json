@@ -15,13 +15,16 @@
     {
       "role": "child_a",
       "can": [
-        "overnight_bag"
+        "overnight_bag",
+        "pets"
       ],
       "on_call": true
     },
     {
       "role": "spouse",
-      "can": [],
+      "can": [
+        "overnight_bag"
+      ],
       "on_call": true
     },
     {
@@ -37,6 +40,13 @@
       "name": "Northwestern Memorial ER",
       "lat": 41.8955,
       "lon": -87.6208
+    },
+    {
+      "id": "home",
+      "kind": "home",
+      "name": "Home",
+      "lat": null,
+      "lon": null
     }
   ],
   "allow_auto": [

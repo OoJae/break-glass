@@ -1,15 +1,30 @@
 /** One desk tick end to end over test/fixtures/desk/root1 (SYNTHETIC), with a counting Jev and a fake city index. */
 import { describe, expect, test } from "bun:test";
-import { cpSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, normalize, relative } from "node:path";
+import { ledger, type LedgerRow } from "../src/core/ledger.ts";
 import type { CityIndex } from "../src/desk/city.ts";
 import { deskConfigs } from "../src/desk/config.ts";
 import { createJev } from "../src/desk/jev-backend.ts";
-import { jevModelId, runDeskOnce, type DeskOptions } from "../src/desk/runner.ts";
+import { DeskStore } from "../src/desk/judgments.ts";
+import type { LessonIndex } from "../src/desk/lessons.ts";
+import { jevModelId, runDeskOnce, sessionNamespaceIssue, type DeskOptions } from "../src/desk/runner.ts";
+import type { MetadataValue, PineconeRecord } from "../src/partners/pinecone.ts";
 import { createOutbox, nodeFs } from "../src/shared/airlock-io.ts";
-import { decisionIssues, newEpoch, parseEnvelope, type AnyEnvelope, type DecisionRecord, type JevPort, type NeedsBody } from "../src/shared/contracts.ts";
-import { AT, NEEDS, SESSION } from "./fixtures/desk/samples.ts";
+import {
+  decisionIssues,
+  deskConfigFromFamily,
+  newEpoch,
+  parseEnvelope,
+  type AnyEnvelope,
+  type DecisionRecord,
+  type DeckBody,
+  type JevPort,
+  type LessonsStored,
+  type NeedsBody,
+} from "../src/shared/contracts.ts";
+import { AT, DEMO_CONFIG, NEEDS, SESSION } from "./fixtures/desk/samples.ts";
 
 const ROOT1 = join(import.meta.dir, "fixtures/desk/root1");
 
@@ -47,6 +62,40 @@ const emptyCity = (): CityIndex & { searches: number } => {
   return c;
 };
 
+/** bg-lessons in memory: namespace → id → record. */
+function memLessons(): LessonIndex & { data: Map<string, Map<string, PineconeRecord>> } {
+  const data = new Map<string, Map<string, PineconeRecord>>();
+  const ns = (n: string) => data.get(n) ?? data.set(n, new Map()).get(n)!;
+  return {
+    data,
+    async existing(n, ids) {
+      return new Set(ids.filter((id) => ns(n).has(id)));
+    },
+    async upsert(n, records) {
+      for (const r of records) ns(n).set(r._id, r);
+    },
+    async find(n, steps) {
+      return [...ns(n).values()].filter((r) => steps.includes(r.step as never)).map((r) => ({ ...r }) as Readonly<Record<string, MetadataValue>>);
+    },
+  };
+}
+
+/** Ledger rows recorded while `f` runs. */
+async function rowsDuring<T>(f: () => Promise<T>): Promise<{ value: T; rows: LedgerRow[] }> {
+  const rows: LedgerRow[] = [];
+  const on = (r: LedgerRow) => rows.push(r);
+  ledger().on("row", on);
+  try {
+    return { value: await f(), rows };
+  } finally {
+    ledger().off("row", on);
+  }
+}
+
+async function doorWriter(root: string, minutes = 1) {
+  return createOutbox({ fs: nodeFs(), dir: join(root, "in"), direction: "desk_in", epoch: newEpoch(Date.parse(AT) + minutes * 60_000), now: () => new Date(AT) });
+}
+
 function outEnvelopes(root: string): Array<AnyEnvelope<"desk_out">> {
   return readdirSync(join(root, "out"))
     .sort()
@@ -71,8 +120,10 @@ describe("runDeskOnce over root1", () => {
     expect(r.dropped).toEqual(["0mx1k37z4iii-000002-needs.json"]);
     expect(jev.calls).toBe(1);
     const out = outEnvelopes(root);
-    expect(out.map((e) => e.kind)).toEqual(["decisions", "logistics_answer", "logistics_answer", "desk_status"]);
-    const decisions = (out[0]!.body as { decisions: DecisionRecord[] }).decisions;
+    // The logistics answers the decisions' logistics_ready pages link to are written first (lower seq).
+    expect(out.map((e) => e.kind)).toEqual(["logistics_answer", "logistics_answer", "decisions", "desk_status"]);
+    expect(out.map((e) => e.seq)).toEqual([1, 2, 3, 4]);
+    const decisions = (out[2]!.body as { decisions: DecisionRecord[] }).decisions;
     expect(decisions.every((d) => decisionIssues(d, { allowAuto: ["notify_relative", "pharmacy_lookup"], link: "off" }).length === 0)).toBe(true);
     expect(decisions.map((d) => `${d.step}:${d.decision}:${d.reason}`)).toEqual([
       "notify_relative:ask:not_graduated",
@@ -87,8 +138,8 @@ describe("runDeskOnce over root1", () => {
     ]);
     // The curated synthetic fixture answered, so every judged decision says model "fixtures".
     expect(new Set(decisions.flatMap((d) => (d.judgment ? [d.judgment.model] : [])))).toEqual(new Set(["fixtures"]));
-    expect(out.slice(1, 3).map((e) => (e.body as { query_id: string; source: string }).query_id)).toEqual(["l-930001-902", "l-930001-903"]);
-    expect(out.slice(1, 3).every((e) => (e.body as { source: string }).source === "none")).toBe(true);
+    expect(out.slice(0, 2).map((e) => (e.body as { query_id: string; source: string }).query_id)).toEqual(["l-930001-902", "l-930001-903"]);
+    expect(out.slice(0, 2).every((e) => (e.body as { source: string }).source === "none")).toBe(true);
     expect(city.searches).toBe(4);
     expect(out[3]!.body).toMatchObject({ jev: { backend: "fixtures", calls: 1 }, pinecone: { searches: 4, rerank_units: 0 } });
 
@@ -167,6 +218,8 @@ describe("guards", () => {
         if (m[1]!.startsWith(".") && (rel === "demo" || rel.startsWith("demo/") || rel.startsWith("src/demo"))) offending.push(`${f} imports ${m[1]}`);
       }
       if (/["'`][^"'`]*\bdemo\/[^"'`]*["'`]/.test(text)) offending.push(`${f} names a demo/ path`);
+      // The one run-time read of a repo checkout's demo data: the audit command's default canaries file (main.ts).
+      if (f !== "main.ts" && /["']demo["']\s*,/.test(text)) offending.push(`${f} builds a demo path`);
     }
     expect(offending).toEqual([]);
   });
@@ -183,16 +236,200 @@ describe("guards", () => {
 describe("failures stay local", () => {
   test("a record whose handling throws is logged and the next record still runs", async () => {
     const root = copyRoot();
-    rmSync(join(root, "in"), { recursive: true, force: true });
-    const door = await createOutbox({ fs: nodeFs(), dir: join(root, "in"), direction: "desk_in", now: () => new Date(AT) });
+    const jev = countingJev(join(root, "fixtures/jev"));
+    await runDeskOnce(options(root, jev, null));
+    const door = await doorWriter(root);
     await door.write("logistics_query", null, { query_id: "l-930001-001", need: "parking", place: "hosp_02", live_ok: false });
     await door.write("verdict", "930001", { decision_id: "d-930001-004", step: "pet_care", verdict: "yes", by: "child_b", latency_s: 40 });
     const boom = () => {
       throw new Error("config store unavailable");
     };
-    const r = await runDeskOnce({ ...options(root, countingJev(join(root, "fixtures/jev"))), configs: boom });
+    const { value: r, rows } = await rowsDuring(() => runDeskOnce({ ...options(root, jev), configs: boom }));
     expect(r.processed.length).toBe(2);
+    expect(rows.some((row) => row.summary.includes("logistics_query failed: config store unavailable"))).toBe(true);
+    // The verdict after the failing query was applied: its dial_state went out.
+    expect(outEnvelopes(root).filter((e) => e.kind === "dial_state").map((e) => e.incident_id)).toEqual(["930001"]);
     rmSync(dirname(root), { recursive: true, force: true });
+  });
+
+  test("a demo session that names a family namespace is refused, so judges' taps never reach family stats", async () => {
+    expect(sessionNamespaceIssue({ ...SESSION, mode: "demo", namespace: "fam-abcd" })).toMatch(/demo namespace/);
+    expect(sessionNamespaceIssue({ ...SESSION, mode: "drill", namespace: "demo" })).toMatch(/cannot use the demo namespace/);
+    expect(sessionNamespaceIssue({ ...SESSION, mode: "real", namespace: "fam-abcd" })).toBeNull();
+    const root = copyRoot();
+    rmSync(join(root, "in"), { recursive: true, force: true });
+    const door = await createOutbox({ fs: nodeFs(), dir: join(root, "in"), direction: "desk_in", now: () => new Date(AT) });
+    await door.write("session", "930003", { ...SESSION, namespace: "fam-abcd" });
+    await door.write("needs", "930003", NEEDS);
+    const r = await runDeskOnce(options(root, countingJev(join(root, "fixtures/jev")), null));
+    expect([r.processed.length, r.wrote]).toEqual([2, []]);
+    rmSync(dirname(root), { recursive: true, force: true });
+  });
+
+  test("a Jev reply that fails its shape is still billed in desk_status", async () => {
+    const root = copyRoot();
+    const inner = createJev("fixtures", { fixturesDir: join(root, "fixtures/jev") });
+    const shapeless: JevPort = {
+      backend: "live",
+      judge: (async (...a: Parameters<JevPort["judge"]>) => {
+        const j = await inner.judge(...a);
+        const { urgency: _u, ...answers } = j.answers as Record<string, unknown>;
+        return { ...j, answers, costUsd: 0.00004 } as never;
+      }) as JevPort["judge"],
+      fanout: inner.fanout,
+    };
+    await runDeskOnce(options(root, shapeless, null));
+    const status = outEnvelopes(root).find((e) => e.kind === "desk_status")!.body as { jev: { calls: number; cost_usd: number } };
+    expect(status.jev).toMatchObject({ calls: 1, cost_usd: 0.00004 });
+    const d = (outEnvelopes(root).find((e) => e.kind === "decisions")!.body as { decisions: DecisionRecord[] }).decisions;
+    expect(d.find((x) => x.step === "notify_relative")).toMatchObject({ decision: "ask", reason: "unsure_band", p: null });
+    rmSync(dirname(root), { recursive: true, force: true });
+  });
+});
+
+describe("restarts never ask Jev twice or send decisions twice", () => {
+  test("a crash after out/decisions but before the store recorded them: the envelope is adopted, Jev is not asked", async () => {
+    const root = copyRoot();
+    const jev = countingJev(join(root, "fixtures/jev"));
+    await runDeskOnce(options(root, jev, null));
+    // The state a crash between write() and putDecisions() leaves: decided_at unset and no decision rows.
+    const db = new DeskStore(join(root, "state", "desk.db"));
+    db.db.exec("UPDATE incidents SET decided_at = NULL; DELETE FROM decisions;");
+    db.close();
+    const r = await runDeskOnce(options(root, jev, null));
+    expect([jev.calls, r.wrote]).toEqual([1, []]);
+    expect(outEnvelopes(root).filter((e) => e.kind === "decisions").length).toBe(1);
+    // The adopted decisions are known again: a verdict on one of them counts.
+    const door = await doorWriter(root);
+    await door.write("verdict", "930001", { decision_id: "d-930001-004", step: "pet_care", verdict: "yes", by: "child_b", latency_s: 40 });
+    expect((await runDeskOnce(options(root, jev, null))).wrote.some((n) => n.endsWith("-dial_state.json"))).toBe(true);
+    rmSync(dirname(root), { recursive: true, force: true });
+  });
+
+  test("a crash before out/decisions: the stored reading is decided again without a Jev call", async () => {
+    const root = copyRoot();
+    const jev = countingJev(join(root, "fixtures/jev"));
+    await runDeskOnce(options(root, jev, null));
+    const first = outEnvelopes(root).find((e) => e.kind === "decisions")!.body;
+    const db = new DeskStore(join(root, "state", "desk.db"));
+    db.db.exec("UPDATE incidents SET decided_at = NULL; DELETE FROM decisions;");
+    db.close();
+    for (const n of readdirSync(join(root, "out"))) rmSync(join(root, "out", n));
+    await runDeskOnce(options(root, jev, null));
+    expect(jev.calls).toBe(1);
+    expect(outEnvelopes(root).find((e) => e.kind === "decisions")!.body).toEqual(first);
+    rmSync(dirname(root), { recursive: true, force: true });
+  });
+});
+
+describe("parallel lookups", () => {
+  test("the plan-fact searches start before Jev answers, and their answers are written before the decisions", async () => {
+    const root = copyRoot();
+    const inner = countingJev(join(root, "fixtures/jev"));
+    const events: string[] = [];
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const slowJev: JevPort = {
+      backend: inner.backend,
+      judge: (async (...a: Parameters<JevPort["judge"]>) => {
+        events.push("jev start");
+        await gate;
+        events.push("jev done");
+        return inner.judge(...a);
+      }) as JevPort["judge"],
+      fanout: inner.fanout,
+    };
+    const city: CityIndex = {
+      async search() {
+        events.push("search");
+        if (events.filter((e) => e === "search").length === 4) release();
+        return { hits: [], usage: { readUnits: 1, embedTokens: 0, rerankUnits: 0 }, ms: 1 };
+      },
+      async rerank() {
+        return { order: [], units: 0 };
+      },
+    };
+    await runDeskOnce(options(root, slowJev, city));
+    expect(events.indexOf("jev done")).toBeGreaterThan(events.lastIndexOf("search"));
+    const out = outEnvelopes(root);
+    const seqOf = (kind: string) => out.filter((e) => e.kind === kind).map((e) => e.seq);
+    expect(Math.max(...seqOf("logistics_answer"))).toBeLessThan(Math.min(...seqOf("decisions")));
+    rmSync(dirname(root), { recursive: true, force: true });
+  });
+});
+
+describe("decks, lessons and dial_state replays", () => {
+  test("decks in <root>/decks are registered and published once; labels count only on a jev deck", async () => {
+    const root = copyRoot();
+    const state = { situation: "er_visit" as const, local_time: "02:07", weekday: "Sun" as const, on_call: ["child_b" as const], notify: ["aunt" as const], place: "hosp_02", needs: NEEDS.needs };
+    const items = Array.from({ length: 35 }, (_, i) => ({ item_id: `i-01-${String(i + 1).padStart(3, "0")}`, step: "notify_relative" as const, p: 0.9, source: "tabletop" as const, state }));
+    const jevDeck: DeckBody = { deck_id: "deck-01", purpose: "graduation", namespace: "demo", p_source: "jev", items };
+    const synth: DeckBody = { deck_id: "deck-02", purpose: "graduation", items: items.map((it) => ({ ...it, item_id: it.item_id.replace("i-01", "i-02") })) };
+    mkdirSync(join(root, "decks"));
+    writeFileSync(join(root, "decks", "deck-01.json"), JSON.stringify(jevDeck));
+    writeFileSync(join(root, "decks", "deck-02.json"), JSON.stringify(synth));
+    writeFileSync(join(root, "decks", "deck-03.json"), "{}");
+    const jev = countingJev(join(root, "fixtures/jev"));
+    const { value: r, rows } = await rowsDuring(() => runDeskOnce(options(root, jev, null)));
+    expect(r.wrote.filter((n) => n.endsWith("-deck.json")).length).toBe(2);
+    expect(rows.some((row) => row.summary.startsWith("deck deck-03.json not registered"))).toBe(true);
+    expect((await runDeskOnce(options(root, jev, null))).wrote).toEqual([]);
+    const door = await doorWriter(root);
+    await door.write("labels", null, { deck_id: "deck-01", by: "child_b", labels: items.map((it) => ({ item_id: it.item_id, label: "yes" as const })) });
+    await door.write("labels", null, { deck_id: "deck-02", by: "child_b", labels: items.map((it) => ({ item_id: it.item_id.replace("i-01", "i-02"), label: "yes" as const })) });
+    await runDeskOnce(options(root, jev, null));
+    const states = outEnvelopes(root).filter((e) => e.kind === "dial_state");
+    const last = states.at(-1)!.body as { namespace: string; steps: Array<{ step: string; n: number; graduated_at: string | null }> };
+    expect(last.namespace).toBe("demo");
+    expect(last.steps.find((s) => s.step === "notify_relative")).toMatchObject({ n: 35, graduated_at: AT });
+    rmSync(dirname(root), { recursive: true, force: true });
+  });
+
+  test("ops_lessons are kept in the session's namespace, superseded on the second run, and change the next decision", async () => {
+    const root = copyRoot();
+    const jev = countingJev(join(root, "fixtures/jev"));
+    const lessons = memLessons();
+    await runDeskOnce({ ...options(root, jev, null), lessons });
+    const noAck = { step: "notify_relative" as const, role: "aunt" as const, issue: "no_ack" as const, fix: "add_backup" as const, ack_s: null, escalations: 1, strength: 0.6 };
+    const stranger = { ...noAck, role: "child_c" as const };
+    const door = await doorWriter(root);
+    await door.write("ops_lessons", "930001", { lessons: [noAck, stranger] });
+    await runDeskOnce({ ...options(root, jev, null), lessons });
+    await door.write("ops_lessons", "930001", { lessons: [noAck] });
+    await runDeskOnce({ ...options(root, jev, null), lessons });
+    const stored = outEnvelopes(root).filter((e) => e.kind === "lessons_stored");
+    expect(stored.map((e) => [e.incident_id, (e.body as LessonsStored).kept, (e.body as LessonsStored).superseded, (e.body as LessonsStored).rejected])).toEqual([
+      ["930001", 1, 0, 1],
+      ["930001", 1, 1, 0],
+    ]);
+    expect([...lessons.data.get("demo")!.keys()]).toEqual(["lesson:notify_relative:aunt:no_ack"]);
+    // The next demo incident retrieves the lesson before deciding: the notify ASK's on_yes gains a backup, cited.
+    await door.write("session", "930004", SESSION);
+    await door.write("needs", "930004", NEEDS);
+    await runDeskOnce({ ...options(root, jev, null), lessons });
+    const d = (outEnvelopes(root).filter((e) => e.kind === "decisions" && e.incident_id === "930004")[0]!.body as { decisions: DecisionRecord[] }).decisions;
+    expect(d.find((x) => x.step === "notify_relative")).toMatchObject({ on_yes: { to: ["aunt", "child_a"] }, lesson_ids: ["lesson:notify_relative:aunt:no_ack"] });
+    rmSync(dirname(root), { recursive: true, force: true });
+  });
+
+  test("a dial_state replay is applied only when it names its namespace", async () => {
+    const root = copyRoot();
+    rmSync(join(root, "in"), { recursive: true, force: true });
+    const door = await createOutbox({ fs: nodeFs(), dir: join(root, "in"), direction: "desk_in", now: () => new Date(AT) });
+    const steps = [{ step: "notify_relative" as const, n: 70, k: 68, drill_n: 0, drill_k: 0, graduated_at: AT }];
+    await door.write("dial_state", null, { steps });
+    await door.write("dial_state", null, { namespace: "demo", steps });
+    const r = await runDeskOnce(options(root, countingJev(join(root, "fixtures/jev")), null));
+    const states = outEnvelopes(root).filter((e) => e.kind === "dial_state");
+    expect([r.processed.length, states.length]).toEqual([2, 1]);
+    expect((states[0]!.body as { steps: Array<{ step: string; n: number; k: number }> }).steps[0]).toMatchObject({ step: "notify_relative", n: 70, k: 68 });
+    rmSync(dirname(root), { recursive: true, force: true });
+  });
+
+  test("root1's desk config is exactly what deskConfigFromFamily() makes of the demo family (no drift)", () => {
+    const family = JSON.parse(readFileSync(join(import.meta.dir, "..", "demo", "family.demo.json"), "utf8"));
+    expect(JSON.parse(readFileSync(join(ROOT1, "config", "demo.json"), "utf8"))).toEqual(deskConfigFromFamily(family));
+    expect(DEMO_CONFIG).toEqual(deskConfigFromFamily(family));
   });
 });
 
@@ -208,30 +445,33 @@ describe("the desk CLI", () => {
     expect([line.processed.length, line.dropped.length, line.wrote.length]).toEqual([2, 1, 2]);
     expect(run(["once"]).exitCode).toBe(2);
     expect(run([]).exitCode).toBe(2);
-    const audit = run(["audit"]);
-    expect([audit.exitCode, audit.stderr.toString()]).toEqual([2, 'desk: "audit" is not built in this desk version\n']);
+    const prep = run(["prep"]);
+    expect([prep.exitCode, prep.stderr.toString()]).toEqual([2, 'desk: "prep" is not built in this desk version\n']);
     expect(run(["once", "--root", root, "--jev", "psychic"]).exitCode).toBe(1);
     rmSync(dirname(root), { recursive: true, force: true });
   });
 
   test("serve decides what arrives and stops cleanly on SIGTERM", async () => {
+    // Every wait is bounded and the child is always reaped, so a slow or stuck child can fail this test but never
+    // outlive it (an orphan would hold a remote `sprite exec … bun test` open).
     const root = copyRoot();
     const decided = () => existsSync(join(root, "out")) && readdirSync(join(root, "out")).some((n) => n.endsWith("-decisions.json"));
     const proc = Bun.spawn([process.execPath, "run", desk, "serve", "--root", root, "--city", "off"], {
       env: { ...process.env, AGENT_HOME: mkdtempSync(join(tmpdir(), "desk-cli-")) },
+      stdin: "ignore",
       stdout: "ignore",
       stderr: "ignore",
     });
     try {
-      const deadline = Date.now() + 15_000;
+      const deadline = Date.now() + 12_000;
       while (Date.now() < deadline && !decided()) await Bun.sleep(100);
       expect(decided()).toBe(true);
       proc.kill("SIGTERM");
-      expect(await proc.exited).toBe(0);
+      expect(await Promise.race([proc.exited, Bun.sleep(8_000).then(() => "still running")])).toBe(0);
     } finally {
-      proc.kill("SIGKILL");
+      if (proc.exitCode === null) proc.kill("SIGKILL");
+      await proc.exited;
       rmSync(dirname(root), { recursive: true, force: true });
     }
-  }, 20_000);
+  }, 30_000);
 });
-

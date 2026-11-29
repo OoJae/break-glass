@@ -30,7 +30,7 @@ describe("rrf", () => {
 
 describe("open now is computed in code, and unknown stays unknown", () => {
   test("stored hours parse; anything else reads as unknown (null)", () => {
-    expect(hoursFromStruct(H24)?.alwaysOpen).toBe(true);
+    expect(hoursFromStruct(H24)?.periods.length).toBe(7);
     for (const bad of ["{", "null", JSON.stringify({ v: 2 }), JSON.stringify({ v: 1, tz: "Mars/Olympus", days_known: [], periods: [] }), JSON.stringify({ v: 1, tz: "UTC", days_known: [9], periods: [] }), JSON.stringify({ v: 1, tz: "UTC", days_known: [1], periods: [[1, 600, 500]] })]) {
       expect(hoursFromStruct(bad)).toBeNull();
     }
@@ -47,10 +47,23 @@ describe("open now is computed in code, and unknown stays unknown", () => {
   test("past midnight carries into the next day; a missing day is unknown, a closed day is closed", () => {
     const fri = { periods: [{ d: 5, open: 1320, close: 1560 }], daysKnown: [5, 6] };
     expect([openAtLocal(fri, 6, 60), openAtLocal(fri, 6, 180), openAtLocal(fri, 2, 600)]).toEqual([true, false, null]);
-    const weekdays = hoursFromStruct(JSON.stringify({ v: 1, tz: "America/Chicago", days_known: [0, 1], periods: [[1, 540, 1080]], always_open: false }))!;
+    const weekdays = hoursFromStruct(JSON.stringify({ v: 1, tz: "America/Chicago", days_known: [0, 1, 6], periods: [[1, 540, 1080]], always_open: false }))!;
     expect([hoursToday(weekdays, SUN_0207), openAt(weekdays, SUN_0207)]).toEqual(["Closed", false]);
     const unknownSunday = hoursFromStruct(JSON.stringify({ v: 1, tz: "America/Chicago", days_known: [1], periods: [[1, 540, 1080]], always_open: false }))!;
     expect([hoursToday(unknownSunday, SUN_0207), openAt(unknownSunday, SUN_0207)]).toEqual([null, null]);
+  });
+
+  test("an unknown yesterday makes the early hours unknown, and yesterday's span past midnight shows in today's hours", () => {
+    // Sunday known (9 AM–5 PM), Saturday unknown: a Saturday span past midnight could still cover 02:07.
+    const satUnknown = hoursFromStruct(JSON.stringify({ v: 1, tz: "America/Chicago", days_known: [0], periods: [[0, 540, 1020]] }))!;
+    expect([openAt(satUnknown, SUN_0207), hoursToday(satUnknown, SUN_0207)]).toEqual([null, "9 AM–5 PM"]);
+    // Saturday 10 PM–3 AM covers Sunday 02:07; Sunday has no spans of its own.
+    const lateSat = hoursFromStruct(JSON.stringify({ v: 1, tz: "America/Chicago", days_known: [0, 6], periods: [[6, 1320, 1620]] }))!;
+    expect([openAt(lateSat, SUN_0207), hoursToday(lateSat, SUN_0207)]).toEqual([true, "until 3 AM"]);
+    const lateSatAndDay = hoursFromStruct(JSON.stringify({ v: 1, tz: "America/Chicago", days_known: [0, 6], periods: [[6, 1320, 1620], [0, 540, 1020]] }))!;
+    expect(hoursToday(lateSatAndDay, SUN_0207)).toBe("until 3 AM, 9 AM–5 PM");
+    const sunEmptySatUnknown = hoursFromStruct(JSON.stringify({ v: 1, tz: "America/Chicago", days_known: [0], periods: [] }))!;
+    expect([openAt(sunEmptySatUnknown, SUN_0207), hoursToday(sunEmptySatUnknown, SUN_0207)]).toEqual([null, null]);
   });
 });
 
@@ -124,6 +137,19 @@ describe("city memory lookup", () => {
     expect([broke.reranks(), nb.answer.answer!.name]).toEqual([0, "Pharmacy a"]);
   });
 
+  test("a failed rerank keeps the fused RRF order and spends nothing", async () => {
+    const f = fakeIndex([rec("a"), rec("b")], [rec("b"), rec("a")]);
+    const failing: CityIndex = { search: f.index.search, rerank: async () => Promise.reject(new Error("gateway 503")) };
+    const r = await lookupMemory(failing, Q);
+    expect([r.rerank_units, r.answer.source, r.answer.answer!.name]).toEqual([0, "memory", "Pharmacy a"]);
+  });
+
+  test("a record with no known distance is not an answer", async () => {
+    const nowhere = rec("nowhere", { lat: "?", lng: "?" });
+    const f = fakeIndex([nowhere], [nowhere]);
+    expect((await lookupMemory(f.index, Q)).answer.source).toBe("none");
+  });
+
   test("open now beats closed; the pharmacy counter's hours beat the store's", async () => {
     const closedNow = rec("day", { hours_struct: DAYTIME });
     const f = fakeIndex([closedNow, rec("night")], [closedNow, rec("night")]);
@@ -146,8 +172,10 @@ describe("city memory lookup", () => {
     const f = fakeIndex([], []);
     expect((await lookupMemory(f.index, Q)).answer.source).toBe("none");
     const g = fakeIndex([rec("a")], [rec("a")]);
+    const taxi = await lookupMemory(g.index, { ...Q, need: "taxi" });
+    expect([taxi.answer.source, taxi.answer.kind, taxi.searches, g.calls.length]).toEqual(["none", "places", 0, 0]);
     const vh = await lookupMemory(g.index, { ...Q, need: "visiting_hours" });
-    expect([vh.answer.source, vh.answer.kind, vh.searches, g.calls.length]).toEqual(["none", "page_facts", 0, 0]);
+    expect([vh.answer.kind, vh.searches, (g.calls[0]!.q.filter as { $and: unknown[] }).$and[0]]).toEqual(["page_facts", 2, { kind: { $eq: "visiting_hours" } }]);
     await expect(lookupMemory(g.index, { ...Q, namespace: "spike-live" })).rejects.toThrow(/namespace/);
   });
 

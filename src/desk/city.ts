@@ -22,16 +22,21 @@ export const RERANK_MODEL = "bge-reranker-v2-m3";
 /** A record further than this from the family's place is not an answer (the spike's run returned one 2.2 km away). */
 export const MAX_DISTANCE_M = 2_000;
 
-/** Place needs city memory can answer, with the record kind and the search text. Other needs answer "none" here. */
-export const PLACE_NEEDS: Readonly<Partial<Record<NeedKind, { kind: string; query: string }>>> = {
+/**
+ * Needs city memory can answer, with the record kind and the search text. Places come from a Maps Actor; page facts
+ * from the hospital's own pages, read by the web reader (prep.ts). Other needs answer "none" here.
+ */
+export const MEMORY_NEEDS: Readonly<Partial<Record<NeedKind, { kind: string; query: string }>>> = {
   pharmacy_24h: { kind: "pharmacy", query: "24 hour pharmacy with a pharmacist on duty tonight" },
   parking: { kind: "parking", query: "parking garage open all night near the hospital" },
   hotel_near: { kind: "hotel", query: "hotel within walking distance of the hospital" },
   pet_boarding: { kind: "pet_boarding", query: "overnight pet boarding with late drop-off" },
   urgent_care: { kind: "urgent_care", query: "urgent care open late tonight" },
+  visiting_hours: { kind: "visiting_hours", query: "hospital visiting hours for family" },
+  cafeteria_hours: { kind: "cafeteria_hours", query: "hospital cafeteria hours" },
 };
 /** Needs answered from the hospital's own pages (the web reader); everything else is a place. */
-const PAGE_FACT_NEEDS: ReadonlySet<NeedKind> = new Set(["visiting_hours", "cafeteria_hours", "er_wait"]);
+export const PAGE_FACT_NEEDS: ReadonlySet<NeedKind> = new Set(["visiting_hours", "cafeteria_hours", "er_wait"]);
 
 const FIELDS = ["text", "name", "address", "lat", "lng", "distance_m", "hours_struct", "pharmacy_hours_struct", "source_url", "run_id", "dataset_id", "fetched_at", "valid_to", "actor_id", "closed_flag"];
 const NAMESPACE_RE = new RegExp(PATTERNS.namespace);
@@ -97,7 +102,7 @@ export interface MemoryResult {
 export async function lookupMemory(index: CityIndex, q: MemoryQuery): Promise<MemoryResult> {
   if (!NAMESPACE_RE.test(q.namespace)) throw new RangeError(`city namespace "${q.namespace}" is not demo or fam-<id>`);
   const t0 = performance.now();
-  const spec = PLACE_NEEDS[q.need];
+  const spec = MEMORY_NEEDS[q.need];
   if (!spec) return { answer: answerOf(q, null, null, t0), searches: 0, rerank_units: 0 };
   const filter: MetadataFilter = { $and: [{ kind: { $eq: spec.kind } }, { synthetic: { $eq: false } }, { valid_to_ts: { $gte: Math.floor(q.now.getTime() / 1000) } }] };
   const search: SearchQuery = { text: spec.query, topK: TOP_K, filter, fields: FIELDS };
@@ -107,11 +112,17 @@ export async function lookupMemory(index: CityIndex, q: MemoryQuery): Promise<Me
   let fused = rrf([dense.hits.map((h) => h.id), sparse.hits.map((h) => h.id)]).map((r) => r.id);
   const disagree = dense.hits.length > 0 && sparse.hits.length > 0 && dense.hits[0]!.id !== sparse.hits[0]!.id;
   let units = 0;
+  let rerank: "none" | "done" | "failed" = "none";
   if (disagree && q.rerankBudget > 0) {
     const docs = fused.map((id) => String(fields.get(id)?.text ?? ""));
-    const r = await index.rerank(spec.query, docs);
-    units = r.units;
-    fused = r.order.map((i) => fused[i]!).filter(Boolean);
+    try {
+      const r = await index.rerank(spec.query, docs);
+      units = r.units;
+      fused = r.order.map((i) => fused[i]!).filter(Boolean);
+      rerank = "done";
+    } catch {
+      rerank = "failed"; // keep the fused RRF order; the ledger row says so
+    }
   }
   const best = pick(fused.map((id) => candidate(id, fields.get(id) ?? {}, q)).filter((c): c is Candidate => c !== null));
   const result = { answer: answerOf(q, best, best ? actorOf(best.f) : null, t0), searches: 2, rerank_units: units };
@@ -121,8 +132,8 @@ export async function lookupMemory(index: CityIndex, q: MemoryQuery): Promise<Me
     provider: "pinecone",
     endpoint: "city lookup",
     ms: result.answer.latency_ms,
-    summary: `city ${q.need} in ${q.namespace}: ${dense.hits.length}+${sparse.hits.length} hits, ${disagree ? (units ? "disagreed → reranked" : "disagreed") : "agreed"} → ${best ? "answer" : "none"}`,
-    data: { query_id: q.query_id, need: q.need, namespace: q.namespace, hits: { dense: dense.hits.length, sparse: sparse.hits.length }, disagree, rerank_units: units, margin: { dense: margin(dense), sparse: margin(sparse) }, answer_id: best?.id ?? null },
+    summary: `city ${q.need} in ${q.namespace}: ${dense.hits.length}+${sparse.hits.length} hits, ${disagree ? { none: "disagreed", done: "disagreed → reranked", failed: "disagreed → rerank failed, RRF order kept" }[rerank] : "agreed"} → ${best ? "answer" : "none"}`,
+    data: { query_id: q.query_id, need: q.need, namespace: q.namespace, hits: { dense: dense.hits.length, sparse: sparse.hits.length }, disagree, rerank, rerank_units: units, margin: { dense: margin(dense), sparse: margin(sparse) }, answer_id: best?.id ?? null },
   });
   return result;
 }
@@ -143,18 +154,19 @@ interface Candidate {
   fetchedAt: string;
   open: boolean | null;
   hours: Hours | null;
-  distanceKm: number | null;
+  distanceKm: number;
 }
 
 /**
  * A record becomes a candidate only if it is usable as typed display data: a name, an https source, a fetch time, not
- * flagged closed, and within MAX_DISTANCE_M of the place when both have coordinates. For a pharmacy, the counter's hours win.
+ * flagged closed, and a known distance within MAX_DISTANCE_M of the place (from both coordinates, else the record's
+ * distance_m; unknown distance is not an answer). For a pharmacy, the counter's hours win.
  */
 function candidate(id: string, f: Readonly<Record<string, MetadataValue>>, q: MemoryQuery): Candidate | null {
   const fetchedAt = iso(f.fetched_at);
   if (typeof f.name !== "string" || !f.name.trim() || typeof f.source_url !== "string" || !HTTPS_RE.test(f.source_url) || !fetchedAt || f.closed_flag === true) return null;
   const distanceKm = distanceKmOf(f, q.place);
-  if (distanceKm !== null && distanceKm * 1000 > MAX_DISTANCE_M) return null;
+  if (distanceKm === null || distanceKm * 1000 > MAX_DISTANCE_M) return null;
   const counter = q.need === "pharmacy_24h" && typeof f.pharmacy_hours_struct === "string" ? hoursFromStruct(f.pharmacy_hours_struct) : null;
   const hours = counter ?? (typeof f.hours_struct === "string" ? hoursFromStruct(f.hours_struct) : null);
   return { id, f, fetchedAt, open: hours ? openAt(hours, q.now) : null, hours, distanceKm };

@@ -229,8 +229,8 @@ describe("recipients", () => {
   test("the ASK goes to the current on_call[0]", () => {
     const d = decideStep("overnight_bag", input({ needs: { ...NEEDS, on_call: ["child_a", "child_b", "spouse"] } }));
     expect(d.to).toEqual(["child_a"]);
-    // child_a can bring the bag but is now #1, so the bag goes to the next able role or the next on call.
-    expect(d.on_yes?.to).toEqual(["child_b"]);
+    // child_a can bring the bag but is now #1, so the bag goes to the next role that can: spouse.
+    expect(d.on_yes?.to).toEqual(["spouse"]);
   });
 
   test("TM goes to DeskConfig.owner as money_ask while Link is off, link_request when live", () => {
@@ -335,7 +335,8 @@ describe("the stats store", () => {
     expect(db.putVerdict({ decision_id: "d-1207-099", step: "pet_care", verdict: "yes", by: null, latency_s: 1 }, AT)).toBeNull();
     const state = jevStateOf(SESSION, NEEDS);
     const items = Array.from({ length: 36 }, (_, i) => ({ item_id: `i-01-${String(i + 1).padStart(3, "0")}`, step: "notify_relative" as StepId, p: i < 35 ? 0.9 : 0.5, source: "tabletop" as const, state }));
-    db.putDeckItems("deck-01", "demo", items);
+    expect(db.putDeck({ deck_id: "deck-01", purpose: "graduation", namespace: "demo", p_source: "jev", items }, "sha-a", AT)).toBe(true);
+    expect(db.putDeck({ deck_id: "deck-01", purpose: "graduation", namespace: "demo", p_source: "jev", items }, "sha-a", AT)).toBe(false);
     const labels = items.map((it) => ({ item_id: it.item_id, label: "yes" as const }));
     expect(db.putLabels({ deck_id: "deck-01", by: "child_b", labels: [...labels, { item_id: "i-09-001", label: "no" }] }, AT)).toEqual({ namespaces: ["demo"], unknown: 1 });
     expect(db.stepStats("demo", "notify_relative")).toEqual({ step: "notify_relative", n: 35, k: 35, drill_n: 0, drill_k: 0, graduated_at: null });
@@ -352,6 +353,30 @@ describe("the stats store", () => {
       ["overnight_bag", 0, 0, null],
     ]);
     expect(db.stepStats("fam-jae1", "notify_relative").n).toBe(0);
+    expect(db.dialState("demo").namespace).toBe("demo");
+  });
+
+  test("labels on a synthetic-p deck are stored but never count toward graduation", () => {
+    const db = new DeskStore(":memory:");
+    const state = jevStateOf(SESSION, NEEDS);
+    const items = Array.from({ length: 40 }, (_, i) => ({ item_id: `i-02-${String(i + 1).padStart(3, "0")}`, step: "notify_relative" as StepId, p: 0.95, source: "tabletop" as const, state }));
+    db.putDeck({ deck_id: "deck-02", purpose: "graduation", items }, "sha-b", AT); // no p_source: synthetic, namespace demo
+    const r = db.putLabels({ deck_id: "deck-02", by: "child_b", labels: items.map((it) => ({ item_id: it.item_id, label: "yes" as const })) }, AT);
+    expect(r).toEqual({ namespaces: ["demo"], unknown: 0 });
+    expect(db.stepStats("demo", "notify_relative")).toMatchObject({ n: 0, k: 0 });
+    db.putDeck({ deck_id: "deck-02", purpose: "graduation", namespace: "demo", p_source: "jev", items }, "sha-c", AT);
+    expect(db.stepStats("demo", "notify_relative")).toMatchObject({ n: 40, k: 40 });
+  });
+
+  test("a dial_state replay is a floor: it restores lost counts and never adds to counts the store still has", () => {
+    const db = new DeskStore(":memory:");
+    const replay: DialStep[] = [{ step: "notify_relative", n: 70, k: 68, drill_n: 4, drill_k: 3, graduated_at: AT }, { step: "page_on_call", n: 9, k: 9, drill_n: 0, drill_k: 0, graduated_at: null }];
+    db.putReplay("demo", replay, AT);
+    expect(db.stepStats("demo", "notify_relative")).toMatchObject({ n: 70, k: 68, drill_n: 4, drill_k: 3 });
+    expect(db.stepStats("demo", "pet_care")).toMatchObject({ n: 0, drill_n: 0 });
+    expect(db.stepStats("fam-jae1", "notify_relative").n).toBe(0);
+    expect(db.updateGraduation("demo", AT)).toBe(true);
+    expect(db.stepStats("demo", "notify_relative").graduated_at).toBe(AT);
   });
 
   test("the cursor and the Jev call log persist", () => {

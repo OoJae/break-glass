@@ -4,10 +4,10 @@ import { mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { deskConfigs, domainsOf, loadDeskConfig } from "../src/desk/config.ts";
-import { openDeskInbox } from "../src/desk/inbox.ts";
+import { airlockIssue, openDeskInbox } from "../src/desk/inbox.ts";
 import { openDeskOutbox } from "../src/desk/outbox.ts";
 import { createOutbox, memFs } from "../src/shared/airlock-io.ts";
-import { deskConfigPath, envelopeFileName, parseEnvelope } from "../src/shared/contracts.ts";
+import { deskConfigPath, envelopeFileName, envelopeSchema, parseEnvelope } from "../src/shared/contracts.ts";
 import { AT, DEMO_CONFIG, NEEDS, SESSION } from "./fixtures/desk/samples.ts";
 
 const EPOCH = "0miixt9k0abc";
@@ -50,7 +50,7 @@ describe("desk configs: one per namespace", () => {
     expect(configs("fam-zzzz")).toBeNull();
     expect(seen).toEqual(["fam-zzzz"]);
     expect([...domainsOf(DEMO_CONFIG).role]).toEqual(["child_b", "child_a", "spouse", "aunt"]);
-    expect([...domainsOf(DEMO_CONFIG).place]).toEqual(["hosp_02"]);
+    expect([...domainsOf(DEMO_CONFIG).place]).toEqual(["hosp_02", "home"]);
   });
 });
 
@@ -77,12 +77,24 @@ describe("in/: files failing parseEnvelope are dropped (I-5)", () => {
       [7, "needs"],
     ]);
     expect(r.dropped.map((d) => d.name.slice(13))).toEqual(["000002-needs.json", "000003-needs.json", "000004-status.json", "000005-needs.json", "000006-needs.json"]);
-    expect(r.dropped[1]!.issues).toEqual(["$.body.note: not allowed"]);
-    expect(r.dropped[2]!.issues[0]).toContain('"status" is not allowed in desk_in');
+    expect(r.dropped[1]!.issues).toEqual(["$.body.(extra key): not allowed"]);
+    expect(r.dropped[2]!.issues[0]).toBe("$.kind: not a kind of this direction");
     expect(r.dropped[4]!.issues[0]).toContain("limit is 16384");
     expect(r.dropped.every((d) => d.issues.every((i) => !i.includes("warfarin")))).toBe(true);
     expect(inbox.cursor()).toEqual({ epoch: EPOCH, seq: 7 });
     expect((await inbox.drain()).accepted).toEqual([]);
+  });
+
+  test("a dropped file's issues never carry text the sender chose: not in a key name, a kind or a parse error", () => {
+    const needs = envelopeSchema("desk_in", "needs");
+    expect(airlockIssue("$.body.Dad takes warfarin 5mg: not allowed", needs)).toBe("$.body.(extra key): not allowed");
+    expect(airlockIssue("$.body.Dad: warfarin 5mg: not allowed", needs)).toBe("$.body.(extra key): not allowed");
+    expect(airlockIssue("$.body.needs.warfarin_5mg: not allowed", needs)).toBe("$.body.needs.(extra key): not allowed");
+    expect(airlockIssue("$.body.needs.pet_care_by: does not match ^([01][0-9]|2[0-3]):[0-5][0-9]$", needs)).toBe("$.body.needs.pet_care_by: does not match ^([01][0-9]|2[0-3]):[0-5][0-9]$");
+    expect(airlockIssue("$.body.on_call[1]: expected string, got number", needs)).toBe("$.body.on_call[1]: expected string, got number");
+    expect(airlockIssue('$.kind: "warfarin" is not allowed in desk_in (allowed: session, needs)', needs)).toBe("$.kind: not a kind of this direction");
+    expect(airlockIssue("not UTF-8 JSON: JSON Parse error: Unexpected identifier \"warfarin\"", needs)).toBe("not UTF-8 JSON");
+    expect(airlockIssue("$.body.x: required", null)).toBe("$.(extra key): required");
   });
 
   test("a resumed reader starts after its cursor; a gap holds files back until it times out", async () => {

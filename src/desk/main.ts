@@ -1,20 +1,29 @@
 /**
- * The desk process: service `bg-desk` on hg-dev (Setup B) or bgx-desk (Setup A). Bundled as dist/desk.js.
+ * The desk process: service bg-desk on hg-dev (Setup B) or bgx-desk (Setup A). Bundled as dist/desk.js.
  *
  *   bun run src/desk/main.ts once  --root <dir> [--jev fixtures|live] [--fixtures <dir>] [--record] [--city pinecone|off]
  *   bun run src/desk/main.ts serve [--root <dir>] [same options]          (root: BG_DESK_ROOT or /home/sprite/bg-desk)
+ *   bun run src/desk/main.ts audit [--root <dir>] [--canaries <file>]     (live Pinecone; writes <root>/reports/audit.json)
  *
  * Defaults: Jev and Link from backendsFromEnv() (Setup B: fixtures, off); Jev fixtures from BG_JEV_FIXTURES or
- * <root>/fixtures/jev; city memory from Pinecone unless --city off or BG_CITY=off; the ledger in <root>/agent unless
- * AGENT_HOME is set. `once` prints one JSON line {processed, dropped, wrote} and exits 0 when the tick completes.
+ * <root>/fixtures/jev; city memory and lessons from Pinecone unless --city off or BG_CITY=off; the ledger in
+ * <root>/agent unless AGENT_HOME is set. The once command prints one JSON line {processed, dropped, wrote} and exits 0
+ * when the tick completes.
+ *
+ * The audit's canaries come from the operator, never from the desk bundle: --canaries, BG_CANARIES, or the canaries
+ * file in the demo directory of the repo checkout the command runs in (read at run time, so none of it is bundled).
+ * A file dropped into <root>/audit/ is deleted once read.
  */
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { ledger } from "../core/ledger.ts";
 import { JEV_BACKENDS, PATHS, backendsFromEnv, type JevBackend } from "../shared/contracts.ts";
+import { AUDIT_REPORT, dropCanariesFile, pineconeAudit, readCanaries, runAudit } from "./audit.ts";
 import { pineconeCity } from "./city.ts";
 import { deskConfigs } from "./config.ts";
 import { createJev } from "./jev-backend.ts";
+import { pineconeLessons } from "./lessons.ts";
 import { openDesk, runDeskOnce, type DeskOptions } from "./runner.ts";
 
 export { rrf } from "./city.ts";
@@ -24,18 +33,22 @@ export { runDeskOnce } from "./runner.ts";
 
 const SERVE_POLL_MS = 500;
 const SERVE_ERROR_BACKOFF_MS = 2_000;
+const SERVE_STOP_GRACE_MS = 5_000;
 /** Commands of the full desk (BUILD_SPEC §5 W3) that this version does not have yet. */
-const NOT_BUILT = ["tabletop", "prep", "audit", "probe", "metrics"];
+const NOT_BUILT = ["tabletop", "prep", "probe", "metrics"];
+const USAGE = "usage: desk once --root <dir> | desk serve [--root <dir>] | desk audit [--canaries <file>]\n";
+
+type Values = { root?: string; jev?: string; fixtures?: string; record?: boolean; city?: string; canaries?: string };
 
 async function main(argv: readonly string[]): Promise<number> {
   const { values, positionals } = parseArgs({
     args: [...argv],
     allowPositionals: true,
-    options: { root: { type: "string" }, jev: { type: "string" }, fixtures: { type: "string" }, record: { type: "boolean" }, city: { type: "string" } },
+    options: { root: { type: "string" }, jev: { type: "string" }, fixtures: { type: "string" }, record: { type: "boolean" }, city: { type: "string" }, canaries: { type: "string" } },
   });
-  const cmd = positionals[0];
-  if (cmd !== "once" && cmd !== "serve") {
-    process.stderr.write(NOT_BUILT.includes(cmd ?? "") ? `desk: "${cmd}" is not built in this desk version\n` : "usage: desk once --root <dir> | desk serve [--root <dir>]\n");
+  const cmd = positionals[0] ?? "";
+  if (!["once", "serve", "audit"].includes(cmd)) {
+    process.stderr.write(NOT_BUILT.includes(cmd) ? `desk: "${cmd}" is not built in this desk version\n` : USAGE);
     return 2;
   }
   if (cmd === "once" && !values.root) {
@@ -44,6 +57,7 @@ async function main(argv: readonly string[]): Promise<number> {
   }
   const root = values.root ?? process.env.BG_DESK_ROOT ?? PATHS.desk.root;
   process.env.AGENT_HOME ??= join(root, "agent");
+  if (cmd === "audit") return audit(root, values);
   const opts = deskOptions(root, values);
   if (cmd === "once") {
     const r = await runDeskOnce(opts);
@@ -53,7 +67,7 @@ async function main(argv: readonly string[]): Promise<number> {
   return serve(opts);
 }
 
-function deskOptions(root: string, v: { jev?: string; fixtures?: string; record?: boolean; city?: string }): DeskOptions {
+function deskOptions(root: string, v: Values): DeskOptions {
   const env = backendsFromEnv(process.env);
   const jevBackend = (v.jev ?? env.jev) as JevBackend;
   if (!JEV_BACKENDS.includes(jevBackend)) throw new RangeError(`--jev ${v.jev}: expected ${JEV_BACKENDS.join(" | ")}`);
@@ -61,14 +75,22 @@ function deskOptions(root: string, v: { jev?: string; fixtures?: string; record?
   if (city !== "pinecone" && city !== "off") throw new RangeError(`--city ${city}: expected pinecone | off`);
   const fixturesDir = v.fixtures ?? process.env.BG_JEV_FIXTURES ?? join(root, "fixtures", "jev");
   const configs = deskConfigs(root, (i) => ledger().record({ kind: "system", actor: "desk", summary: `desk config ${i.namespace}: ${i.issues[0] ?? "invalid"}`.slice(0, 240), data: { namespace: i.namespace, issues: i.issues.slice(0, 5) } }));
-  return { root, configs, jev: createJev(jevBackend, { fixturesDir, record: v.record ?? false }), city: city === "pinecone" ? pineconeCity("desk") : null, link: env.link };
+  const live = city === "pinecone";
+  return { root, configs, jev: createJev(jevBackend, { fixturesDir, record: v.record ?? false }), city: live ? pineconeCity("desk") : null, lessons: live ? pineconeLessons("desk") : null, link: env.link };
 }
 
-/** Tick every SERVE_POLL_MS until SIGTERM or SIGINT. A failed tick is logged and retried after a backoff. */
+/**
+ * Tick every SERVE_POLL_MS until SIGTERM or SIGINT. A failed tick is logged and retried after a backoff. A stop waits
+ * for the tick in progress, at most SERVE_STOP_GRACE_MS (out/ writes are tmp + rename, so a forced exit is safe).
+ */
 async function serve(opts: DeskOptions): Promise<number> {
   const desk = await openDesk(opts);
   let stop = false;
-  for (const sig of ["SIGTERM", "SIGINT"] as const) process.on(sig, () => (stop = true));
+  const onSignal = () => {
+    stop = true;
+    setTimeout(() => process.exit(0), SERVE_STOP_GRACE_MS).unref();
+  };
+  for (const sig of ["SIGTERM", "SIGINT"] as const) process.on(sig, onSignal);
   ledger().record({ kind: "system", actor: "desk", summary: `desk serving ${opts.root} (jev ${opts.jev.backend}, city ${opts.city ? "pinecone" : "off"}, link ${opts.link})` });
   while (!stop) {
     try {
@@ -81,6 +103,20 @@ async function serve(opts: DeskOptions): Promise<number> {
   }
   desk.close();
   return 0;
+}
+
+/** The privacy audit over every Pinecone namespace. Prints the report; exit 0 on pass, 1 on fail. */
+async function audit(root: string, v: Values): Promise<number> {
+  const file = v.canaries ?? process.env.BG_CANARIES ?? join(process.cwd(), "demo", "canaries.json");
+  const canaries = readCanaries(file);
+  const report = await runAudit(pineconeAudit(), canaries);
+  dropCanariesFile(root, file);
+  const dir = join(root, "reports");
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, AUDIT_REPORT), `${JSON.stringify(report, null, 2)}\n`);
+  ledger().record({ kind: "memory", actor: "desk-audit", provider: "pinecone", endpoint: "privacy audit", ms: report.ms, summary: `privacy audit: ${report.canaries} canaries, max ${report.max_similarity} vs positive_min ${report.positive_min}, ${report.exact_hits} exact → ${report.pass ? "pass" : "FAIL"}`, data: { ...report, exact: report.exact.length } });
+  process.stdout.write(`${JSON.stringify(report)}\n`);
+  return report.pass ? 0 : 1;
 }
 
 if (import.meta.main) {

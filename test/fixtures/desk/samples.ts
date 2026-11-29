@@ -1,6 +1,7 @@
 /**
- * SYNTHETIC: fictional people. Shared inputs for the desk tests: the Demo Family's desk config (what
- * deskConfigFromFamily() makes of the family in BUILD_SPEC §5 W6), a session and a needs body for 02:07 on a Sunday.
+ * SYNTHETIC: fictional people. Shared inputs for the desk tests: the Demo Family's desk config (exactly what
+ * deskConfigFromFamily() makes of W6's family.demo.json; desk.runner.test.ts checks that it has not drifted), a session
+ * and a needs body for 02:07 on a Sunday.
  */
 import type { DeskConfig, NeedsBody, SessionBody } from "../../../src/shared/contracts.ts";
 
@@ -14,11 +15,14 @@ export const DEMO_CONFIG: DeskConfig = {
   owner: "child_b",
   roles: [
     { role: "child_b", can: ["pets"], on_call: true },
-    { role: "child_a", can: ["overnight_bag"], on_call: true },
-    { role: "spouse", can: [], on_call: true },
+    { role: "child_a", can: ["overnight_bag", "pets"], on_call: true },
+    { role: "spouse", can: ["overnight_bag"], on_call: true },
     { role: "aunt", can: [], on_call: false },
   ],
-  places: [{ id: "hosp_02", kind: "hosp", name: "Northwestern Memorial ER", lat: 41.8955, lon: -87.6208 }],
+  places: [
+    { id: "hosp_02", kind: "hosp", name: "Northwestern Memorial ER", lat: 41.8955, lon: -87.6208 },
+    { id: "home", kind: "home", name: "Home", lat: null, lon: null },
+  ],
   allow_auto: ["notify_relative", "pharmacy_lookup"],
 };
 
