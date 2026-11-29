@@ -29,6 +29,8 @@ export const OLLAMA_RELEASE = {
   sha256: "8eb99f9dd91c82f4c51a2c891415bfbdf07bd43f627d82514c47dfd613d2070f",
 } as const;
 const SERVER_START_MS = 30_000;
+/** MEASURED 13.1 s on a fresh glass; the door locks egress at 150 s whatever happens, so nothing may wait longer. */
+const RUNTIME_FETCH_MS = 120_000;
 const PULL_MS = 150_000;
 
 export interface Shelf {
@@ -251,7 +253,7 @@ export function keepRuntimeMember(path: string): boolean {
  * kept members under `dest`. Returns the path of bin/ollama. On any mismatch, nothing is left under `dest`.
  */
 export async function fetchRuntime(f: typeof fetch, dest: string, release: { url: string; sha256: string } = OLLAMA_RELEASE): Promise<string> {
-  const res = await f(release.url, { redirect: "follow" });
+  const res = await f(release.url, { redirect: "follow", signal: AbortSignal.timeout(RUNTIME_FETCH_MS) });
   if (!res.ok || !res.body) throw new Error(`Ollama release: HTTP ${res.status}`);
   const hash = createHash("sha256");
   const tapped = res.body.pipeThrough(

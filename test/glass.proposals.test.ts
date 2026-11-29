@@ -156,6 +156,16 @@ describe("proposals in the loop", () => {
     expect(box.snapshot().files.find((x) => x.path === "records/dad.record.md")!.versions.length).toBe(3);
   });
 
+  test("a proposal a person ticked while no glass existed is applied when the loop starts", async () => {
+    const seed = demoSeed();
+    const ticked = seed.edits.find((e) => e.edit_id === "ben_approves_proposal")!;
+    seed.files.find((f) => f.path === ticked.path)!.versions.push({ content: ticked.content, by: ticked.by, at: "2026-11-29T01:00:00Z" });
+    const box = createFakeBox({ seed, persistDir: null, clock: () => new Date(OPENED + 5_000) });
+    await glassOver(box, null, { ...loadIncident(), fake_edits: [] });
+    const record = await until(() => box.snapshot().files.find((x) => x.path === "records/dad.record.md")!.versions[2]);
+    expect(parseRecordMd(record.content).record!.meta).toMatchObject({ verified_by: "Ben", proposal: "P-0004", source_version: 3 });
+  });
+
   test("a tick the agent made itself is not an approval: the record is untouched", async () => {
     const box = memoryBox(loadSeed(), () => new Date(OPENED + 5_000));
     const g = await glassOver(box, null);

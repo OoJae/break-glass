@@ -9,7 +9,7 @@
  *     only adopts on the editor's yes. The model path never emits plan_edit.
  *   - proposals (P2): a new version of the subject's medical file, with the model ready and no proposal yet for that
  *     version → a copy-proof draft in Proposals/; a proposal whose ticked version a person made (I-32) → the record and
- *     its verbatim source copy are written.
+ *     its verbatim source copy are written. Proposals ticked while no glass existed are applied when the loop starts.
  * Box writes go one at a time, in arrival order, through the write guard (I-17).
  */
 import { join } from "node:path";
@@ -206,6 +206,7 @@ export async function runLoop(ctx: LoopContext): Promise<ResolveBody | null> {
     await ctx.outbox.send("postmortem_ready", { ok, files, box_writes_total: ctx.boxWrites(), box_writes_outside_window: outside ?? 0, error: ok ? null : "box_write_failed" });
   };
 
+  for (const path of [...binder.files.keys()].filter((p) => p.startsWith("Proposals/"))) await applyApproved(path);
   let nextBinderPoll = performance.now() + ctx.binderPollMs;
   while (!ctx.signal.aborted) {
     const { items, gaps } = await inbox.poll();
