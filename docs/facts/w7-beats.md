@@ -72,6 +72,32 @@ The hg-dev desk's own directories, listed read-only after the runs: `/home/sprit
 (its newest files are `desk_status` and `logistics_answer`, seq 13–16 of one epoch). The desk takes in `ops_lessons`
 but has never answered one.
 
+## Where the PIN → ER sheet time went (the door's birth rows)
+
+`ms` per step and `t_ms` since the PIN, from the `birth` rows of `~/.bg/door/agent/ledger.db`:
+
+| Step | Run 1 (800629) ms | t_ms | Run 2 (800637) ms | t_ms |
+|---|---|---|---|---|
+| create | 779 | 2,597 | 3,838 | 4,542 |
+| egress_set | 721 | 3,320 | 1,450 | 5,993 |
+| egress_readback | 3,760 | 7,080 | 1,529 | 7,522 |
+| push | 2,186 | 9,267 | 3,169 | 10,692 |
+| service | 684 | 9,951 | 1,039 | 11,731 |
+| first_status (= er_sheet) | 4,965 | 14,916 | 9,865 | 21,596 |
+| delete, confirm_404 | 3,240 | 102,458 | 1,443 | 70,902 |
+
+In both runs the largest single gap is from the service PUT to the door reading the glass's first status (5.0 s and
+9.9 s): the glass boots, checks DNS, mounts the fake Box and renders, then the courier finds the file over `sprite
+api`. BUILD_SPEC §6 estimates ≈ 6 s for the whole of Setup B's PIN → ER sheet.
+
+## The plan edit's path
+
+The door keeps one `glass_in` outbox per incident (`src/door/courier.ts`, `createOutbox`), and the airlock writer
+finishes one file (write `.tmp`, then rename) before it starts the next. Every timeline event goes to the glass
+through the same outbox (`src/door/runtime.ts`), so the scripted edit (`src/door/api.ts`, `writeGlass(…,
+"fake_edit", …)`) waits behind the events already queued. Over the cli transport each file is two `sprite api`
+calls.
+
 ## The captions draft from these runs
 
 `./break-glass report --ledger ~/.bg/door/agent/ledger.db --out scratch/metrics-dev-live` after the two runs: 18
