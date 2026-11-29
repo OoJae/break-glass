@@ -10,7 +10,9 @@ import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { validate } from "../src/core/schema.ts";
-import { startDoor } from "../src/door/main.ts";
+import { labelLinks, startDoor } from "../src/door/main.ts";
+import { openOps } from "../src/door/opslog.ts";
+import { createTokens, loadOrCreateKey } from "../src/door/tokens.ts";
 import { createPager } from "../src/door/pager/index.ts";
 import { API_SCHEMAS, validateReplay } from "../src/shared/contracts.ts";
 import { demoFamily, testFamily } from "./fixtures/door/families.ts";
@@ -78,5 +80,22 @@ describe("startDoor", () => {
       await door.stop();
     }
     expect(existsSync(join(dir, "home", "state", "door.lock"))).toBe(false);
+  });
+});
+
+describe("label-links", () => {
+  test("one signed /label/:token link per deck and labeler; each checks as a label token for that deck and role", () => {
+    const dir = mkdtempSync(join(tmpdir(), "bg-labels-"));
+    writeFileSync(join(dir, "family.demo.json"), JSON.stringify(demoFamily()));
+    const env = { BG_MODE: "dev", BG_DOOR_HOME: join(dir, "home"), BG_DEMO_FAMILY: join(dir, "family.demo.json"), BG_DOOR_URL: "http://door.test" };
+    const ops = openOps(join(dir, "home", "state", "ops.db"));
+    const state = { situation: "er_visit", local_time: "02:07", weekday: "Sun", on_call: ["child_b"], notify: ["aunt"], place: "hosp_02", needs: { pet_care_by: null, school_pickup_by: null, overnight_bag: false, pharmacy_tonight: false, parking: false, hotel_for: null } } as const;
+    ops.putDeck({ deck_id: "deck-01", purpose: "graduation", items: [{ item_id: "i-01-001", step: "notify_relative", p: 0.91, source: "tabletop", state: { ...state, on_call: [...state.on_call], notify: [...state.notify], needs: { ...state.needs } } }] });
+    ops.close();
+    const links = labelLinks({ env, roles: ["child_a", "child_b"] });
+    expect(links.map((l) => l.split(" ").slice(0, 2).join(" "))).toEqual(["deck-01 child_a", "deck-01 child_b"]);
+    const tokens = createTokens(loadOrCreateKey(join(dir, "home", "secrets", "hmac.key")));
+    const token = links[0]!.split(" ")[2]!.replace("http://door.test/label/", "");
+    expect(tokens.check(token, ["label"])).toMatchObject({ ok: true, payload: { k: "deck-01", r: "child_a" } });
   });
 });

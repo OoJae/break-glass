@@ -16,6 +16,7 @@ import type {
   Cursor,
   DeckBody,
   DecisionRecord,
+  DialStateBody,
   GlassStatus,
   IncidentMode,
   IncidentState,
@@ -87,6 +88,9 @@ export interface Ops extends PinStore {
   /** Label decks from the desk (served blind: GET /api/decks/:id drops p). */
   deck(deckId: string): DeckBody | null;
   decks(): DeckBody[];
+  /** The desk's latest dial_state per namespace, kept so a restored desk can be replayed (D13). */
+  putDialState(state: DialStateBody): void;
+  dialState(namespace: string): DialStateBody | null;
   putDeck(deck: DeckBody): void;
   /** Keep the largest provider_bytes_out a glass reported; totalProviderBytes() sums them (the bill, I-19). */
   noteProviderBytes(incidentId: string, bytes: number): void;
@@ -156,6 +160,7 @@ CREATE TABLE IF NOT EXISTS decisions (decision_id TEXT PRIMARY KEY, incident_id 
 CREATE TABLE IF NOT EXISTS statuses (incident_id TEXT PRIMARY KEY, body TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS answers_ready (incident_id TEXT NOT NULL, q_id TEXT NOT NULL, body TEXT NOT NULL, PRIMARY KEY (incident_id, q_id));
 CREATE TABLE IF NOT EXISTS postmortems (incident_id TEXT PRIMARY KEY, body TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS dial_states (namespace TEXT PRIMARY KEY, body TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS lessons (incident_id TEXT PRIMARY KEY, body TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS page_views (incident_id TEXT PRIMARY KEY, body TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS replay (incident_id TEXT NOT NULL, n INTEGER NOT NULL, body TEXT NOT NULL, PRIMARY KEY (incident_id, n));
@@ -245,6 +250,11 @@ export function openOps(path: string): Ops {
       const r = one<{ body: string }>("SELECT body FROM decks WHERE deck_id = ?", deckId);
       return r ? (JSON.parse(r.body) as DeckBody) : null;
     },
+    putDialState(st) {
+      if (!st.namespace) throw new RangeError("dial_state without a namespace (D39)");
+      run("INSERT INTO dial_states (namespace, body) VALUES (?, ?) ON CONFLICT(namespace) DO UPDATE SET body = excluded.body", st.namespace, JSON.stringify(st));
+    },
+    dialState: (ns) => parsed<DialStateBody>(one<{ body: string }>("SELECT body FROM dial_states WHERE namespace = ?", ns)),
     decks: () => all<{ body: string }>("SELECT body FROM decks ORDER BY deck_id").map((r) => JSON.parse(r.body) as DeckBody),
     putDeck: (d) => void run("INSERT INTO decks (deck_id, body) VALUES (?, ?) ON CONFLICT(deck_id) DO UPDATE SET body = excluded.body", d.deck_id, JSON.stringify(d)),
     noteProviderBytes: (incidentId, bytes) =>

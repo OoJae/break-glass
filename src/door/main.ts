@@ -49,6 +49,7 @@ import {
   type ResolveBody,
   type RoleId,
   type ShelfBackend,
+  type ShelfManifest,
   type SpriteFs,
   type TimelineEvent,
   type UiAudience,
@@ -294,11 +295,16 @@ export function createRuntime(ctx: DoorContext, input: RuntimeInput): Runtime {
     }
   }
 
-  /** The shelf an incident gets: BG_SHELF if its mode allows it (I-30), and push only with a shelf on this door. */
-  function shelfFor(mode: IncidentMode): ShelfBackend {
+  /**
+   * The shelf an incident gets: BG_SHELF if its mode allows it (I-30), and push only when W5's `shelf build` left a
+   * valid manifest on this door (else incident.json would promise a shelf_ready that never comes).
+   */
+  async function shelfFor(mode: IncidentMode): Promise<{ backend: ShelfBackend; manifest: ShelfManifest | null }> {
     const want = ctx.cfg.backends.shelf;
-    if (!MODE_RULES[mode].shelves.includes(want)) return "off";
-    return want === "push" && !input.shelfDir ? "off" : want;
+    if (!MODE_RULES[mode].shelves.includes(want)) return { backend: "off", manifest: null };
+    if (want !== "push") return { backend: want, manifest: null };
+    const manifest = input.shelfDir ? await readManifest(input.shelfDir).catch((err: unknown) => (logError("shelf manifest")(err), null)) : null;
+    return manifest ? { backend: "push", manifest } : { backend: "off", manifest: null };
   }
 
   const stepper = (incident: IncidentRow) => (step: BirthStep, sprite: string, ok: boolean) => {
@@ -313,21 +319,19 @@ export function createRuntime(ctx: DoorContext, input: RuntimeInput): Runtime {
     else if (step === "confirm_404") computer(incident, sprite, "gone");
   };
 
-  async function pushTo(incident: IncidentRow, sprite: string, dir: string): Promise<void> {
+  /** The push (§4.5): chunks, then shelf_ready. The glass checks every sha256 (model verifying → ready or failed), so sha_ok stays null here. */
+  async function pushTo(incident: IncidentRow, sprite: string, dir: string, manifest: ShelfManifest): Promise<void> {
     const id = incident.incident_id;
     const t0 = ctx.now().getTime();
     let done = { chunks_done: 0, chunks_total: 0, bytes: 0 };
-    let sha_ok: boolean | null = null;
-    const manifest = await readManifest(dir);
     try {
       const r = await pushShelf({ fleet, sprite, shelfDir: dir, manifest, onProgress: (p) => ((done = p), ctx.emit("shelf", { incident_id: id, ...p, model_id: manifest.model_id }, audienceOf(incident))) });
       await ctx.courier.writeGlass(id, "shelf_ready", r.ready);
-      sha_ok = null; // the glass checks every sha256 and reports model "verifying" → "ready" or "failed"
     } catch (err) {
       ctx.emit("banner", { text: `the model shelf push to ${sprite} stopped at chunk ${done.chunks_done} of ${done.chunks_total}`, level: "warn" }, audienceOf(incident));
       logError(`shelf push ${sprite}`)(err);
     }
-    ledger().record({ kind: "shelf", actor: "door", summary: `shelf push ${sprite}: ${done.chunks_done}/${done.chunks_total} chunks`, ms: ctx.now().getTime() - t0, data: ledgerData(ledgerScopeFor(incident.mode), { incident_id: id, sprite, backend: "push", ...done, ms: Math.min(86_400_000, ctx.now().getTime() - t0), sha_ok }) });
+    ledger().record({ kind: "shelf", actor: "door", summary: `shelf push ${sprite}: ${done.chunks_done}/${done.chunks_total} chunks`, ms: ctx.now().getTime() - t0, data: ledgerData(ledgerScopeFor(incident.mode), { incident_id: id, sprite, backend: "push", ...done, ms: Math.min(86_400_000, ctx.now().getTime() - t0), sha_ok: null }) });
   }
 
   /** Registry-phase (§4.5 step 5): lock and read back egress now; a mismatch fails the incident. */
@@ -349,7 +353,7 @@ export function createRuntime(ctx: DoorContext, input: RuntimeInput): Runtime {
     const birthing = transition(ops, id, "birthing");
     ctx.emit("incident", { incident: summary(birthing) }, audienceOf(birthing));
     if (!(await slotFor(birthing, pinAtMs + BIRTH_DEADLINE_MS))) return failIncident(birthing, "no free glass slot");
-    const shelf = shelfFor(incident.mode);
+    const { backend: shelf, manifest } = await shelfFor(incident.mode);
     const connection = incident.mode === "demo" ? ctx.cfg.boxConnections.demo : ctx.cfg.boxConnections.binder;
     const result = await birth(
       {
@@ -369,7 +373,7 @@ export function createRuntime(ctx: DoorContext, input: RuntimeInput): Runtime {
     ctx.courier.attachGlass(id, result.sprite);
     for (const ev of ops.events(id)) void ctx.courier.writeGlass(id, "event", ev).catch(logError(`event ${ev.type} of ${id}`));
     syncAwake();
-    if (shelf === "push" && input.shelfDir) void track(pushTo(current, result.sprite, input.shelfDir).catch(logError(`shelf ${id}`)));
+    if (manifest && input.shelfDir) void track(pushTo(current, result.sprite, input.shelfDir, manifest).catch(logError(`shelf ${id}`)));
     if (shelf === "registry-phase") registryLocks.set(id, setTimeout(() => void lockRegistry(current, result.sprite), REGISTRY_LOCK_MS));
   }
 
@@ -434,6 +438,7 @@ export function createRuntime(ctx: DoorContext, input: RuntimeInput): Runtime {
         return;
       }
       if (env.kind === "deck") return ops.putDeck(env.body);
+      if (env.kind === "dial_state") return env.body.namespace ? ops.putDialState(env.body) : console.error("door: a dial_state with no namespace is not kept (D39)");
       if (env.kind !== "decisions" || !incident) return;
       const audience = audienceOf(incident);
       for (const d of decisions) {

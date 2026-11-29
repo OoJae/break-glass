@@ -5,7 +5,8 @@
  * postmortem, reads cpu_stat, deletes the glass and confirms the 404.
  */
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fleetFs } from "../src/core/fleet.ts";
@@ -42,7 +43,7 @@ const status = (phase: BodiesByDirection["glass_out"]["status"]["phase"]): Bodie
   error: null,
 });
 
-function setup(o: { shelf?: DoorConfig["backends"]["shelf"]; holdAwake?: () => () => Promise<void> } = {}) {
+function setup(o: { shelf?: DoorConfig["backends"]["shelf"]; shelfDir?: string; holdAwake?: () => () => Promise<void> } = {}) {
   const ops = openOps(join(mkdtempSync(join(tmpdir(), "bg-runtime-")), "ops.db"));
   const families = { real: testFamily(), demo: demoFamily() };
   const cfg: DoorConfig = {
@@ -77,7 +78,7 @@ function setup(o: { shelf?: DoorConfig["backends"]["shelf"]; holdAwake?: () => (
     return { incident_id: c.incident_id, caller: c.caller, sprite: c.sprite, phase: c.phase, status: c.caller === "door" ? 0 : 404, body: c.caller === "door" ? "laptop: not a Sprite" : "no box connection configured for this organization", at: now().toISOString() };
   };
   const reaperPokes: number[] = [];
-  const runtime = createRuntime(ctx, { cfg, families, bundle: () => new TextEncoder().encode("// glass"), fakeSeed: () => new TextEncoder().encode("{}"), probe, pokeReaper: () => void reaperPokes.push(nowMs), holdAwake: o.holdAwake });
+  const runtime = createRuntime(ctx, { cfg, families, bundle: () => new TextEncoder().encode("// glass"), fakeSeed: () => new TextEncoder().encode("{}"), probe, pokeReaper: () => void reaperPokes.push(nowMs), holdAwake: o.holdAwake, shelfDir: o.shelfDir ?? null });
   ref.r = runtime;
   attachRuntime(ctx, runtime);
   const api = createDoorApi(ctx);
@@ -340,5 +341,48 @@ describe("pass 2: what the UI, the ledger and the desk see", () => {
     expect(s.ops.lessons(id)).toEqual(stored);
     expect(ofType(s.events, "lessons").map((e) => [e.payload.incident_id, e.audience])).toEqual([[id, `incident:${id}`], [null, "public"]]);
     expect(ofType(s.events, "timeline").at(-1)!.payload.event).toMatchObject({ type: "lessons_kept", count: 2 });
+  });
+});
+
+describe("pass 2: shelf, desk state, access rows", () => {
+  test("push: with a shelf manifest on the door, the glass gets the chunks then shelf_ready, with shelf events and a ledger row; without one, incident.json says off", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "bg-runtime-shelf-"));
+    const blob = new Uint8Array(100).fill(7);
+    mkdirSync(join(dir, "models"), { recursive: true });
+    writeFileSync(join(dir, "models", "blob"), blob);
+    writeFileSync(join(dir, "manifest.json"), JSON.stringify({ v: 1, model_id: "qwen3:4b-instruct", embed_model: null, ollama_version: "0.13.0", files: [{ path: "models/blob", sha256: createHash("sha256").update(blob).digest("hex"), bytes: 100, chunks: 1, mode: "0644" }], total_bytes: 100, created_at: "2026-11-29T09:00:00Z" }));
+    const s = setup({ shelf: "push", shelfDir: dir });
+    const r = await s.post("/api/demo", { demo_pin: "4242" });
+    const id = r.incident_id as string;
+    await s.runtime.pending();
+    const glass = `bgx-glass-d-${id}`;
+    expect(JSON.parse(s.fake.file(glass, PATHS.glass.incident)!).shelf).toMatchObject({ backend: "push" });
+    expect(s.fake.file(glass, `${PATHS.glass.shelf}/models/blob.part0000`)).toBe(new TextDecoder().decode(blob));
+    const glassIn = await createInbox({ fs: fleetFs(s.fake.fleet, glass), dir: PATHS.glass.in, direction: "glass_in" }).poll();
+    expect(glassIn.items.map((i) => i.kind)).toContain("shelf_ready");
+    expect(ofType(s.events, "shelf").at(-1)!.payload).toMatchObject({ incident_id: id, chunks_done: 1, chunks_total: 1, bytes: 100 });
+    const shelfRow = ledger().recent(200, "shelf").map((row) => (row.data as { public?: { sprite: string } }).public).find((d) => d?.sprite === glass);
+    expect(shelfRow).toMatchObject({ backend: "push", chunks_done: 1, chunks_total: 1, bytes: 100 });
+    const none = setup({ shelf: "push" });
+    const r2 = await none.post("/api/demo", { demo_pin: "4242" });
+    await none.runtime.pending();
+    expect(JSON.parse(none.fake.file(`bgx-glass-d-${r2.incident_id as string}`, PATHS.glass.incident)!).shelf).toMatchObject({ backend: "off" });
+  });
+
+  test("the desk's dial_state is kept per namespace; access probes become ledger rows and UI events in the incident's scope", async () => {
+    const s = setup();
+    const desk = await createOutbox({ fs: s.deskFs, dir: PATHS.desk.out, direction: "desk_out", epoch: newEpoch(T0.getTime(), () => 0.8) });
+    await desk.write("dial_state", null, { namespace: "demo", steps: [] });
+    s.tick(2_000);
+    await s.courier.pollDesk();
+    expect(s.ops.dialState("demo")).toEqual({ namespace: "demo", steps: [] });
+    const mark = ledger().recent(1)[0]?.id ?? 0;
+    const r = await s.post("/api/scan", { cap: TEST_CAPABILITY, pin: TEST_PIN, drill: true });
+    await s.runtime.pending();
+    const id = r.incident_id as string;
+    const rows = ledger().recent(200, "access").filter((row) => row.id > mark).reverse().map((row) => row.data as { family?: { incident_id: string; caller: string; phase: string } }).filter((d) => d.family?.incident_id === id);
+    expect(rows.map((d) => `${d.family!.phase}:${d.family!.caller}`).sort()).toEqual(["before:desk", "before:door"]);
+    for (const row of ledger().recent(200, "access")) expect(validateLedgerData("access", row.data)).toEqual([]);
+    expect(ofType(s.events, "access").map((e) => e.audience)).toEqual([`incident:${id}`, `incident:${id}`]);
   });
 });
