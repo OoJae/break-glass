@@ -40,10 +40,10 @@ afterEach(async () => {
 
 const demoSeed = (): FakeBoxSeed => JSON.parse(readFileSync(join(import.meta.dir, "..", "demo", "binder.seed.json"), "utf8")) as FakeBoxSeed;
 
-/** A shelf whose model is a stub: ready at once, or off. */
-function stubShelf(model: GlassModel | null): (o: ShelfOptions) => Shelf {
+/** A shelf whose model is a stub: ready at once (or, with `from`, starting in that state), or off. */
+function stubShelf(model: GlassModel | null, from?: ModelState, received?: unknown[]): (o: ShelfOptions) => Shelf {
   return (o) => {
-    let state: ModelState = model ? "ready" : "off";
+    let state: ModelState = from ?? (model ? "ready" : "off");
     const set = (s: ModelState) => {
       state = s;
       o.onChange?.(s);
@@ -56,7 +56,10 @@ function stubShelf(model: GlassModel | null): (o: ShelfOptions) => Shelf {
         return state === "ready" ? model : null;
       },
       pull: async () => set("loading"),
-      receive: async () => set("loading"),
+      receive: async (r) => {
+        received?.push(r);
+        set("loading");
+      },
       warm: async () => set(model ? "ready" : "failed"),
       stop: async () => {},
     };
@@ -71,7 +74,7 @@ interface Rig {
   /** Write a glass_in record the way the door does (airlock-io). */
   send<K extends KindOf<"glass_in">>(kind: K, body: BodiesByDirection["glass_in"][K]): Promise<void>;
 }
-async function rig(box: BoxPort, opts: { incident?: IncidentFile; model?: GlassModel | null; binderPollMs?: number } = {}): Promise<Rig> {
+async function rig(box: BoxPort, opts: { incident?: IncidentFile; model?: GlassModel | null; binderPollMs?: number; shelf?: (o: ShelfOptions) => Shelf } = {}): Promise<Rig> {
   const shm = mkdtempSync(join(tmpdir(), "glass-loop-shm-"));
   mkdirSync(join(shm, "in"), { recursive: true });
   const incident = opts.incident ?? loadIncident();
@@ -89,7 +92,7 @@ async function rig(box: BoxPort, opts: { incident?: IncidentFile; model?: GlassM
     binderPollMs: opts.binderPollMs ?? 60_000,
     hold: () => ({ release: async () => void hold.released++ }),
     ledger: new Ledger(join(mkdtempSync(join(tmpdir(), "glass-loop-ledger-")), "ledger.db")),
-    shelf: stubShelf(opts.model ?? null),
+    shelf: opts.shelf ?? stubShelf(opts.model ?? null),
   });
   handles.push(glass);
   return {
@@ -211,6 +214,35 @@ describe("model_proposal: a prose-only change with the model ready", () => {
       expect(rosters(r.shm).map((b) => b.source)).toEqual(["initial"]);
     }
   });
+});
+
+describe("the shelf from the loop, and I-18 with a model that is actually ready", () => {
+  test("push: shelf_ready in in/ reaches the shelf; the status then says model ready, with its timing", async () => {
+    const received: unknown[] = [];
+    const box = memoryBox(loadSeed(), () => new Date(OPENED + 5_000));
+    const r = await rig(box, { incident: { ...loadIncident(), shelf: { ...loadIncident().shelf, backend: "push" } }, shelf: stubShelf(stubModel().model, "waiting", received) });
+    await ready(r.shm);
+    expect(statuses(r.shm)[0]).toMatchObject({ phase: "er_sheet", model: "waiting" });
+    const manifest = { backend: "push" as const, model_id: "qwen3:4b-instruct" as const, embed_model: null, files: [{ path: "runtime/bin/ollama", sha256: "0".repeat(64), bytes: 1, chunks: 1, mode: "0755" as const }] };
+    await r.send("shelf_ready", manifest);
+    const st = await until(() => statuses(r.shm).find((s) => s.model === "ready"), 8_000);
+    expect(st).toMatchObject({ phase: "steady", model: "ready", model_id: "qwen3:4b-instruct" });
+    expect(st.timings_ms.model_ready).not.toBeNull();
+    expect(received).toEqual([manifest]);
+  }, 12_000);
+
+  test("the sheet in Box is the same when the model is ready before it is rendered (registry-phase) as with the shelf off", async () => {
+    const off = memoryBox(loadSeed(), () => new Date(OPENED + 5_000));
+    const on = memoryBox(loadSeed(), () => new Date(OPENED + 5_000));
+    const a = await rig(off);
+    const b = await rig(on, { incident: { ...loadIncident(), shelf: { ...loadIncident().shelf, backend: "registry-phase" } }, shelf: stubShelf(stubModel().model, "waiting") });
+    await ready(a.shm);
+    // In registry-phase the er_sheet status waits its 2.1 s behind the self_check status that told the door to lock.
+    const sheet = await until(() => statuses(b.shm).find((s) => s.phase === "er_sheet"), 6_000);
+    expect(statuses(b.shm)[0]).toMatchObject({ phase: "self_check", model: "loading" });
+    expect(sheet).toMatchObject({ model: "ready" });
+    expect(on.versionsOf("Incidents/920001/er-sheet.md")).toEqual(off.versionsOf("Incidents/920001/er-sheet.md"));
+  }, 12_000);
 });
 
 describe("the timeline: one Box file per event", () => {

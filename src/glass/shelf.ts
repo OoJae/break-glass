@@ -60,6 +60,8 @@ export interface ShelfOptions {
   root: string;
   /** Called on every state change (the glass reports it in its status). */
   onChange?: (state: ModelState) => void;
+  /** The registry-phase runtime archive (default OLLAMA_RELEASE). */
+  release?: { url: string; sha256: string };
   deps?: Partial<ShelfDeps>;
 }
 
@@ -95,7 +97,7 @@ export function createShelf(opts: ShelfOptions): Shelf {
       if (opts.backend !== "registry-phase" || state !== "waiting") return;
       try {
         set("receiving");
-        const bin = await fetchRuntime(deps.fetch, join(dirs.ollama, "runtime"));
+        const bin = await fetchRuntime(deps.fetch, join(dirs.ollama, "runtime"), opts.release);
         await serve(bin);
         set("receiving");
         await pullModel(deps.fetch, opts.modelId, () => set("verifying"));
