@@ -175,18 +175,25 @@ export function createRuntime(ctx: DoorContext, input: RuntimeInput): Runtime {
       }
     },
     async onDesk(env, incident, decisions: DecisionRecord[]) {
+      if (env.kind === "logistics_answer") {
+        ops.putAnswer(env.body);
+        ctx.emit("logistics", { answer: env.body }, incident ? audienceFor(incident.mode, incident.incident_id) : "public");
+        return;
+      }
+      if (env.kind === "deck") return ops.putDeck(env.body);
       if (env.kind !== "decisions" || !incident) return;
       const audience = audienceFor(incident.mode, incident.incident_id);
       for (const d of decisions) {
         ctx.emit("decision", { incident_id: incident.incident_id, decision: d }, audience);
         if (d.decision === "skip" || !d.template_id) continue;
+        const links = d.query_id ? { query_id: d.query_id } : {};
         if (d.decision === "auto") {
-          await Promise.allSettled(d.to.map((role) => pages.send(incident, role, d.template_id!, d.slots)));
+          await Promise.allSettled(d.to.map((role) => pages.send(incident, role, d.template_id!, d.slots, links)));
           await timeline(incident, "decision_auto", { step: d.step });
           continue;
         }
         const to = d.to[0]!;
-        const pageId = await pages.send(incident, to, d.template_id, d.slots, { decision_id: d.decision_id });
+        const pageId = await pages.send(incident, to, d.template_id, d.slots, { ...links, decision_id: d.decision_id });
         if (d.on_yes) ops.putAsk({ decision_id: d.decision_id, incident_id: incident.incident_id, step: d.step, to_role: to, page_id: pageId, verdict: null, decision: d });
         await timeline(incident, "ask_sent", { role: to, step: d.step });
       }

@@ -2,7 +2,7 @@
  * ops.db: the door's own state on bun:sqlite (BUILD_SPEC §1, §3.2). It holds what the door must not forget across a
  * restart: incidents and their states, the last incident id of each kind, PIN failures and locks, the courier's
  * cursors, glass_out counts for the covert-channel caps, page-id counters, the ASKs sent and their verdicts, the
- * adopted on-call order of each incident, and its latest needs (for allow_auto).
+ * adopted on-call order of each incident, its latest needs (for allow_auto), the desk's logistics answers and decks.
  *
  * It never holds a question, a page's text, a token or anything from the binder (I-8). Family-scoped facts (who is
  * on call) are role ids only.
@@ -10,7 +10,7 @@
 import { Database } from "bun:sqlite";
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
-import type { Cursor, DecisionRecord, IncidentMode, IncidentState, NeedsBody, RoleId, Situation, StepId } from "../shared/contracts.ts";
+import type { Cursor, DeckBody, DecisionRecord, IncidentMode, IncidentState, LogisticsAnswer, NeedsBody, RoleId, Situation, StepId } from "../shared/contracts.ts";
 import type { PinStore } from "./auth.ts";
 
 export interface IncidentRow {
@@ -62,6 +62,12 @@ export interface Ops extends PinStore {
   acceptGlassOut(incidentId: string, kind: string, atMs: number): void;
   needs(incidentId: string): NeedsBody | null;
   putNeeds(incidentId: string, needs: NeedsBody): void;
+  /** The desk's logistics answers (display grade: shown on the drill page and the info card only). */
+  answer(queryId: string): LogisticsAnswer | null;
+  putAnswer(answer: LogisticsAnswer): void;
+  /** Label decks from the desk (served blind: GET /api/decks/:id drops p). */
+  deck(deckId: string): DeckBody | null;
+  putDeck(deck: DeckBody): void;
   /** Next page id: p-<incident>-NNN, or p-sys-NNN for pages outside an incident. */
   nextPageId(incidentId: string | null): string;
   /** Next id in a per-incident sequence (decisions d-<id>-NNN, logistics queries l-<id>-NNN). */
@@ -90,6 +96,8 @@ CREATE TABLE IF NOT EXISTS asks (decision_id TEXT PRIMARY KEY, incident_id TEXT 
   page_id TEXT NOT NULL, verdict TEXT, decision TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS rosters (incident_id TEXT PRIMARY KEY, on_call TEXT NOT NULL, plan_version INTEGER NOT NULL, pending TEXT);
 CREATE TABLE IF NOT EXISTS needs (incident_id TEXT PRIMARY KEY, body TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS answers (query_id TEXT PRIMARY KEY, body TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS decks (deck_id TEXT PRIMARY KEY, body TEXT NOT NULL);
 `;
 
 const INCIDENT_COLS = ["mode", "family_id", "situation", "state", "opened_at", "resolved_at", "glass", "max_age_s", "t_er_sheet_ms"] as const;
@@ -164,6 +172,16 @@ export function openOps(path: string): Ops {
       return r ? (JSON.parse(r.body) as NeedsBody) : null;
     },
     putNeeds: (incidentId, needs) => void run("INSERT INTO needs (incident_id, body) VALUES (?, ?) ON CONFLICT(incident_id) DO UPDATE SET body = excluded.body", incidentId, JSON.stringify(needs)),
+    answer(queryId) {
+      const r = one<{ body: string }>("SELECT body FROM answers WHERE query_id = ?", queryId);
+      return r ? (JSON.parse(r.body) as LogisticsAnswer) : null;
+    },
+    putAnswer: (a) => void run("INSERT INTO answers (query_id, body) VALUES (?, ?) ON CONFLICT(query_id) DO UPDATE SET body = excluded.body", a.query_id, JSON.stringify(a)),
+    deck(deckId) {
+      const r = one<{ body: string }>("SELECT body FROM decks WHERE deck_id = ?", deckId);
+      return r ? (JSON.parse(r.body) as DeckBody) : null;
+    },
+    putDeck: (d) => void run("INSERT INTO decks (deck_id, body) VALUES (?, ?) ON CONFLICT(deck_id) DO UPDATE SET body = excluded.body", d.deck_id, JSON.stringify(d)),
     nextPageId: (incidentId) => `p-${incidentId ?? "sys"}-${String(bump(`page:${incidentId ?? "sys"}`)).padStart(3, "0")}`,
     nextSeq: (scope) => bump(scope),
     putAsk: (a) =>

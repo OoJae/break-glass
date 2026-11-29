@@ -18,9 +18,9 @@ import { openIncident, transition } from "../src/door/incidents.ts";
 import { openOps, type IncidentRow } from "../src/door/opslog.ts";
 import { createPager } from "../src/door/pager/index.ts";
 import { createTokens } from "../src/door/tokens.ts";
-import { createOutbox, memFs } from "../src/shared/airlock-io.ts";
+import { createInbox, createOutbox, memFs } from "../src/shared/airlock-io.ts";
 import { validate } from "../src/core/schema.ts";
-import { API_SCHEMAS, DEV_PRESET, PATHS, type DecisionRecord, type UiAudience } from "../src/shared/contracts.ts";
+import { API_SCHEMAS, DEV_PRESET, PATHS, type DecisionRecord, type JevState, type UiAudience } from "../src/shared/contracts.ts";
 import { TEST_CAPABILITY, TEST_PIN, demoFamily, testFamily } from "./fixtures/door/families.ts";
 import { fakeFleet } from "./fixtures/door/fake-fleet.ts";
 
@@ -328,5 +328,50 @@ describe("proof and metrics", () => {
     expect(validate(API_SCHEMAS.ProofResult, (proof?.payload as { result: unknown }).result)).toEqual([]);
     expect(s.fake.calls.filter((c) => c.op === "exec").map((c) => c.sprite)).toEqual([glass]);
     expect((await s.call("GET", "/api/metrics"))?.status).toBe(404);
+  });
+});
+
+describe("logistics, info cards and blind label decks", () => {
+  const answer = (query_id: string) => ({
+    query_id,
+    need: "pharmacy_24h" as const,
+    place: "hosp_02",
+    source: "memory" as const,
+    latency_ms: 490,
+    cost_usd: 0,
+    answer: { name: "Walgreens (synthetic)", address: null, open_now: true, hours_today: "24 hours", distance_km: 0.6, source_url: "https://example.com/x", run_id: null, dataset_id: null, fetched_at: "2026-11-29T07:00:00Z", valid_to: null },
+    actor: null,
+    recipe: null,
+    kind: "places" as const,
+    candidates: [],
+  });
+
+  test("a logistics query goes to the desk (one live run per 10 min); its info card opens only with its info token", async () => {
+    const s = setup();
+    const q = await s.call("POST", "/api/logistics", { token: null, need: "pharmacy_24h", place: "hosp_02", live: true });
+    expect(q?.body).toEqual({ query_id: "l-0000-001" });
+    expect((await s.call("POST", "/api/logistics", { token: null, need: "parking", place: "hosp_02", live: true }))?.body).toMatchObject({ error: "rate_limited" });
+    expect((await s.call("POST", "/api/logistics", { token: null, need: "parking", place: "pharm_01", live: false }))?.status).toBe(400);
+    const { items } = await createInbox({ fs: s.deskFs, dir: PATHS.desk.in, direction: "desk_in" }).poll();
+    expect(items.map((i) => [i.kind, i.result.ok ? i.result.value.incident_id : "bad"])).toEqual([["logistics_query", null]]);
+    s.ops.putAnswer(answer("l-0000-001"));
+    const info = s.tokens.issue("info", { i: "0000", q: "l-0000-001" });
+    const card = await s.call("GET", `/api/info/${info}`);
+    expect(validate(API_SCHEMAS.LogisticsAnswer, card?.body)).toEqual([]);
+    expect((await s.call("GET", `/api/info/${s.tokens.issue("incident", { i: "0000" })}`))?.status).toBe(403);
+  });
+
+  test("a deck is served without p to its labeler; labels go to desk_in.labels", async () => {
+    const s = setup();
+    const state: JevState = { situation: "er_visit", local_time: "02:07", weekday: "Sun", on_call: ["child_b"], notify: ["aunt"], place: "hosp_02", needs: { pet_care_by: null, school_pickup_by: null, overnight_bag: false, pharmacy_tonight: false, parking: false, hotel_for: null } };
+    s.ops.putDeck({ deck_id: "deck-01", purpose: "graduation", items: [{ item_id: "i-01-001", step: "notify_relative", p: 0.91, source: "tabletop", state }] });
+    const token = s.tokens.issue("label", { k: "deck-01", r: "child_a" });
+    const view = await s.call("GET", `/api/decks/deck-01?token=${token}`);
+    expect(validate(API_SCHEMAS.DeckView, view?.body)).toEqual([]);
+    expect(JSON.stringify(view?.body)).not.toContain('"p"');
+    expect((await s.call("GET", `/api/decks/deck-02?token=${token}`))?.status).toBe(404);
+    expect((await s.call("POST", "/api/labels", { token, deck_id: "deck-01", labels: [{ item_id: "i-01-001", label: "yes" }] }))?.status).toBe(200);
+    const { items } = await createInbox({ fs: s.deskFs, dir: PATHS.desk.in, direction: "desk_in" }).poll();
+    expect(items.map((i) => [i.kind, i.result.ok ? i.result.value.body : null])).toEqual([["labels", { deck_id: "deck-01", by: "child_a", labels: [{ item_id: "i-01-001", label: "yes" }] }]]);
   });
 });

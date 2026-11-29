@@ -55,6 +55,8 @@ export const MAX_BODY_BYTES = 64 * 1024;
 export const MAX_QUESTIONS = 10;
 /** One demo per client per this long (BUILD_SPEC §3.7). */
 export const DEMO_PER_IP_MS = 5 * 60_000;
+/** Live Apify runs: one per this long, across the door (BUILD_SPEC §3.7). */
+export const LIVE_LOGISTICS_MS = 10 * 60_000;
 
 /**
  * The client a request came from, for the demo rate limit: the last X-Forwarded-For entry (the nearest proxy's,
@@ -136,6 +138,10 @@ export function createPageSender(ctx: Pick<DoorContext, "cfg" | "ops" | "familie
     const action: LinkAction = incident.mode === "demo" ? "demo" : "incident";
     if (t.includes("{incident_url}")) urls.incident_url = `${base}/drill#t=${ctx.tokens.issue(action, { i })}`;
     if (t.includes("{sheet_url}")) urls.sheet_url = link.sheet_url ?? `${base}/drill#t=${ctx.tokens.issue(action, { i })}`;
+    if (t.includes("{info_url}")) {
+      if (!link.query_id) throw new Error(`${template} needs the logistics query id for its info link`);
+      urls.info_url = `${base}/i/${ctx.tokens.issue("info", { i, q: link.query_id })}`;
+    }
     const text = renderPage(template, slots, { ...renderContextOf(family, incident.mode, i), urls });
     const drill = MODE_RULES[incident.mode].drill;
     const priority = !drill && PAGE_TEMPLATES[template].priority === "emergency" ? 2 : 0;
@@ -196,7 +202,8 @@ export function createDoorApi(ctx: DoorContext) {
     if (!ctx.ops.answerAsk(decisionId, verdict)) return fail(409, "busy");
     if (verdict === "yes" && ask.decision.on_yes) {
       const y = ask.decision.on_yes;
-      await Promise.allSettled(y.to.map((role) => pages.send(incident, role, y.template_id, y.slots)));
+      const links = ask.decision.query_id ? { query_id: ask.decision.query_id } : {};
+      await Promise.allSettled(y.to.map((role) => pages.send(incident, role, y.template_id, y.slots, links)));
     }
     const body: BodiesByDirection["desk_in"]["verdict"] = { decision_id: ask.decision_id, step: ask.step, verdict, by, latency_s: 0 };
     await ctx.courier.writeDesk("verdict", incident.incident_id, body);
@@ -209,6 +216,12 @@ export function createDoorApi(ctx: DoorContext) {
     const row = ctx.ops.incident(id);
     if (!row || !isLive(row)) return fail(409, "busy");
     return { row, p };
+  };
+
+  /** The incident a session token names (or "" when it names none), for routes whose path has no id. */
+  const tokenIncident = (token: unknown): string => {
+    const r = ctx.tokens.check(token, ["incident", "demo"]);
+    return r.ok ? (r.payload.i ?? "") : "";
   };
 
   const viewerOf = (url: URL): UiViewer => {
@@ -368,6 +381,54 @@ export function createDoorApi(ctx: DoorContext) {
         ctx.emit("banner", { text: `proof ${body.check} could not run`, level: "warn" }, audience);
       });
     return json(202, { ok: true });
+  });
+
+  let lastLiveMs = Number.NEGATIVE_INFINITY;
+  on("POST", /^\/api\/logistics$/, async (req) => {
+    const body = await bodyOf<{ token: string | null; need: BodiesByDirection["desk_in"]["logistics_query"]["need"]; place: string; live: boolean }>(req, "LogisticsRequest");
+    if (body instanceof Response) return body;
+    let incident: IncidentRow | null = null;
+    if (body.token !== null) {
+      const s = sessionIncident(body.token, tokenIncident(body.token));
+      if (s instanceof Response) return s;
+      incident = s.row;
+    }
+    const family = incident ? familyFor(ctx.families, incident.mode)! : ctx.families.demo;
+    if (!family.places.some((p) => p.id === body.place)) return fail(400, "bad_request", { issues: [`${body.place} is not one of the family's places`] });
+    const t = ctx.now().getTime();
+    if (body.live && t - lastLiveMs < LIVE_LOGISTICS_MS) return fail(429, "rate_limited", { retry_after_s: Math.ceil((LIVE_LOGISTICS_MS - (t - lastLiveMs)) / 1000) });
+    if (body.live) lastLiveMs = t;
+    const scope = incident?.incident_id ?? "0000";
+    const n = ctx.ops.nextSeq(`logistics:${scope}`);
+    if (n > 999) return fail(429, "rate_limited", { retry_after_s: 0 });
+    const query_id = `l-${scope}-${String(n).padStart(3, "0")}`;
+    await ctx.courier.writeDesk("logistics_query", incident?.incident_id ?? null, { query_id, need: body.need, place: body.place, live_ok: body.live });
+    return json(200, { query_id });
+  });
+
+  on("GET", /^\/api\/info\/([^/]+)$/, async (_req, _url, [token]) => {
+    const p = tokenFor(token, ["info"]);
+    if (p instanceof Response) return p;
+    const answer = ctx.ops.answer(p.q!);
+    return answer ? json(200, answer) : fail(404, "not_found");
+  });
+
+  on("GET", /^\/api\/decks\/(deck-[0-9]{2})$/, async (_req, url, [deckId]) => {
+    const p = tokenFor(url.searchParams.get("token"), ["label"]);
+    if (p instanceof Response) return p;
+    const deck = p.k === deckId ? ctx.ops.deck(deckId!) : null;
+    if (!deck) return fail(404, "not_found");
+    return json(200, { deck_id: deck.deck_id, purpose: deck.purpose, items: deck.items.map((i) => ({ item_id: i.item_id, step: i.step, state: i.state })) });
+  });
+
+  on("POST", /^\/api\/labels$/, async (req) => {
+    const body = await bodyOf<{ token: string; deck_id: string; labels: BodiesByDirection["desk_in"]["labels"]["labels"] }>(req, "LabelsRequest");
+    if (body instanceof Response) return body;
+    const p = tokenFor(body.token, ["label"]);
+    if (p instanceof Response) return p;
+    if (p.k !== body.deck_id || !ctx.ops.deck(body.deck_id)) return fail(404, "not_found");
+    await ctx.courier.writeDesk("labels", null, { deck_id: body.deck_id, by: p.r, labels: body.labels });
+    return json(200, { ok: true });
   });
 
   on("GET", /^\/api\/metrics$/, async () => {
