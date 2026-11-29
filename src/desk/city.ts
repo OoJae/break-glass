@@ -1,0 +1,224 @@
+/**
+ * City memory (docs/facts/spike-city.md): validated public business records near the family's hospital, in two
+ * Pinecone indexes over the same records, bg-city-dense (llama-text-embed-v2) and bg-city-sparse
+ * (pinecone-sparse-english-v0), in the session's namespace ("demo" or "fam-<id>"; never the spike's "spike-*").
+ *
+ * A lookup searches both indexes in parallel, fuses them with reciprocal rank fusion, and calls the standalone /rerank
+ * only when the two top hits disagree (3/20 queries in the spike; RRF kept dense's answer every time). Open-now is
+ * computed here from hours_struct in the place's time zone; unknown hours stay unknown.
+ *
+ * What hybrid buys is margin, not accuracy (the spike's 20/20 tie): each lookup records the runner-up/winner score ratio
+ * of both lists in the ledger (spike medians on same-brand store numbers: dense 0.967, sparse 0.718).
+ */
+import { ledger } from "../core/ledger.ts";
+import { rerank as pineconeRerank, search as pineconeSearch, type MetadataFilter, type MetadataValue, type SearchQuery, type SearchResult } from "../partners/pinecone.ts";
+import { PATTERNS, TEXT_PATTERNS, displayText, type LogisticsAnswer, type NeedKind, type Place } from "../shared/contracts.ts";
+import { hoursFromStruct, hoursToday, openAt, type Hours } from "./hours.ts";
+
+export const CITY_INDEX = { dense: "bg-city-dense", sparse: "bg-city-sparse" } as const;
+export const RRF_K = 60;
+export const TOP_K = 10;
+export const RERANK_MODEL = "bge-reranker-v2-m3";
+/** A record further than this from the family's place is not an answer (the spike's run returned one 2.2 km away). */
+export const MAX_DISTANCE_M = 2_000;
+
+/** Place needs city memory can answer, with the record kind and the search text. Other needs answer "none" here. */
+export const PLACE_NEEDS: Readonly<Partial<Record<NeedKind, { kind: string; query: string }>>> = {
+  pharmacy_24h: { kind: "pharmacy", query: "24 hour pharmacy with a pharmacist on duty tonight" },
+  parking: { kind: "parking", query: "parking garage open all night near the hospital" },
+  hotel_near: { kind: "hotel", query: "hotel within walking distance of the hospital" },
+  pet_boarding: { kind: "pet_boarding", query: "overnight pet boarding with late drop-off" },
+  urgent_care: { kind: "urgent_care", query: "urgent care open late tonight" },
+};
+/** Needs answered from the hospital's own pages (the web reader); everything else is a place. */
+const PAGE_FACT_NEEDS: ReadonlySet<NeedKind> = new Set(["visiting_hours", "cafeteria_hours", "er_wait"]);
+
+const FIELDS = ["text", "name", "address", "lat", "lng", "distance_m", "hours_struct", "pharmacy_hours_struct", "source_url", "run_id", "dataset_id", "fetched_at", "valid_to", "actor_id", "closed_flag"];
+const NAMESPACE_RE = new RegExp(PATTERNS.namespace);
+const HTTPS_RE = new RegExp(TEXT_PATTERNS.https);
+const APIFY_ID_RE = new RegExp(TEXT_PATTERNS.apifyId);
+const ACTOR_RE = new RegExp(TEXT_PATTERNS.actorName);
+const ISO_RE = new RegExp(PATTERNS.isoUtc);
+
+/**
+ * Reciprocal rank fusion: score(id) = Σ over lists of 1 / (k + rank), rank from 1. Ties go to the better best rank,
+ * then to the better rank in the first list (dense), then to the id.
+ */
+export function rrf(lists: ReadonlyArray<readonly string[]>, k = RRF_K): Array<{ id: string; score: number }> {
+  const acc = new Map<string, { id: string; score: number; ranks: number[] }>();
+  lists.forEach((list, li) =>
+    list.forEach((id, i) => {
+      const r = acc.get(id) ?? { id, score: 0, ranks: lists.map(() => Number.POSITIVE_INFINITY) };
+      if (r.ranks[li] !== Number.POSITIVE_INFINITY) return; // a list names each id once
+      r.score += 1 / (k + i + 1);
+      r.ranks[li] = i + 1;
+      acc.set(id, r);
+    }),
+  );
+  const best = (r: { ranks: number[] }) => Math.min(...r.ranks);
+  return [...acc.values()]
+    .sort((a, b) => b.score - a.score || best(a) - best(b) || a.ranks[0]! - b.ranks[0]! || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+    .map(({ id, score }) => ({ id, score }));
+}
+
+/** The two indexes and the reranker. Live: pineconeCity(); tests pass a fake. */
+export interface CityIndex {
+  search(index: string, namespace: string, q: SearchQuery): Promise<SearchResult>;
+  /** Indices of `documents`, most relevant first, and the rerank units spent. */
+  rerank(query: string, documents: readonly string[]): Promise<{ order: number[]; units: number }>;
+}
+
+export function pineconeCity(actor = "desk"): CityIndex {
+  return {
+    search: (index, namespace, q) => pineconeSearch(index, namespace, q, { actor }),
+    async rerank(query, documents) {
+      const r = await pineconeRerank(query, [...documents], { model: RERANK_MODEL, actor });
+      return { order: r.results.map((x) => x.index), units: r.rerankUnits };
+    },
+  };
+}
+
+export interface MemoryQuery {
+  query_id: string;
+  need: NeedKind;
+  place: Place;
+  namespace: string;
+  now: Date;
+  /** Rerank units this lookup may spend (0 = never rerank). */
+  rerankBudget: number;
+}
+export interface MemoryResult {
+  answer: LogisticsAnswer;
+  searches: number;
+  rerank_units: number;
+}
+
+/** Look one need up in city memory and build the logistics_answer (source "memory", or "none" with no answer). */
+export async function lookupMemory(index: CityIndex, q: MemoryQuery): Promise<MemoryResult> {
+  if (!NAMESPACE_RE.test(q.namespace)) throw new RangeError(`city namespace "${q.namespace}" is not demo or fam-<id>`);
+  const t0 = performance.now();
+  const spec = PLACE_NEEDS[q.need];
+  if (!spec) return { answer: answerOf(q, null, null, t0), searches: 0, rerank_units: 0 };
+  const filter: MetadataFilter = { $and: [{ kind: { $eq: spec.kind } }, { synthetic: { $eq: false } }, { valid_to_ts: { $gte: Math.floor(q.now.getTime() / 1000) } }] };
+  const search: SearchQuery = { text: spec.query, topK: TOP_K, filter, fields: FIELDS };
+  const [dense, sparse] = await Promise.all([index.search(CITY_INDEX.dense, q.namespace, search), index.search(CITY_INDEX.sparse, q.namespace, search)]);
+  const fields = new Map<string, Readonly<Record<string, MetadataValue>>>();
+  for (const h of [...sparse.hits, ...dense.hits]) fields.set(h.id, h.fields);
+  let fused = rrf([dense.hits.map((h) => h.id), sparse.hits.map((h) => h.id)]).map((r) => r.id);
+  const disagree = dense.hits.length > 0 && sparse.hits.length > 0 && dense.hits[0]!.id !== sparse.hits[0]!.id;
+  let units = 0;
+  if (disagree && q.rerankBudget > 0) {
+    const docs = fused.map((id) => String(fields.get(id)?.text ?? ""));
+    const r = await index.rerank(spec.query, docs);
+    units = r.units;
+    fused = r.order.map((i) => fused[i]!).filter(Boolean);
+  }
+  const best = pick(fused.map((id) => candidate(id, fields.get(id) ?? {}, q)).filter((c): c is Candidate => c !== null));
+  const result = { answer: answerOf(q, best, best ? actorOf(best.f) : null, t0), searches: 2, rerank_units: units };
+  ledger().record({
+    kind: "memory",
+    actor: "desk",
+    provider: "pinecone",
+    endpoint: "city lookup",
+    ms: result.answer.latency_ms,
+    summary: `city ${q.need} in ${q.namespace}: ${dense.hits.length}+${sparse.hits.length} hits, ${disagree ? (units ? "disagreed → reranked" : "disagreed") : "agreed"} → ${best ? "answer" : "none"}`,
+    data: { query_id: q.query_id, need: q.need, namespace: q.namespace, hits: { dense: dense.hits.length, sparse: sparse.hits.length }, disagree, rerank_units: units, margin: { dense: margin(dense), sparse: margin(sparse) }, answer_id: best?.id ?? null },
+  });
+  return result;
+}
+
+/** Runner-up / winner score in one list (1.0 is a tie); null with fewer than two hits. */
+export function margin(r: Pick<SearchResult, "hits">): number | null {
+  const [a, b] = r.hits;
+  return a && b && a.score > 0 ? Math.round((b.score / a.score) * 1000) / 1000 : null;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Candidates
+// ---------------------------------------------------------------------------------------------
+
+interface Candidate {
+  id: string;
+  f: Readonly<Record<string, MetadataValue>>;
+  fetchedAt: string;
+  open: boolean | null;
+  hours: Hours | null;
+  distanceKm: number | null;
+}
+
+/**
+ * A record becomes a candidate only if it is usable as typed display data: a name, an https source, a fetch time, not
+ * flagged closed, and within MAX_DISTANCE_M of the place when both have coordinates. For a pharmacy, the counter's hours win.
+ */
+function candidate(id: string, f: Readonly<Record<string, MetadataValue>>, q: MemoryQuery): Candidate | null {
+  const fetchedAt = iso(f.fetched_at);
+  if (typeof f.name !== "string" || !f.name.trim() || typeof f.source_url !== "string" || !HTTPS_RE.test(f.source_url) || !fetchedAt || f.closed_flag === true) return null;
+  const distanceKm = distanceKmOf(f, q.place);
+  if (distanceKm !== null && distanceKm * 1000 > MAX_DISTANCE_M) return null;
+  const counter = q.need === "pharmacy_24h" && typeof f.pharmacy_hours_struct === "string" ? hoursFromStruct(f.pharmacy_hours_struct) : null;
+  const hours = counter ?? (typeof f.hours_struct === "string" ? hoursFromStruct(f.hours_struct) : null);
+  return { id, f, fetchedAt, open: hours ? openAt(hours, q.now) : null, hours, distanceKm };
+}
+
+/** Open now first, then unknown, then closed; fused order within each. */
+function pick(cs: readonly Candidate[]): Candidate | null {
+  return cs.find((c) => c.open === true) ?? cs.find((c) => c.open === null) ?? cs[0] ?? null;
+}
+
+function distanceKmOf(f: Readonly<Record<string, MetadataValue>>, place: Place): number | null {
+  if (typeof f.lat === "number" && typeof f.lng === "number" && place.lat !== null && place.lon !== null) return Math.round(haversineM(place.lat, place.lon, f.lat, f.lng) / 10) / 100;
+  return typeof f.distance_m === "number" && f.distance_m >= 0 ? Math.round(f.distance_m / 10) / 100 : null;
+}
+
+export function haversineM(aLat: number, aLng: number, bLat: number, bLng: number): number {
+  const rad = (d: number) => (d * Math.PI) / 180;
+  const s = Math.sin(rad(bLat - aLat) / 2) ** 2 + Math.cos(rad(aLat)) * Math.cos(rad(bLat)) * Math.sin(rad(bLng - aLng) / 2) ** 2;
+  return 2 * 6_371_000 * Math.asin(Math.sqrt(s));
+}
+
+function actorOf(f: Readonly<Record<string, MetadataValue>>): string | null {
+  return typeof f.actor_id === "string" && ACTOR_RE.test(f.actor_id) && f.actor_id.length <= 129 ? f.actor_id : null;
+}
+
+function answerOf(q: MemoryQuery, c: Candidate | null, actor: string | null, t0: number): LogisticsAnswer {
+  return {
+    query_id: q.query_id,
+    need: q.need,
+    place: q.place.id,
+    kind: PAGE_FACT_NEEDS.has(q.need) ? "page_facts" : "places",
+    candidates: [],
+    source: c ? "memory" : "none",
+    latency_ms: Math.round(performance.now() - t0),
+    cost_usd: 0,
+    answer: c
+      ? {
+          name: displayText(String(c.f.name), 120),
+          address: typeof c.f.address === "string" && c.f.address.trim() ? displayText(c.f.address, 160) : null,
+          open_now: c.open,
+          hours_today: c.hours ? nullable(hoursToday(c.hours, q.now), 80) : null,
+          distance_km: c.distanceKm,
+          source_url: String(c.f.source_url),
+          run_id: apifyId(c.f.run_id),
+          dataset_id: apifyId(c.f.dataset_id),
+          fetched_at: c.fetchedAt,
+          valid_to: iso(c.f.valid_to),
+        }
+      : null,
+    actor: c ? actor : null,
+    recipe: null,
+  };
+}
+
+function nullable(s: string | null, max: number): string | null {
+  return s === null ? null : displayText(s, max);
+}
+function apifyId(x: MetadataValue | undefined): string | null {
+  return typeof x === "string" && APIFY_ID_RE.test(x) ? x : null;
+}
+function iso(x: MetadataValue | undefined): string | null {
+  if (typeof x !== "string") return null;
+  const t = Date.parse(x);
+  if (!Number.isFinite(t)) return null;
+  const s = new Date(t).toISOString();
+  return ISO_RE.test(s) ? s : null;
+}
