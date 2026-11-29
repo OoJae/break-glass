@@ -218,3 +218,85 @@ So the v2.1 `gateway_list` prints nothing on a glass today, as the architect pre
 `report --prod` copied bg-door's live ledger (`ledger.db`, `-wal`, `-shm`) through the fleet, folded the WAL into the
 copy (`PRAGMA journal_mode=DELETE`; a read-only open of a WAL copy with no `-shm` failed with "unable to open database
 file" in the offline test) and wrote 0 records: bg-door has had no incident yet. 13.7 s.
+
+# Integration fix round 1 (2026-11-29, 14:50–15:30 UTC)
+
+Measured by W5 from the laptop and on hg-dev. Nothing here is synthetic.
+
+## The open defects V5P2-1 to V5P2-10, checked against the code
+
+The 11:47 UTC commits (5c25f26, 78f90da, aa04506, 773bc4a, 5578517, 7855262) were re-read against each defect and its
+suggested fix. Run against a `git archive` of 3b239c0 (the commit before them), today's test files fail: cli.ops at
+the access assertion, and cli.prod, cli.opsprod, cli.shelf, cli.deploy and cli.door at import (the fixes added the
+exports those tests use).
+- V5P2-1: `init --prod` writes site/config.json to `--site <dir>` (default W4's `site/`); every init test passes a temp
+  dir and one checks that the repo's site/config.json is byte-identical. A W5 test run leaves `git status` unchanged.
+  The committed site/config.json still says "Demo Family (synthetic test fixture)": W4's file to restore.
+- V5P2-2, V5P2-3: soak takes slot A for one birth at a time, waits out the door's 429s unlocked, and releases only once
+  the incident's glasses read 404 (soak destroys a leftover itself; a glass not confirmed gone keeps the lock).
+- V5P2-4, V5P2-8: shelf build tries DOOR_EGRESS up to 3 times 2 s apart (else exit 3, door left stopped), closes a
+  window an earlier build left open first, treats a stop answered 409 as not running, and starts the door again
+  whatever fails after the stop.
+- V5P2-5: bgx-desk gets one fixed `bg-desk` definition that sources `app/desk.env`; `deploy desk --prod --jev
+  fixtures|live` (fixtures by default) changes the Jev backend with a redeploy. hg-dev keeps its definition.
+- V5P2-7: `access --every --incident` labels frames after the glass is gone "after".
+- V5P2-9: the fake Box seed is `REPO_ROOT/demo/binder.seed.json`.
+- V5P2-10: a rerun POSTs bgx-desk's privileges once, if they read back unset and no desk file or bg-desk service exists.
+
+Gaps found and fixed this round (each new test was run on the code before its fix, and failed there):
+- dc09bf8, shelf build: the door's status is read before its stop. The Fleet retries a stop whose first try stalls; if
+  that try applied, the retry gets 409, and the old code read "not running" and left a running door stopped after the
+  build. A stop that fails (both tries) now opens no window, and a door that ran is started again.
+- 27be3cf, soak: a list that stalls while soak waits for the glass to go is tried again until the deadline (it used to
+  keep the lock at the first stall), and a destroy that is not confirmed gets a second try. A POST /api/demo that throws
+  after it may have reached the door (anything but a refused connection) is followed up: a demo that the door's public
+  list shows opened in this hold, or else a dev-range demo glass alive now, is waited for and confirmed gone before the
+  lock goes back.
+- 00d910d, init --prod: the family files, `--jev` and `--city` are checked before any call. A bad flag used to fail
+  only in `deploy desk --prod`, after bgx-desk's create and its 60 s wait.
+- b2d6a24, soak: found live (below). A glass list that stalls while soak takes the slot is tried again after 2 s; if
+  it stalls again, the slot counts as busy and is tried again 30 s later, unlocked.
+
+## Live soak through a throwaway laptop door (Setup B, slot A, 15:09–15:22 UTC)
+
+The door ran from a `git archive` of 0ae8d0e (`BG_MODE=dev`, its own `BG_DOOR_HOME`, `BG_DESK=local:<dir>` so hg-dev's
+desk lease was not touched, port 18082, glass.js 138,711 B). The glasses were created through the laptop's
+`sprite api`, so no door-token birth was used.
+
+Run 1, `soak --births 2 --slot A` at 0ae8d0e:
+```
+birth 1/2: incident 800909: ok (resolved, glass gone)
+  the door answered 429 (rate_limited): waiting 250 s with slot A released
+soak: stopped: GET /v1/sprites: no answer within 3000 ms
+births 1, ok 1, confirm_404 rows 1, PIN → ER sheet p50 14.82 s, p95 14.82 s, glasses left: none, slot A held at most 0.8 min at a time
+```
+- Birth 1 held slot A 15:09:42–15:10:33. During the unlocked wait, W1 took the slot (15:12:06–15:13:11) and released it.
+- At 15:14:44 soak took the slot again, and its glass list stalled on both of the Fleet's tries. tryHold released the
+  lock (free at 15:14:50) and the error ended the soak before its POST. No glass was created. Fixed in b2d6a24.
+
+Run 2, the same command at b2d6a24 (only soak.ts changed; the same door process):
+```
+birth 1/2: incident 800916: ok (resolved, glass gone)
+  the door answered 429 (rate_limited): waiting 227 s with slot A released
+birth 2/2: incident 800921: ok (resolved, glass gone)
+births 2, ok 2, confirm_404 rows 2, PIN → ER sheet p50 11.95 s, p95 28.01 s, glasses left: none, slot A held at most 1.2 min at a time
+```
+- Holds, from a 0.5 s sampler of /tmp/bg-slots/A: 15:16:53.8–15:18:07 (birth 1), 15:18:07 (the 429, released at
+  once), 15:21:54.8–15:22:34 (birth 2). The lock was free during the 227 s wait.
+- The door's birth rows: 800916 create 797 ms, push 2,638 ms, ER sheet at 28,007 ms (the first glass status took
+  19.3 s: two fs_renames to the glass stalled, one at 15 s), confirm_404 at 70.7 s; 800921 create 657 ms, push
+  2,130 ms, ER sheet at 11,945 ms, confirm_404 at 36.6 s. 800909 (run 1): push 6,701 ms, ER sheet at 14,820 ms,
+  confirm_404 at 42.6 s.
+- The access rows of each incident are the ones the I-1 beat sees while Box is not connected: the door "before" and
+  "after" status 0 `laptop: not a Sprite`, the glass "during" status 404 `{"error":"no box connection configured for
+  this organization"}`.
+- `sprite list` at 15:24:07: bg-door, hg-dev. The slot was free and the door stopped.
+
+## Other checks this round
+
+- `./break-glass access --dev` at 15:07:42 UTC, 1.0 s wall: `door laptop status=0 laptop: not a Sprite` and
+  `desk hg-dev status=404 {"error":"no box connection configured for this organization"}`.
+- `bundle glass` at 0ae8d0e: 138,711 B, sha256 `1c8bba41…eeb1`, on the laptop (Bun 1.4.5) and on hg-dev (Bun 1.4.4).
+- hg-dev `~/dev-w5-i1-1` (a `git archive` of 0ae8d0e, no removal): `bun test test/cli test/proof test/contracts
+  test/airlock-io` 273 pass, 0 fail; `tsc -p tsconfig/w5.json` ok; `report --ledger-json …` 86 rows, 23 records, all
+  synthetic, `grep -q synthetic` ok.
