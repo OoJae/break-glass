@@ -42,11 +42,19 @@ export class PushoverRejectedError extends Error {
   }
 }
 
+/**
+ * How long one Pushover call may take. The gateway hop is 125-250 ms (MEASURED), but about 4% of Sprites calls stall
+ * 9-11.5 s, so 15 s lets a stalled call finish. A call that runs out counts as no answer (status 0) and is not retried:
+ * the message may have gone out, so only the pager's 60 s re-ring sends it again. core's default (110 s) would hold
+ * the door's tick loop for minutes.
+ */
+export const PUSHOVER_TIMEOUT_MS = 15_000;
+
 /** The default transport: the connector gateway, one attempt, no network retry. */
-export function gatewayPushover(): PushoverCall {
-  return async (path, opts) =>
-    (await call("pushover", path, { method: opts.method, json: opts.json, retries: 0, retryNetwork: false, actor: "door", label: `pushover ${opts.method} ${path.split("/").slice(0, 3).join("/")}` }))
-      .data;
+export function gatewayPushover(opts: { timeoutMs?: number } = {}): PushoverCall {
+  const timeoutMs = opts.timeoutMs ?? PUSHOVER_TIMEOUT_MS;
+  return async (path, o) =>
+    (await call("pushover", path, { method: o.method, json: o.json, retries: 0, retryNetwork: false, timeoutMs, actor: "door", label: `pushover ${o.method} ${path.split("/").slice(0, 3).join("/")}` })).data;
 }
 
 /** The Pushover message for a page. Priority 2 carries retry 60 and expire 1800; the ack link becomes the message URL. */
