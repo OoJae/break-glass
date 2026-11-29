@@ -79,6 +79,11 @@ Ten needs: 8 places (pharmacy, parking, hotel, urgent care, pet boarding, 24-hou
 laundromat) and 2 page facts (visiting hours, cafeteria hours). Scored by code: an arm is right when its Actor is
 feasible at our $0.10 cap and its schema fits the kind of need (for the sommelier, also one it has an input recipe for).
 
+**Corrected in integration fix round 1 (`docs/facts/w3-integ-fix1.md`):** the grade is a pick on M7_ANSWER_KEY that
+Apify will run at our cap, published as `m7.runnable_pick.*`. The sommelier's 10/10 below is by construction (it runs
+only recipe Actors, all on the key, and only feasible ones), so it is no evidence of choice; the outcome of its picks
+is `m7.needs_answered`. The 15:21 re-run and its JSON are in that file.
+
 | Arm | Right | What it picked |
 |---|---|---|
 | sommelier (need phrase + tool query, feasibility gate) | **10/10** | scraperlink/google-maps-scraper for every place; apify/website-content-crawler for both page facts |
