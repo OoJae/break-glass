@@ -2,7 +2,9 @@
 
 This is the answer to the form's last question ("Is there anything else you'd like the judges to know?"). Before
 pasting it, fill in the two lists marked ⟨fill⟩ from the filmed take's checker output (`scratch/beats/…json`) and
-from `docs/metrics/metrics.json`. Keep it under about 250 words.
+from `docs/metrics/metrics.json`. Keep it under about 250 words. If the take used Pushover while the README's I-27
+row still says "Not yet true of Pushover", add this line to the list: "Pushover call rows: until the pager scopes them,
+the door's Pushover calls for a family's incident are public ledger rows (counts and times, no names)."
 
 ---
 
@@ -17,13 +19,13 @@ one.
 Live in the filmed take: ⟨fill: the connectors it used live⟩. Simulated: ⟨fill, or "nothing"⟩, labeled on screen.
 
 What we do not claim:
-- A memory cap. The memory policy is accepted but not enforced.
-- Measured costs. They are estimates from each glass's cgroup `cpu.stat`.
-- One glass per binder. With one Box connection a demo glass can call Box too, so the Box account sees only Demo
-  Family while the public demo is open.
-- Setup B, if filmed: the door is a laptop using `sprite api`, and the desk is our development Sprite, with open
-  egress. It never sleeps.
-- The org owner can exec into any Sprite. A taken-over door could create a glass, but every glass pages the family.
+- A memory cap: the memory policy is accepted but not enforced.
+- Measured costs: they are estimates from each glass's `cpu.stat`.
+- One glass per binder: one Box connection serves demo glasses too, so the Box account sees only Demo Family.
+- Box versions: the free Box plans show only who saved a file last.
+- Setup B, if filmed: a laptop door, and our development Sprite as the desk, with open egress.
+- Safety from a taken-over door: it could create a glass with its token, nothing would page anyone, and the reaper
+  deletes it after 30 minutes at the earliest, or never. The org owner can exec into any Sprite.
 
-Every number in the video comes from `docs/metrics/metrics.json`, built from the door's ledger and the desk's records.
-`scripts/beats.ts` fails unless every filmed beat fired in one run.
+Every number in the video comes from `docs/metrics/metrics.json`, and `scripts/beats.ts` fails unless every filmed
+beat fired in one run.
