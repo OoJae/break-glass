@@ -9,13 +9,15 @@
  * bgx-desk needs the card (a 4th Sprite). With --card, and only if it does not exist yet: create it with the label
  * bg-desk, POST DESK_EGRESS and read it back, POST the privileges policy FIRST (before any desk file) and read it back,
  * wait at least 60 s (the POST restarts the Sprite and splits /dev/shm for about 40 s, D32), read the network policy
- * back again, then `deploy desk --prod`. An existing bgx-desk is checked the same way and never re-POSTed privileges.
+ * back again, then `deploy desk --prod`. An existing bgx-desk is checked the same way; its privileges are POSTed only if
+ * they read back unset on a desk with no desk file and no bg-desk service (an init that stopped right after the create).
  */
 import { existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   DESK_EGRESS,
   DESK_SPRITE,
+  DEV_DESK_SERVICE,
   DOOR_EGRESS,
   DOOR_SPRITE,
   ENV,
@@ -79,17 +81,45 @@ async function setNetwork(d: ProdDeps, name: string, rules: readonly NetworkRule
   return { what: "network", ok: networkPolicyMatches(back, rules), detail: `POSTed DESK_EGRESS; reads back as ${rulesText(back)}` };
 }
 
-/** Check an existing bgx-desk: its label, its egress (re-POSTed only if wrong: it applies live) and its privileges (never re-POSTed). */
+/** The one privileges POST on bgx-desk (§2.6, D32): read back, then at least 60 s before any desk write, then the egress again. */
+async function setDeskPrivileges(d: ProdDeps, when: string): Promise<Finding[]> {
+  await d.fleet.setPolicy(DESK_SPRITE, "privileges", PRIVILEGES);
+  const priv = await d.fleet.getPolicy(DESK_SPRITE, "privileges");
+  const out: Finding[] = [{ what: "privileges", ok: hasPrivileges(priv), detail: `POSTed ${when}, reads back as ${JSON.stringify(priv)}` }];
+  d.log(`  ${DESK_SPRITE}: waiting ${PRIVILEGES_SETTLE_MS / 1000} s after the privileges POST before any desk write (D32)`);
+  await d.sleep(PRIVILEGES_SETTLE_MS);
+  const again = await d.fleet.getPolicy(DESK_SPRITE, "network");
+  out.push({ what: "network after restart", ok: networkPolicyMatches(again, DESK_EGRESS), detail: `reads back as ${rulesText(again)}` });
+  return out;
+}
+
+/**
+ * What shows that a deploy has touched bgx-desk, or null for a desk an earlier init created but left before its
+ * privileges POST: nothing under PATHS.desk.root and no bg-desk service. Only then may a rerun POST the privileges
+ * policy, still before any desk file. A Fleet that cannot read services cannot tell, which counts as touched.
+ */
+async function deskTouched(d: ProdDeps): Promise<string | null> {
+  if (!d.fleet.serviceStatus) return "this Fleet cannot read services";
+  const files = (await d.fleet.listDir(DESK_SPRITE, PATHS.desk.root)) ?? [];
+  if (files.length) return `${PATHS.desk.root} holds ${files.map((f) => f.name).join(", ")}`;
+  const service = await d.fleet.serviceStatus(DESK_SPRITE, DEV_DESK_SERVICE);
+  return service ? `service ${DEV_DESK_SERVICE} is defined (${service.status})` : null;
+}
+
+/**
+ * Check an existing bgx-desk: its label, its egress (re-POSTed only if wrong: it applies live) and its privileges. The
+ * privileges policy is POSTed only on a desk no deploy has touched yet (a rerun after an init that stopped early).
+ */
 async function checkDesk(d: ProdDeps): Promise<Finding[]> {
   const facts = await d.cli.info(DESK_SPRITE);
   const network = await d.fleet.getPolicy(DESK_SPRITE, "network");
   const privileges = await d.fleet.getPolicy(DESK_SPRITE, "privileges");
   const label: Finding = { what: "label", ok: Boolean(facts?.labels.includes(DESK_LABEL)), detail: `labels: ${facts?.labels.join(", ") || "none"}` };
   const net = networkPolicyMatches(network, DESK_EGRESS) ? { what: "network", ok: true, detail: "DESK_EGRESS reads back: skipped" } : await setNetwork(d, DESK_SPRITE, DESK_EGRESS);
-  const priv: Finding = hasPrivileges(privileges)
-    ? { what: "privileges", ok: true, detail: "noNewPrivileges reads back: skipped" }
-    : { what: "privileges", ok: false, detail: "not set; init sets it only on a new bgx-desk, before any desk file (the POST restarts the Sprite)" };
-  return [label, net, priv];
+  if (hasPrivileges(privileges)) return [label, net, { what: "privileges", ok: true, detail: "noNewPrivileges reads back: skipped" }];
+  const touched = await deskTouched(d);
+  if (touched === null) return [label, net, ...(await setDeskPrivileges(d, "once (no desk file and no bg-desk service yet)"))];
+  return [label, net, { what: "privileges", ok: false, detail: `not set; init POSTs it only before any desk file (the POST restarts the Sprite), and ${touched}` }];
 }
 
 /** Create bgx-desk in the §2.6 order. The guard runs before the `sprite create` spawn, as the Fleet would. */
@@ -101,14 +131,7 @@ async function createDesk(d: ProdDeps): Promise<Finding[]> {
   const facts = await d.cli.info(DESK_SPRITE);
   const out: Finding[] = [{ what: "created", ok: Boolean(facts?.labels.includes(DESK_LABEL)), detail: `labels: ${facts?.labels.join(", ") || "none"}; URL auth ${facts?.auth ?? "unknown"}` }];
   out.push(await setNetwork(d, DESK_SPRITE, DESK_EGRESS));
-  await d.fleet.setPolicy(DESK_SPRITE, "privileges", PRIVILEGES);
-  const priv = await d.fleet.getPolicy(DESK_SPRITE, "privileges");
-  out.push({ what: "privileges", ok: hasPrivileges(priv), detail: `POSTed first, reads back as ${JSON.stringify(priv)}` });
-  d.log(`  ${DESK_SPRITE}: waiting ${PRIVILEGES_SETTLE_MS / 1000} s after the privileges POST before any desk write (D32)`);
-  await d.sleep(PRIVILEGES_SETTLE_MS);
-  const again = await d.fleet.getPolicy(DESK_SPRITE, "network");
-  out.push({ what: "network after restart", ok: networkPolicyMatches(again, DESK_EGRESS), detail: `reads back as ${rulesText(again)}` });
-  return out;
+  return [...out, ...(await setDeskPrivileges(d, "first"))];
 }
 
 export type DeskOutcome = "created" | "existed" | "needs_card";

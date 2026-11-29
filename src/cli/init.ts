@@ -12,6 +12,9 @@ import { doorHome, REPO_ROOT, userPath, type CliIo, type Command } from "./io.ts
 import { approvedAdmin, checkDoor, initDesk, siteConfigFor, writeSiteConfig, type Finding } from "./prod.ts";
 import { lanIp, scanUrl, terminalQr } from "./qr.ts";
 
+/** W4's site, whose config.json init fills (`--site <dir>` writes elsewhere, e.g. a test's temp dir). */
+export const SITE_DIR = join(REPO_ROOT, "site");
+
 const findingLine = (where: string, f: Finding) => `  ${f.ok ? "ok  " : "FAIL"} ${where} ${f.what}: ${f.detail}`;
 
 async function initProd(args: Args, io: CliIo): Promise<number> {
@@ -30,8 +33,9 @@ async function initProd(args: Args, io: CliIo): Promise<number> {
   const doorUrl = (await deps.fleet.get(DOOR_SPRITE))?.url?.replace(/\/+$/, "");
   if (doorUrl) {
     const site = siteConfigFor(doorUrl, real ?? demo);
-    const written = writeSiteConfig(join(REPO_ROOT, "site"), site);
-    io.out(written ? `site config: ${written}` : `site config (site/ does not exist yet, W4): ${JSON.stringify(site)}`);
+    const siteDir = flagValue(args, "site");
+    const written = writeSiteConfig(siteDir ? userPath(io, siteDir) : SITE_DIR, site);
+    io.out(written ? `site config: ${written}` : `site config (no site directory, W4): ${JSON.stringify(site)}`);
   }
   const ok = [...door, ...desk.findings].every((f) => f.ok);
   if (!ok) return 1;
@@ -42,7 +46,7 @@ async function initProd(args: Args, io: CliIo): Promise<number> {
 
 export const initCommand: Command = {
   summary: "dev: the door home, the QR, deploy desk --dev · prod (BG_APPROVED_ADMIN=1): check bg-door, bgx-desk with the card",
-  usage: "init --dev [--pin <digits>] [--door-url <url>] [--force] [--bundle <desk.js>] | init --prod [--card] [--family <family.json>] [--no-deploy]",
+  usage: "init --dev [--pin <digits>] [--door-url <url>] [--force] [--bundle <desk.js>] | init --prod [--card] [--family <family.json>] [--site <dir>] [--jev fixtures|live] [--no-deploy]",
   async run(args, io) {
     if (targetMode(args) === "prod") return initProd(args, io);
     const pin = flagValue(args, "pin");

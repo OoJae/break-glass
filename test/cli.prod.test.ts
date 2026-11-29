@@ -1,9 +1,10 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { REPO_ROOT } from "../src/cli/io.ts";
 import { main } from "../src/cli/main.ts";
+import { SITE_DIR } from "../src/cli/init.ts";
 import { PRIVILEGES_SETTLE_MS, siteConfigFor, TOKEN_STAT_ARGV } from "../src/cli/prod.ts";
 import { parseSpriteInfo } from "../src/cli/sprite-cli.ts";
 import { DESK_EGRESS, DOOR_EGRESS, PATHS, PRIVILEGES } from "../src/shared/contracts.ts";
@@ -13,10 +14,11 @@ import { loadFamily } from "../src/cli/devhome.ts";
 const DEMO = join(REPO_ROOT, "test/fixtures/cli/family.demo.json");
 const ADMIN = { BG_APPROVED_ADMIN: "1", BG_DEMO_FAMILY: DEMO, HOME: "/nonexistent-home" };
 
-function door(policies: { network?: unknown; privileges?: unknown } = { network: { rules: [...DOOR_EGRESS] }, privileges: { ...PRIVILEGES } }, extra: string[] = []) {
+function door(policies: { network?: unknown; privileges?: unknown } = { network: { rules: [...DOOR_EGRESS] }, privileges: { ...PRIVILEGES } }, extra: string[] = [], serviceStatus?: true) {
   return fakeFleet({
     sprites: [{ ...sprite("bg-door"), url: "https://bg-door-b642d.sprites.app" }, ...extra.map((n) => sprite(n))],
     policies: { "bg-door": policies },
+    ...(serviceStatus ? { serviceStatus } : {}),
     exec: (name, argv) => {
       expect(name).toBe("bg-door");
       expect(argv).toEqual(TOKEN_STAT_ARGV);
@@ -26,14 +28,17 @@ function door(policies: { network?: unknown; privileges?: unknown } = { network:
 }
 const doorPolicyWrites = (fleet: FakeFleet) => fleet.calls.filter((c) => c.op === "policy_set" && c.name === "bg-door");
 
+/** Every run writes site/config.json to its own temp dir (--site), never to W4's site/ in the repo. */
 async function initProd(fleet: FakeFleet, args: string[], env: Record<string, string> = ADMIN, cliFacts = {}) {
   const cli = fakeSpriteCli(fleet, { "bg-door": { labels: ["bg-door"] }, ...cliFacts });
   // record each wait and where it fell in the call log, instead of waiting a minute
   const slept: Array<{ ms: number; at: number }> = [];
   const io = memIo(env, { fleet, cli, sleep: async (ms) => void slept.push({ ms, at: fleet.calls.length }) });
-  const code = await main(["init", "--prod", ...args], io);
-  return { code, io, cli, slept };
+  const site = mkdtempSync(join(tmpdir(), "bg-site-"));
+  const code = await main(["init", "--prod", "--site", site, ...args], io);
+  return { code, io, cli, slept, site };
 }
+const privilegesPosts = (fleet: FakeFleet) => fleet.calls.filter((c) => c.op === "policy_set" && c.ctx.kind === "privileges");
 
 describe("init --prod on bg-door", () => {
   test("refused without BG_APPROVED_ADMIN=1, before any call", async () => {
@@ -103,16 +108,56 @@ describe("init --prod and bgx-desk", () => {
     expect(doorPolicyWrites(fleet)).toEqual([]);
   });
 
-  test("an existing bgx-desk is checked: egress re-POSTed only if wrong, privileges never re-POSTed", async () => {
-    const fleet = door(undefined, ["bgx-desk"]);
+  test("an existing bgx-desk is checked: egress re-POSTed only if wrong, privileges never POSTed on a desk a deploy touched", async () => {
+    const fleet = door(undefined, ["bgx-desk"], true);
+    fleet.files.set(`bgx-desk:${PATHS.desk.root}/app`, new Uint8Array());
     const { code, io, cli } = await initProd(fleet, ["--card", "--no-deploy"], ADMIN, { "bgx-desk": { labels: ["bg-desk"] } });
     expect(cli.created).toEqual([]);
     const out = io.lines.join("\n");
     expect(out).toContain("ok   bgx-desk label: labels: bg-desk");
     expect(out).toContain("ok   bgx-desk network: POSTed DESK_EGRESS; reads back as api.sprites.dev allow, api.apify.com allow, * deny");
-    expect(out).toContain("FAIL bgx-desk privileges: not set");
+    expect(out).toContain(`FAIL bgx-desk privileges: not set; init POSTs it only before any desk file (the POST restarts the Sprite), and ${PATHS.desk.root} holds app`);
     expect(code).toBe(1);
-    expect(fleet.calls.some((c) => c.op === "policy_set" && c.ctx.kind === "privileges")).toBe(false);
+    expect(privilegesPosts(fleet)).toEqual([]);
+    // the same with only the service defined, or a Fleet that cannot read services
+    const served = door(undefined, ["bgx-desk"], true);
+    served.services.set("bgx-desk:bg-desk", { cmd: "x", args: [], needs: [] });
+    expect((await initProd(served, ["--card", "--no-deploy"])).io.lines.join("\n")).toContain("and service bg-desk is defined (running)");
+    expect((await initProd(door(undefined, ["bgx-desk"]), ["--card", "--no-deploy"])).io.lines.join("\n")).toContain("and this Fleet cannot read services");
+    expect(privilegesPosts(served)).toEqual([]);
+  });
+
+  test("a rerun after an init that stopped right after the create: privileges POSTed once, ≥ 60 s, then deploy desk --prod", async () => {
+    // bgx-desk exists with its label, no policy, nothing under the desk root and no bg-desk service
+    const fleet = door(undefined, ["bgx-desk"], true);
+    const bundle = join(mkdtempSync(join(tmpdir(), "bg-prod-")), "desk.js");
+    writeFileSync(bundle, "console.log('desk')");
+    const { code, io, slept } = await initProd(fleet, ["--card", "--bundle", bundle], ADMIN, { "bgx-desk": { labels: ["bg-desk"] } });
+    expect(io.errors).toEqual([]);
+    expect(code).toBe(0);
+    expect(io.lines.join("\n")).toContain("ok   bgx-desk privileges: POSTed once (no desk file and no bg-desk service yet), reads back as");
+    const desk = fleet.calls.map((c, i) => ({ ...c, i })).filter((c) => c.name === "bgx-desk");
+    expect(desk.filter((c) => c.op.startsWith("policy_")).map((c) => `${c.op} ${c.ctx.kind}`)).toEqual(["policy_get network", "policy_get privileges", "policy_set network", "policy_get network", "policy_set privileges", "policy_get privileges", "policy_get network"]);
+    const wait = slept.find((s) => s.ms >= PRIVILEGES_SETTLE_MS)!;
+    const writes = desk.filter((c) => c.op === "fs_write" || c.op === "service_put");
+    expect(writes.length).toBeGreaterThan(0);
+    expect(privilegesPosts(fleet)[0]!.ctx.body).toEqual(PRIVILEGES);
+    expect(writes.every((c) => c.i >= wait.at)).toBe(true);
+    // the next rerun reads the policy back and POSTs nothing
+    const before = privilegesPosts(fleet).length;
+    await initProd(fleet, ["--card", "--no-deploy"], ADMIN, { "bgx-desk": { labels: ["bg-desk"] } });
+    expect(privilegesPosts(fleet).length).toBe(before);
+  });
+});
+
+describe("init --prod and W4's site", () => {
+  test("site/config.json goes to --site; the repo's site/config.json is byte-identical before and after", async () => {
+    const repoSite = join(SITE_DIR, "config.json");
+    const before = existsSync(repoSite) ? readFileSync(repoSite) : null;
+    const { code, site } = await initProd(door(), ["--no-deploy"]);
+    expect(code).toBe(0);
+    expect(JSON.parse(readFileSync(join(site, "config.json"), "utf8"))).toEqual(siteConfigFor("https://bg-door-b642d.sprites.app", loadFamily(DEMO)));
+    expect(existsSync(repoSite) ? readFileSync(repoSite) : null).toEqual(before);
   });
 });
 
