@@ -39,5 +39,5 @@ export const WARFARIN_LINE = "- Warfarin 5 mg nightly, for atrial fibrillation."
 export function seedWithWarfarinRemoved(): FakeBoxSeed {
   const seed = loadSeed();
   const text = current(seed, "medical/dad.md").replace(`${WARFARIN_LINE}\n`, "");
-  return withVersion(seed, "medical/dad.md", text, "9103", "2026-11-29T03:45:00Z");
+  return withVersion(seed, "medical/dad.md", text, "u-mom", "2026-11-29T03:45:00Z");
 }

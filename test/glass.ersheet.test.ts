@@ -81,8 +81,8 @@ describe("ER sheet: properties over generated medical files (300 cases)", () => 
     for (let i = 0; i < 300; i++) {
       const verified = Array.from({ length: 1 + Math.floor(rand() * 8) }, line);
       const now = [...verified.filter(() => rand() > 0.25), ...Array.from({ length: Math.floor(rand() * 3) }, line)];
-      let seed = withVersion(loadSeed(), "records/sources/dad.source.md", `${verified.join("\n")}\n`, "9000", "2026-11-28T20:00:00Z");
-      seed = withVersion(seed, "medical/dad.md", `${now.join("\n")}\n`, "9103", "2026-11-29T03:30:00Z");
+      let seed = withVersion(loadSeed(), "records/sources/dad.source.md", `${verified.join("\n")}\n`, "u-agent", "2026-11-28T20:00:00Z");
+      seed = withVersion(seed, "medical/dad.md", `${now.join("\n")}\n`, "u-mom", "2026-11-29T03:30:00Z");
       const text = sheet(seed);
       const changed = section(text, "## Changed since verification (quoted verbatim, not verified)");
       const addedAt = changed.indexOf("### Added");
@@ -122,8 +122,8 @@ describe("ER sheet: what it says when something is missing", () => {
   });
 
   test("a record that fails its grammar, or names another person, is not shown as verified", () => {
-    const broken = withVersion(loadSeed(), "records/dad.record.md", "---\nrecord: v1\n---\nnot a record\n", "9000", "2026-11-29T01:00:00Z");
-    const other = withVersion(loadSeed(), "records/dad.record.md", current(loadSeed(), "records/dad.record.md").replace("person: dad", "person: mom"), "9000", "2026-11-29T01:00:00Z");
+    const broken = withVersion(loadSeed(), "records/dad.record.md", "---\nrecord: v1\n---\nnot a record\n", "u-agent", "2026-11-29T01:00:00Z");
+    const other = withVersion(loadSeed(), "records/dad.record.md", current(loadSeed(), "records/dad.record.md").replace("person: dad", "person: mom"), "u-agent", "2026-11-29T01:00:00Z");
     for (const seed of [broken, other]) {
       const text = sheet(seed);
       expect(text).toContain("> **records/dad.record.md could not be read**, so nothing on this page is verified.");
@@ -140,7 +140,7 @@ describe("ER sheet: what it says when something is missing", () => {
 
   test("plan.md's order wins over the roster's, with the roster's names", () => {
     const plan = current(loadSeed(), "plan.md").replace("1. Ben — child_b\n2. Ada — child_a", "1. Ada (her cell first) — child_a\n2. Ben — child_b");
-    const text = sheet(withVersion(loadSeed(), "plan.md", plan, "9102", "2026-11-29T04:10:00Z"));
+    const text = sheet(withVersion(loadSeed(), "plan.md", plan, "u-ada", "2026-11-29T04:10:00Z"));
     expect(section(text, "## On call tonight")).toEqual(["1. Ada (child_a)", "2. Ben (child_b)", "3. Mom (spouse)", ""]);
   });
 });

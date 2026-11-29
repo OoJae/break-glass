@@ -20,19 +20,19 @@
       "role": "child_b",
       "display_name": "Ben",
       "rank": 1,
-      "box_user_id": "9101"
+      "box_user_id": "u-ben"
     },
     {
       "role": "child_a",
       "display_name": "Ada",
       "rank": 2,
-      "box_user_id": "9102"
+      "box_user_id": "u-ada"
     },
     {
       "role": "spouse",
       "display_name": "Mom",
       "rank": 3,
-      "box_user_id": "9103"
+      "box_user_id": "u-mom"
     },
     {
       "role": "aunt",
@@ -43,26 +43,19 @@
   ],
   "places": [
     {
-      "id": "home",
-      "kind": "home",
-      "name": "Home"
-    },
-    {
       "id": "hosp_02",
       "kind": "hosp",
       "name": "Northwestern Memorial ER"
     },
     {
-      "id": "pharm_01",
-      "kind": "pharm",
-      "name": "24-hour pharmacy (synthetic)"
+      "id": "home",
+      "kind": "home",
+      "name": "Home"
     }
   ],
   "allow_auto": [
     "notify_relative",
-    "pharmacy_lookup",
-    "parking_info",
-    "pet_care"
+    "pharmacy_lookup"
   ],
   "shelf": {
     "backend": "off",

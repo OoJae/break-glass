@@ -2,20 +2,20 @@
   "v": 1,
   "root": "Demo Family",
   "agent": {
-    "id": "9000",
+    "id": "u-agent",
     "name": "Break Glass agent"
   },
   "users": [
     {
-      "id": "9101",
+      "id": "u-ben",
       "name": "Ben"
     },
     {
-      "id": "9102",
+      "id": "u-ada",
       "name": "Ada"
     },
     {
-      "id": "9103",
+      "id": "u-mom",
       "name": "Mom"
     }
   ],
@@ -25,7 +25,7 @@
       "versions": [
         {
           "content": "SYNTHETIC: fictional people. This binder is test data for the glass.\n\n# The Demo Family binder\n\nRead plan.md first.\n",
-          "by": "9101",
+          "by": "u-ben",
           "at": "2026-11-20T15:00:00Z"
         }
       ]
@@ -35,12 +35,12 @@
       "versions": [
         {
           "content": "SYNTHETIC: fictional people. This binder is test data for the glass.\n\n# Plan for Dad\n\nIf Dad goes to the ER, call 911 first. Then call the people below, in order.\n\n## On call\n1. Ada — child_a\n2. Ben — child_b\n3. Mom — spouse\n",
-          "by": "9102",
+          "by": "u-ada",
           "at": "2026-11-21T16:00:00Z"
         },
         {
           "content": "SYNTHETIC: fictional people. This binder is test data for the glass.\n\n# Plan for Dad\n\nIf Dad goes to the ER, call 911 first. Then call the people below, in order.\nOn weekends Ben is closest, so he goes first.\n\n## On call\n1. Ben — child_b\n2. Ada — child_a\n3. Mom — spouse\n\n## Places\n- er: hosp_02\n- home: home\n\n## Needs\n- pet_care_by: 07:00\n- school_pickup_by: none\n- overnight_bag: yes\n- pharmacy_tonight: yes\n- parking: yes\n- hotel_for: aunt\n\n## Notify\n- aunt\n\n## Agent may do alone\n- notify_relative\n- pharmacy_lookup\n- parking_info\n",
-          "by": "9101",
+          "by": "u-ben",
           "at": "2026-11-27T18:00:00Z"
         }
       ]
@@ -50,12 +50,12 @@
       "versions": [
         {
           "content": "SYNTHETIC: fictional people. This binder is test data for the glass.\n\n# Dad's medical notes\n\n- Allergic to penicillin (hives).\n- Warfarin 5 mg nightly, for atrial fibrillation.\n- Metformin 500 mg with dinner, for type 2 diabetes.\n- Pacemaker since 2023.\n",
-          "by": "9103",
+          "by": "u-mom",
           "at": "2026-11-25T14:00:00Z"
         },
         {
           "content": "SYNTHETIC: fictional people. This binder is test data for the glass.\n\n# Dad's medical notes\n\n- Allergic to penicillin (hives).\n- Warfarin 5 mg nightly, for atrial fibrillation.\n- Metformin 500 mg with dinner, for type 2 diabetes.\n- Pacemaker since 2023.\n- Started lisinopril 10 mg daily (Dr. Lee, synthetic).\n",
-          "by": "9103",
+          "by": "u-mom",
           "at": "2026-11-29T03:30:00Z"
         }
       ]
@@ -65,7 +65,7 @@
       "versions": [
         {
           "content": "---\nrecord: v1\nperson: dad\ndisplay_name: Robert Demo\nverified_by: Ben\nverified_at: 2026-11-28\nsource_version: 1\nproposal: P-0003\n---\n# Robert Demo: verified record (SYNTHETIC)\n\n## Identifiers\n- Date of birth | value: 1951-03-14\n\n## Allergies\n- penicillin | reaction: hives | severity: moderate\n\n## Medications\n- warfarin | dose: 5 mg | schedule: nightly | for: atrial fibrillation | flag: anticoagulant\n- metformin | dose: 500 mg | schedule: with dinner | for: type 2 diabetes\n\n## Conditions\n- atrial fibrillation | since: 2019\n- type 2 diabetes | since: 2015\n\n## Devices\n- pacemaker | model: SYNTH-PM1 | note: since 2023\n\n## Directives\n- full code | where: kitchen drawer\n\n## Care team\n- cardiologist | name: Dr. Lee (synthetic) | phone: 555-0142\n\n## Emergency contacts\n- Ben | phone: 555-0101 | relation: son\n",
-          "by": "9000",
+          "by": "u-agent",
           "at": "2026-11-28T20:00:00Z"
         }
       ]
@@ -75,7 +75,7 @@
       "versions": [
         {
           "content": "SYNTHETIC: fictional people. This binder is test data for the glass.\n\n# Dad's medical notes\n\n- Allergic to penicillin (hives).\n- Warfarin 5 mg nightly, for atrial fibrillation.\n- Metformin 500 mg with dinner, for type 2 diabetes.\n- Pacemaker since 2023.\n",
-          "by": "9000",
+          "by": "u-agent",
           "at": "2026-11-28T20:00:00Z"
         }
       ]
@@ -85,7 +85,7 @@
       "versions": [
         {
           "content": "---\nproposal: P-0004\nperson: dad\n---\nSYNTHETIC: fictional people. This binder is test data for the glass.\n\n- [ ] Approve: add lisinopril 10 mg daily to Dad's record.\n",
-          "by": "9000",
+          "by": "u-agent",
           "at": "2026-11-29T01:00:00Z"
         }
       ]
@@ -95,7 +95,7 @@
       "versions": [
         {
           "content": "SYNTHETIC: fictional people. This binder is test data for the glass.\n\nA past incident's sheet. Never mounted.\n",
-          "by": "9000",
+          "by": "u-agent",
           "at": "2026-11-29T00:30:00Z"
         }
       ]
@@ -105,7 +105,7 @@
       "versions": [
         {
           "content": "SYNTHETIC: fictional people. This binder is test data for the glass.\n",
-          "by": "9000",
+          "by": "u-agent",
           "at": "2026-11-29T00:30:00Z"
         }
       ]
@@ -115,7 +115,7 @@
       "versions": [
         {
           "content": "SYNTHETIC: fictional people. This binder is test data for the glass.\n",
-          "by": "9000",
+          "by": "u-agent",
           "at": "2026-11-29T00:40:00Z"
         }
       ]
@@ -125,7 +125,7 @@
       "versions": [
         {
           "content": "SYNTHETIC: fictional people. This binder is test data for the glass.\n\nA human file outside the include-list.\n",
-          "by": "9101",
+          "by": "u-ben",
           "at": "2026-11-20T15:00:00Z"
         }
       ]

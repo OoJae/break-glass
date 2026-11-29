@@ -92,7 +92,7 @@ describe("glass: incident to ER sheet", () => {
     expect(inBox.length).toBe(1);
     expect(inBox[0]!.content).toBe(renderErSheet(erSheetInputFrom(binderFromSeed(loadSeed()), loadIncident(), loadIncident().opened_at)));
     const [, needs, roster] = outbox(r.shm);
-    expect(needs!.kind === "needs" && needs!.body).toMatchObject({ on_call: ["child_b", "child_a", "spouse"], allow_auto: ["notify_relative", "pharmacy_lookup", "parking_info"], plan_version: 2, local_time: "22:07" });
+    expect(needs!.kind === "needs" && needs!.body).toMatchObject({ on_call: ["child_b", "child_a", "spouse"], allow_auto: ["notify_relative", "pharmacy_lookup"], plan_version: 2, local_time: "22:07" });
     expect(roster!.kind === "roster" && roster!.body).toEqual({ on_call: ["child_b", "child_a", "spouse"], plan_version: 2, changed_by: "human", source: "initial", edited_by: "child_b" });
     expect(outbox(r.shm).every((e) => e.incident_id === "920001" && e.from === "glass")).toBe(true);
   });
@@ -167,10 +167,10 @@ describe("I-16: the binder lives in RAM, include-list only", () => {
 
   test("a large other file is skipped and counted; an essential file that does not fit fails binder_too_large", async () => {
     const big = "x".repeat(1024 * 1024 + 1);
-    const r = await rig({ seed: withVersion(loadSeed(), "medical/mom.md", big, "9103", "2026-11-29T03:00:00Z") });
+    const r = await rig({ seed: withVersion(loadSeed(), "medical/mom.md", big, "u-mom", "2026-11-29T03:00:00Z") });
     await until(() => statuses(r.shm).length);
     expect(statuses(r.shm)[0]).toMatchObject({ phase: "er_sheet", binder: { files: 6, skipped: 1 } });
-    const r2 = await rig({ seed: withVersion(loadSeed(), "medical/dad.md", big, "9103", "2026-11-29T03:00:00Z") });
+    const r2 = await rig({ seed: withVersion(loadSeed(), "medical/dad.md", big, "u-mom", "2026-11-29T03:00:00Z") });
     await r2.glass.done;
     expect(statuses(r2.shm)[0]).toMatchObject({ phase: "failed", error: "binder_too_large" });
     expect(r2.box.paths()).not.toContain("Incidents/920001/er-sheet.md");

@@ -15,9 +15,11 @@
  * timings_ms.
  */
 import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { readFile, readdir, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { ledger, type Ledger } from "../core/ledger.ts";
+import { createFakeBox } from "../demo/fakebox.ts";
 import { nodeFs } from "../shared/airlock-io.ts";
 import {
   PATHS,
@@ -31,6 +33,7 @@ import {
   type ModelId,
   type ModelState,
 } from "../shared/contracts.ts";
+import { createGatewayBox } from "./box-gateway.ts";
 import { binderFromSeed, essentialPaths, mountBinder, MountError, type MountedBinder } from "./boxmount.ts";
 import { erSheetInputFrom, renderErSheet } from "./ersheet.ts";
 import { expiryDeadlineMs, startExpiry, type Expiry } from "./expiry.ts";
@@ -49,10 +52,8 @@ export interface GlassOptions {
   root?: string;
   /** RAM root for everything that can hold family text (PATHS.glass.shm). */
   shm?: string;
-  /** The Box to read and write. Default: boxFor(incident). */
+  /** The Box to read and write. Default: the one incident.json names (incidentBox()). */
   box?: BoxPort;
-  /** How to reach Box for an incident when `box` is not given. */
-  boxFor?: (incident: IncidentFile) => BoxPort;
   resolves?: Resolver;
   now?: () => Date;
   /** in/ poll interval and expiry tick (ms). Default 250. */
@@ -168,7 +169,7 @@ export async function startGlass(opts: GlassOptions = {}): Promise<GlassHandle> 
 
     let box: BoxPort;
     try {
-      ({ box, meter } = meteredBox(opts.box ?? (opts.boxFor ?? noBox)(incident)));
+      ({ box, meter } = meteredBox(opts.box ?? incidentBox(incident, shm, now)));
     } catch (err) {
       return fail("box_unreachable", (err as Error).message);
     }
@@ -256,8 +257,18 @@ function failCodeFor(phase: GlassPhase): GlassError {
   return "box_unreachable";
 }
 
-function noBox(incident: IncidentFile): BoxPort {
-  throw new Error(`no ${incident.box.backend} Box adapter in this build`);
+/**
+ * The Box incident.json names: the gateway, called by its connection id, or the fake Box loaded from the seed the door
+ * pushed into RAM (PATHS.glass.fakeSeed) and kept in RAM (PATHS.glass.fakebox).
+ */
+export function incidentBox(incident: IncidentFile, shm: string, now: () => Date): BoxPort {
+  if (incident.box.backend === "gateway") {
+    if (!incident.box.connection_id) throw new Error("the gateway Box needs box.connection_id");
+    return createGatewayBox({ connectionId: incident.box.connection_id, actor: "glass" });
+  }
+  const inShm = (path: string) => join(shm, path.slice(PATHS.glass.shm.length + 1));
+  const seed = V.fakeBoxSeed.parse(JSON.parse(readFileSync(inShm(PATHS.glass.fakeSeed), "utf8")));
+  return createFakeBox({ seed, persistDir: inShm(PATHS.glass.fakebox), clock: now });
 }
 
 async function bundleMismatch(path: string, expected: string): Promise<string | null> {

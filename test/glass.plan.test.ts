@@ -10,7 +10,7 @@ import { current, loadIncident, loadSeed } from "./fixtures/glass/fixtures.ts";
 
 const NOW = "2026-11-29T04:07:30Z"; // 22:07 on Saturday in Chicago
 const PLAN = current(loadSeed(), "plan.md");
-const BEN = { id: "9101", name: "Ben" };
+const BEN = { id: "u-ben", name: "Ben" };
 const plan = (text = PLAN, by: { id: string; name: string } | null = BEN, version: number | null = 2) => compilePlan({ text, version, modifiedBy: by });
 const domains = (inc: IncidentFile) => ({ role: new Set<string>(inc.roster.map((m) => m.role)), place: new Set(inc.places.map((p) => p.id)) });
 function expectForwardable(kind: "needs" | "roster", body: unknown, inc: IncidentFile) {
@@ -30,7 +30,7 @@ describe("needs", () => {
       notify: ["aunt"],
       place: "hosp_02",
       needs: { pet_care_by: "07:00", school_pickup_by: null, overnight_bag: true, pharmacy_tonight: true, parking: true, hotel_for: "aunt" },
-      allow_auto: ["notify_relative", "pharmacy_lookup", "parking_info"],
+      allow_auto: ["notify_relative", "pharmacy_lookup"],
       plan_version: 2,
     });
     expectForwardable("needs", needs, inc);
@@ -70,16 +70,16 @@ describe("needs", () => {
 describe("roster", () => {
   test("initial roster from the plan: edited_by is the role whose Box user made the version", () => {
     const inc = loadIncident();
-    const roster = compileRoster(inc, plan(), "9000", "initial");
+    const roster = compileRoster(inc, plan(), "u-agent", "initial");
     expect(roster).toEqual({ on_call: ["child_b", "child_a", "spouse"], plan_version: 2, changed_by: "human", source: "initial", edited_by: "child_b" });
     expectForwardable("roster", roster, inc);
   });
 
   test("changed_by: agent for the agent's account, unknown with no plan; edited_by null for a stranger", () => {
     const inc = loadIncident();
-    expect(compileRoster(inc, plan(PLAN, { id: "9000", name: "agent" }), "9000", "initial")).toMatchObject({ changed_by: "agent", edited_by: null });
-    expect(compileRoster(inc, plan(PLAN, { id: "5555", name: "someone" }), "9000", "initial")).toMatchObject({ changed_by: "human", edited_by: null });
-    expect(compileRoster(inc, null, "9000", "initial")).toEqual({ on_call: ["child_b", "child_a", "spouse"], plan_version: 0, changed_by: "unknown", source: "initial", edited_by: null });
+    expect(compileRoster(inc, plan(PLAN, { id: "u-agent", name: "agent" }), "u-agent", "initial")).toMatchObject({ changed_by: "agent", edited_by: null });
+    expect(compileRoster(inc, plan(PLAN, { id: "5555", name: "someone" }), "u-agent", "initial")).toMatchObject({ changed_by: "human", edited_by: null });
+    expect(compileRoster(inc, null, "u-agent", "initial")).toEqual({ on_call: ["child_b", "child_a", "spouse"], plan_version: 0, changed_by: "unknown", source: "initial", edited_by: null });
   });
 
   test("on-call ranks are renumbered 1..n after unknown roles are dropped", () => {

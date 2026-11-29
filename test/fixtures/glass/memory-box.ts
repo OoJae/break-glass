@@ -29,6 +29,8 @@ export interface MemoryBox extends BoxPort {
   readonly listed: string[];
   /** The Box id of a binder-relative file path. */
   idOf(path: string): string | undefined;
+  /** The folder id an item is in. */
+  parentOf(id: string): string | undefined;
   humanWrite(path: string, content: string, byUserId: string): BoxEntry;
   /** Versions of a binder-relative path, oldest first (empty if absent). */
   versionsOf(path: string): Array<{ content: string; by: string }>;
@@ -113,6 +115,7 @@ export function memoryBox(seed: FakeBoxSeed, clock: () => Date = () => new Date(
     calls,
     listed,
     idOf: (path) => fileAt(path)?.id,
+    parentOf: (id) => nodes.get(id)?.parent ?? undefined,
     whoami: logged("whoami", () => ({ ...seed.agent })),
     findRoot: logged("findRoot", (root: BinderRoot) => (root === seed.root ? entry(nodes.get(rootId)!) : null)),
     list: logged("list", (id: string) => {
