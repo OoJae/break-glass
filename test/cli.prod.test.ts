@@ -127,6 +127,20 @@ describe("init --prod and bgx-desk", () => {
     expect(privilegesPosts(served)).toEqual([]);
   });
 
+  test("a bad --jev or a missing --family file fails before any call, so bgx-desk is never created ahead of a deploy that cannot run", async () => {
+    const fleet = door();
+    const bad = await initProd(fleet, ["--card", "--jev", "typesafe"]);
+    expect(bad.code).toBe(2);
+    expect(bad.io.errors.join("\n")).toContain("--jev must be fixtures | live");
+    expect(fleet.calls).toEqual([]);
+    expect(bad.cli.created).toEqual([]);
+    const other = door();
+    const missing = await initProd(other, ["--card", "--family", "/nonexistent-home/family.json"]);
+    expect(missing.code).toBe(1);
+    expect(other.calls).toEqual([]);
+    expect(missing.cli.created).toEqual([]);
+  });
+
   test("a rerun after an init that stopped right after the create: privileges POSTed once, ≥ 60 s, then deploy desk --prod", async () => {
     // bgx-desk exists with its label, no policy, nothing under the desk root and no bg-desk service
     const fleet = door(undefined, ["bgx-desk"], true);

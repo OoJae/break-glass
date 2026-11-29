@@ -5,7 +5,7 @@
 import { join, relative } from "node:path";
 import { DOOR_SPRITE, ENV } from "../shared/contracts.ts";
 import { flagValue, hasFlag, targetMode, type Args } from "./args.ts";
-import { deskProd, printDeploy, prodFamilies } from "./deploy-cmd.ts";
+import { deskProd, deskSettings, printDeploy, prodFamilies } from "./deploy-cmd.ts";
 import { deployDeskFromHome } from "./desk.ts";
 import { DEMO_FAMILY_SOURCE, initDevHome, TEST_FAMILY_ID } from "./devhome.ts";
 import { doorHome, REPO_ROOT, userPath, type CliIo, type Command } from "./io.ts";
@@ -22,6 +22,9 @@ async function initProd(args: Args, io: CliIo): Promise<number> {
     io.err("init --prod changes Sprites and policies: it runs only with BG_APPROVED_ADMIN=1, which the user sets");
     return 2;
   }
+  // the family files and the desk's flags first: a bad one fails here, not after bgx-desk's create and its 60 s wait
+  const { demo, real } = prodFamilies(args, io);
+  deskSettings(args);
   const deps = { fleet: io.fleet(), cli: io.spriteCli(), sleep: (ms: number) => io.sleep(ms), log: io.out };
   io.out(`${DOOR_SPRITE} (exists; checked, nothing re-set):`);
   const door = await checkDoor(deps);
@@ -29,7 +32,6 @@ async function initProd(args: Args, io: CliIo): Promise<number> {
   io.out("bgx-desk:");
   const desk = await initDesk(deps, { card: hasFlag(args, "card") });
   for (const f of desk.findings) io.out(findingLine("bgx-desk", f));
-  const { demo, real } = prodFamilies(args, io);
   const doorUrl = (await deps.fleet.get(DOOR_SPRITE))?.url?.replace(/\/+$/, "");
   if (doorUrl) {
     const site = siteConfigFor(doorUrl, real ?? demo);
