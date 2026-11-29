@@ -1,0 +1,36 @@
+# The static fallback site on GitHub Pages: site/ (W4) plus the UI's shared browser modules from src/ui/public/js, copied
+# to js/ so site/replay.html imports the same render.js, store.js and contract.js the door serves (one copy, no drift).
+# Pages needs the repo public (or a paid plan) and Settings → Pages → Source "GitHub Actions"; until then this fails.
+name: pages
+on:
+  push:
+    branches: [main]
+    paths: ["site/**", "src/ui/public/js/**", ".github/workflows/pages.yml"]
+  workflow_dispatch:
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+concurrency:
+  group: pages
+  cancel-in-progress: false
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Assemble site/ with the shared modules in js/
+        run: |
+          test -f site/index.html || { echo "site/index.html does not exist yet (W4)"; exit 1; }
+          mkdir -p _site/js
+          cp -R site/. _site/
+          cp src/ui/public/js/*.js _site/js/
+      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+        with:
+          path: _site
+      - id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

@@ -75,8 +75,18 @@ describe("workflows", () => {
     expect(wake.jobs.probe?.steps.length).toBe(4);
   });
 
+  test("pages publishes site/ with the UI's shared modules in js/, only from main", () => {
+    const pages = Bun.YAML.parse(workflow("pages.yml")) as { on: { push: { branches: string[]; paths: string[] } }; permissions: Record<string, string>; jobs: Record<string, { steps: Array<{ run?: string }> }> };
+    expect(pages.on.push.branches).toEqual(["main"]);
+    expect(pages.on.push.paths).toContain("src/ui/public/js/**");
+    expect(pages.permissions).toEqual({ contents: "read", pages: "write", "id-token": "write" });
+    const assemble = pages.jobs.deploy!.steps.find((s) => s.run)!.run!;
+    expect(assemble).toContain("cp src/ui/public/js/*.js _site/js/");
+    expect(assemble).toContain("test -f site/index.html");
+  });
+
   test("every action is pinned to a full commit sha", () => {
-    for (const name of ["ci.yml", "wake-probe.yml"]) {
+    for (const name of ["ci.yml", "wake-probe.yml", "pages.yml"]) {
       const uses = [...workflow(name).matchAll(/uses:\s*(\S+)/g)].map((m) => m[1]!);
       expect(uses.length).toBeGreaterThan(0);
       for (const u of uses) expect(u).toMatch(/^[\w.-]+\/[\w.-]+@[0-9a-f]{40}$/);
