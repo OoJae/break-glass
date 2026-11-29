@@ -13,7 +13,7 @@
  */
 import { join } from "node:path";
 import { ledger } from "../core/ledger.ts";
-import { nodeFs, type Outbox } from "../shared/airlock-io.ts";
+import { nodeFs, pruneOutbox, type Outbox } from "../shared/airlock-io.ts";
 import {
   BODY_SCHEMAS,
   MODE_RULES,
@@ -50,11 +50,16 @@ import { DIAL_STEPS, DeskStore } from "./judgments.ts";
 import { retrieveLessons, storeLessons, type Lesson, type LessonIndex } from "./lessons.ts";
 import { LIVE_MIN_INTERVAL_MS, liveAnswer, type LivePort } from "./live.ts";
 import { SETTLE_AFTER_MS } from "./prep.ts";
-import { openDeskOutbox } from "./outbox.ts";
+import { OUTBOX_KEEP_MS, openDeskOutbox } from "./outbox.ts";
 import { hashOf, incidentQuestions, jevContent, readIncident, uncertainSteps, type IncidentReading, type JevStep } from "./questions.ts";
 
-/** Rerank units the desk may spend per UTC day (BUILD_SPEC §0: ≤ 50 today). */
-export const RERANK_UNITS_PER_DAY = 50;
+/**
+ * Rerank units this desk may spend per UTC day: today's team cap (30), inside the spec's 50. It is counted per desk.db,
+ * so it bounds one desk, not every root a builder runs.
+ */
+export const RERANK_UNITS_PER_DAY = 30;
+/** A serving desk prunes out/ (files older than 24 h) this often, not only when it opens. */
+export const PRUNE_EVERY_MS = 3_600_000;
 
 export interface DeskOptions {
   root: string;
@@ -91,9 +96,14 @@ export async function openDesk(opts: DeskOptions): Promise<Desk> {
   const { outbox } = await openDeskOutbox({ fs, dir: join(opts.root, "out"), now });
   const ctx: Ctx = { ...opts, fs, link: opts.link ?? "off", city: opts.city ?? null, lessons: opts.lessons ?? null, live: opts.live ?? null, now, store, outbox, wrote: [], waiting: new Set() };
   const started = await registerDecks(ctx);
+  let prunedAt = now().getTime();
   return {
     async tick() {
       ctx.wrote = started.splice(0);
+      if (ctx.now().getTime() - prunedAt >= PRUNE_EVERY_MS) {
+        prunedAt = ctx.now().getTime();
+        await pruneOutbox(fs, join(opts.root, "out"), OUTBOX_KEEP_MS, prunedAt);
+      }
       const { accepted, dropped, gaps } = await inbox.drain();
       for (const d of dropped) log("system", `dropped in/${d.name} (${d.kind}, ${d.issues.length} issue(s)): ${d.issues[0] ?? "invalid"}`, { name: d.name, kind: d.kind, bytes: d.bytes, sha256: d.sha256, issues: d.issues.slice(0, 3) });
       for (const g of gaps) log("system", `in/ gap: ${g.epoch} seq ${g.seq} (${g.reason})`, g);

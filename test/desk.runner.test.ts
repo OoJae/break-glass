@@ -1,6 +1,6 @@
 /** One desk tick end to end over test/fixtures/desk/root1 (SYNTHETIC), with a counting Jev and a fake city index. */
 import { describe, expect, test } from "bun:test";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, normalize, relative } from "node:path";
 import { ledger, type LedgerRow } from "../src/core/ledger.ts";
@@ -9,7 +9,7 @@ import { deskConfigs } from "../src/desk/config.ts";
 import { createJev } from "../src/desk/jev-backend.ts";
 import { DeskStore } from "../src/desk/judgments.ts";
 import type { LessonIndex } from "../src/desk/lessons.ts";
-import { jevModelId, runDeskOnce, sessionNamespaceIssue, type DeskOptions } from "../src/desk/runner.ts";
+import { jevModelId, openDesk, runDeskOnce, sessionNamespaceIssue, type DeskOptions } from "../src/desk/runner.ts";
 import type { MetadataValue, PineconeRecord } from "../src/partners/pinecone.ts";
 import { createOutbox, nodeFs } from "../src/shared/airlock-io.ts";
 import {
@@ -355,6 +355,26 @@ describe("parallel lookups", () => {
     const out = outEnvelopes(root);
     const seqOf = (kind: string) => out.filter((e) => e.kind === kind).map((e) => e.seq);
     expect(Math.max(...seqOf("logistics_answer"))).toBeLessThan(Math.min(...seqOf("decisions")));
+    rmSync(dirname(root), { recursive: true, force: true });
+  });
+});
+
+describe("a serving desk", () => {
+  test("prunes out/ files older than 24 h every hour, not only when it opens", async () => {
+    const root = copyRoot();
+    let now = Date.parse(AT);
+    const desk = await openDesk({ ...options(root, countingJev(join(root, "fixtures/jev")), null), now: () => new Date(now) });
+    await desk.tick();
+    const out = join(root, "out");
+    const old = readdirSync(out)[0]!;
+    utimesSync(join(out, old), new Date(now - 25 * 3600_000), new Date(now - 25 * 3600_000));
+    now += 30 * 60_000;
+    await desk.tick();
+    expect(readdirSync(out)).toContain(old);
+    now += 31 * 60_000;
+    await desk.tick();
+    expect(readdirSync(out)).not.toContain(old);
+    desk.close();
     rmSync(dirname(root), { recursive: true, force: true });
   });
 });
