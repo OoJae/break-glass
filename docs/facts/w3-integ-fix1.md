@@ -78,6 +78,38 @@ the notify-only aunt at 13:11 (V3R-01) now read:
 | tell_employer ask | child_b | child_b, child_a | lesson:tell_employer:child_b:ask_timeout |
 | notify_relative ask | child_b | aunt | – |
 
+## Live Setup B with this round's desk (bg-desk redeployed at 15:37:51 UTC, bundle sha256 19fca81a6446…)
+
+The desk was deployed from a `git archive` export of 9d7b9e7 with `./break-glass deploy desk --dev`. The first attempt
+failed on a laptop network stall (`DELETE …/fs/delete: no answer within 3000 ms`), and its rollback stalled too
+(`PUT …/services/bg-desk: no answer within 3000 ms`), which left no desk process for about a minute; the retry
+succeeded (`bg-desk running as pid 30346, hardened`; `/proc/<pid>/status`: NoNewPrivs 1, CapEff 0). Reported to W5.
+The desk's own rows at start: `desk serving /home/sprite/bg-desk (… keep-awake on)`, then
+`gateway discovered at start in 1001 ms`.
+
+**Run 1 (W3, incident 800938, 15:38:44–15:45:02): FAIL 3/12, every failure a laptop network stall on the door's
+side.** Both births failed their egress read-back (`policy_get … → timeout (2 attempts)`, 6.1 and 6.2 s); the second
+glass's destroy timed out 3 times, so the door failed the incident (`delete_failed`) and answered 409 busy to the
+rest. The desk only ever got the session. It took its keep-awake 0.1 s after that record landed (15:38:48.403,
+`desk holds bg-desk awake while it has work`), and hg-dev's Tasks API then listed `{"name":"bg-desk",…}`. Both
+glasses read `{"error":"sprite not found"}` at 15:45:50. Slot A was held 15:35:48–15:46:23.
+
+**Run 2 (W7's retry, incident 800946, 15:46:54–15:48:14, a 4c2d1f9 export; the desk code is the same as 9d7b9e7):
+PASS 12/12.** From W7's timings JSON and the desk's ledger:
+
+| | 14:02 run (old desk) | 800946 (this desk) |
+|---|---|---|
+| PIN → first desk decision | 73.2 s | **15.1 s** (§6: 15–18 s) |
+| logistics answer from memory | none written (both searches aborted) | "CVS Pharmacy", 1,244 ms at the desk, seen 7.3 s after the request |
+| the fixtures judge (one sync section) | 972 ms | 1 ms |
+| `/v1/gateway/list` during the incident | 5, of 14.7–17.8 s | 0 (done at start) |
+| city searches | 9.1–10.6 s | 0.73–1.10 s |
+| judge → decisions written | 53 s | 1.9 s |
+| `desk stalled` rows | (no detector) | 0 |
+
+The hold was refreshed through the run (Tasks API at 15:48:48: started 15:48:48, expires 15:53:48). Other agents'
+exec sessions were also on hg-dev during run 2, so it does not settle pause versus disk; the lag monitor's rows will.
+
 ## The desk's reports, where W5's `pullDeskReports` reads them (W3P2-ACC-06)
 
 `/home/sprite/bg-desk/reports/` on hg-dev. Each command ran from `~/dev-w3-i1-1` with `--root /home/sprite/bg-desk`.
