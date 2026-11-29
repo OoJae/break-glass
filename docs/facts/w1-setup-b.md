@@ -3,8 +3,9 @@
 MEASURED on Sun 29 Nov 2026, 10:24–10:28 UTC, from the laptop (Bun 1.4.5, `sprite api` transport, at most 4 spawns at
 once). Slot A was held 10:24:09–10:28:31 UTC with its owner file. Every glass was created through the laptop's
 `sprite api` (no door-token births), deleted by the door, and confirmed 404. `sprite list` afterwards: bg-door, hg-dev.
-Spend: Anthropic $0, Apify $0 (the desk's plan-fact queries are `live_ok: false`), Pinecone rerank 0 that I know of
-(the desk's searches are W3's to count), Ollama not used.
+Spend by the door: Anthropic $0, Apify $0, Pinecone 0 calls, no model. The desk's own calls (Jev fixtures, Pinecone
+searches) are W3's to count; its plan-fact logistics queries are `live_ok: false`, so no Apify run. The Ollama lock
+was not taken: the desk's incident path (src/desk/runner.ts) makes no Ollama call.
 
 ## 1. The acceptance selftest (stub glass, local desk)
 
@@ -17,7 +18,7 @@ incident 800624: resolved; GET /v1/sprites/bgx-glass-d-800624 → 404
 
 - The stub glass (`test/fixtures/door/stub-glass.ts`, SYNTHETIC: no binder, no ER sheet) answers with one `er_sheet`
   status and, on `resolve`, a `postmortem_ready`. It checks the door's path: birth, courier, resolve, delete, 404.
-- Total 35 s, of which the resolve was most: the `resolve` file waits behind the timeline events in the glass_in outbox.
+- Wall time 35.0 s for the whole command (bundling the stub, door start, birth, ER sheet, resolve, 404 check).
 - Afterwards, from the laptop: `sprite api /v1/sprites/bgx-glass-d-800624` → `status=404`.
 
 ## 2. W2's glass and hg-dev's desk (`bun run scripts/w1-setup-b.ts`)
@@ -37,9 +38,10 @@ opens one demo (Demo Family, fake Box), waits for the ER sheet and the desk's fi
 
 Birth steps of run 2 (ledger `birth` rows; ms of each step): create 1151, egress_set 684, egress_readback 682,
 push 2662 (glass.js, incident.json and the fake seed in parallel), service 997, then first_status and er_sheet 5738 ms
-after the service PUT. The glass's own timings were self_check 148, mount 159, er_sheet 197 ms, so most of those 5.7 s
-was the door's polling: the courier polled the glass and the desk one after the other, and each `sprite api` call is
-0.6–0.9 s. The courier now polls each glass and the desk concurrently (commit after these runs); not re-measured.
+after the service PUT. The glass's own timings were self_check 148, mount 159, er_sheet 197 ms (its Bun start is not
+in them), so most of those 5.7 s was probably the door's side: the courier polled the glass and the desk one after the
+other, and each `sprite api` call is 0.6–0.9 s. The courier now polls each glass and the desk concurrently (commit
+f1f38a3, after these runs).
 
 ## 3. Stalls, and what the 3 s retry did
 
@@ -60,7 +62,8 @@ The ledger keeps a `call` row for every state-changing call and for every read t
   stalls of 9–11.5 s, spike-fleet.md).
 - The push failure was recovered by the birth retry: destroy (404 confirmed), then attempt `-2`, whose push took
   2512 ms. Cost: about 13 s on PIN → ER sheet (25.0 s against 12.6 s in run 2).
-- The lost event write left a gap in the glass's in/, which the glass skips after 10 s; the incident went on.
+- The lost event write left a gap in the glass's in/; airlock-io's reader skips a gap after its 10 s timeout, and the
+  incident went on.
 - bg-door saw no stall in 288 door-side attempts (w1-token-ops.md §3), so these numbers are for the laptop only.
 
 ## 4. Other observations
