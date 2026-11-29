@@ -1,0 +1,88 @@
+{
+  "banner": "SYNTHETIC: fictional people. Made up for the Break Glass demo. Not medical advice.",
+  "synthetic": true,
+  "root": "Demo Family",
+  "binder_dir": "fixtures/removed-line/binder/Demo Family",
+  "agent": {
+    "id": "u-agent",
+    "name": "Break Glass agent"
+  },
+  "users": [
+    {
+      "id": "u-ben",
+      "name": "Ben Demo"
+    },
+    {
+      "id": "u-ada",
+      "name": "Ada Demo"
+    },
+    {
+      "id": "u-mom",
+      "name": "Linda Demo"
+    }
+  ],
+  "files": [
+    {
+      "path": "README.md",
+      "versions": [
+        {
+          "by": "u-ben",
+          "at": "2026-11-22T20:00:00Z",
+          "from": "binder/Demo Family/README.md",
+          "note": "Shared with the main Demo Family binder."
+        }
+      ]
+    },
+    {
+      "path": "plan.md",
+      "versions": [
+        {
+          "by": "u-ben",
+          "at": "2026-11-28T22:00:00Z",
+          "from": "binder/Demo Family/plan.md",
+          "note": "Shared with the main Demo Family binder."
+        }
+      ]
+    },
+    {
+      "path": "medical/dad.md",
+      "versions": [
+        {
+          "by": "u-ben",
+          "at": "2026-11-22T20:30:00Z",
+          "from": "fixtures/removed-line/binder/Demo Family/records/sources/dad.source.md",
+          "note": "Dad on warfarin. This is the version Ben verifies."
+        },
+        {
+          "by": "u-mom",
+          "at": "2026-11-28T23:40:00Z",
+          "from": "fixtures/removed-line/binder/Demo Family/medical/dad.md",
+          "note": "Mom deletes the warfarin line. Nothing else changes."
+        }
+      ]
+    },
+    {
+      "path": "records/dad.record.md",
+      "versions": [
+        {
+          "by": "u-agent",
+          "at": "2026-11-22T21:10:00Z",
+          "from": "fixtures/removed-line/binder/Demo Family/records/dad.record.md",
+          "note": "Verified against medical/dad.md v1: warfarin is still listed."
+        }
+      ]
+    },
+    {
+      "path": "records/sources/dad.source.md",
+      "versions": [
+        {
+          "by": "u-agent",
+          "at": "2026-11-22T21:10:00Z",
+          "from": "fixtures/removed-line/binder/Demo Family/records/sources/dad.source.md",
+          "note": "The verified copy of medical/dad.md v1."
+        }
+      ]
+    }
+  ],
+  "edits": []
+}

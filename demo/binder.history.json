@@ -1,0 +1,171 @@
+{
+  "banner": "SYNTHETIC: fictional people. Made up for the Break Glass demo. Not medical advice.",
+  "synthetic": true,
+  "root": "Demo Family",
+  "binder_dir": "binder/Demo Family",
+  "agent": {
+    "id": "u-agent",
+    "name": "Break Glass agent"
+  },
+  "users": [
+    {
+      "id": "u-ben",
+      "name": "Ben Demo"
+    },
+    {
+      "id": "u-ada",
+      "name": "Ada Demo"
+    },
+    {
+      "id": "u-mom",
+      "name": "Linda Demo"
+    }
+  ],
+  "files": [
+    {
+      "path": "README.md",
+      "versions": [
+        {
+          "by": "u-ben",
+          "at": "2026-11-22T20:00:00Z",
+          "from": "binder/Demo Family/README.md",
+          "note": "Ben uploads the README."
+        }
+      ]
+    },
+    {
+      "path": "plan.md",
+      "versions": [
+        {
+          "by": "u-ben",
+          "at": "2026-11-22T20:05:00Z",
+          "from": "history/plan.v1.md",
+          "note": "Ben uploads the first plan: Ben, then Mom."
+        },
+        {
+          "by": "u-mom",
+          "at": "2026-11-23T01:20:00Z",
+          "from": "history/plan.v2.md",
+          "note": "Mom adds the Needs section and Biscuit's breakfast."
+        },
+        {
+          "by": "u-ada",
+          "at": "2026-11-25T03:40:00Z",
+          "from": "history/plan.v3.md",
+          "note": "Ada puts herself first on weekdays and adds Aunt Rosa."
+        },
+        {
+          "by": "u-ben",
+          "at": "2026-11-27T16:00:00Z",
+          "from": "history/plan.v4.md",
+          "note": "Ben adds what Break Glass may do alone."
+        },
+        {
+          "by": "u-ben",
+          "at": "2026-11-28T22:00:00Z",
+          "from": "binder/Demo Family/plan.md",
+          "note": "Ben sets the weekend order: Ben, Ada, Mom."
+        }
+      ]
+    },
+    {
+      "path": "medical/dad.md",
+      "versions": [
+        {
+          "by": "u-ben",
+          "at": "2026-11-22T20:30:00Z",
+          "from": "history/dad.v1.md",
+          "note": "Ben uploads Dad's file."
+        },
+        {
+          "by": "u-ben",
+          "at": "2026-11-28T15:30:00Z",
+          "from": "binder/Demo Family/records/sources/dad.source.md",
+          "note": "Ben adds tamsulosin and Dad's wishes. This is the version he verifies."
+        },
+        {
+          "by": "u-mom",
+          "at": "2026-11-28T23:40:00Z",
+          "from": "binder/Demo Family/medical/dad.md",
+          "note": "Mom adds the lisinopril line. Not verified yet."
+        }
+      ]
+    },
+    {
+      "path": "medical/mom.md",
+      "versions": [
+        {
+          "by": "u-mom",
+          "at": "2026-11-23T01:15:00Z",
+          "from": "binder/Demo Family/medical/mom.md",
+          "note": "Mom uploads her own notes."
+        }
+      ]
+    },
+    {
+      "path": "records/dad.record.md",
+      "versions": [
+        {
+          "by": "u-agent",
+          "at": "2026-11-22T21:10:00Z",
+          "from": "history/dad.record.v1.md",
+          "note": "Break Glass writes the record after Ben approves P-0001."
+        },
+        {
+          "by": "u-agent",
+          "at": "2026-11-28T16:05:00Z",
+          "from": "binder/Demo Family/records/dad.record.md",
+          "note": "Break Glass writes the record after Ben approves P-0003."
+        }
+      ]
+    },
+    {
+      "path": "records/sources/dad.source.md",
+      "versions": [
+        {
+          "by": "u-agent",
+          "at": "2026-11-22T21:10:00Z",
+          "from": "history/dad.v1.md",
+          "note": "The verified copy of medical/dad.md v1."
+        },
+        {
+          "by": "u-agent",
+          "at": "2026-11-28T16:05:00Z",
+          "from": "binder/Demo Family/records/sources/dad.source.md",
+          "note": "The verified copy of medical/dad.md v2."
+        }
+      ]
+    },
+    {
+      "path": "Proposals/P-0004-dad.md",
+      "versions": [
+        {
+          "by": "u-agent",
+          "at": "2026-11-28T23:50:00Z",
+          "from": "binder/Demo Family/Proposals/P-0004-dad.md",
+          "note": "Break Glass proposes adding Mom's lisinopril line. Open."
+        }
+      ]
+    }
+  ],
+  "edits": [
+    {
+      "edit_id": "ada_first_tonight",
+      "path": "plan.md",
+      "by": "u-ada",
+      "from": "edits/ada_first_tonight.plan.md"
+    },
+    {
+      "edit_id": "mom_new_med_note",
+      "path": "medical/dad.md",
+      "by": "u-mom",
+      "from": "edits/mom_new_med_note.dad.md"
+    },
+    {
+      "edit_id": "ben_approves_proposal",
+      "path": "Proposals/P-0004-dad.md",
+      "by": "u-ben",
+      "from": "edits/ben_approves_proposal.P-0004-dad.md"
+    }
+  ]
+}

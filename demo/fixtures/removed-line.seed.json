@@ -1,0 +1,80 @@
+{
+  "v": 1,
+  "root": "Demo Family",
+  "agent": {
+    "id": "u-agent",
+    "name": "Break Glass agent"
+  },
+  "users": [
+    {
+      "id": "u-ben",
+      "name": "Ben Demo"
+    },
+    {
+      "id": "u-ada",
+      "name": "Ada Demo"
+    },
+    {
+      "id": "u-mom",
+      "name": "Linda Demo"
+    }
+  ],
+  "files": [
+    {
+      "path": "README.md",
+      "versions": [
+        {
+          "content": "> SYNTHETIC: fictional people. Made up for the Break Glass demo. Not medical advice.\n\n# Demo Family binder\n\nThis is the Demo Family's emergency binder, kept in Box. Everyone in it is fictional.\n\n- `plan.md`: who to call, in what order, and what the family needs on a bad night. Edit it in plain words.\n- `medical/`: one file per person, in the family's own words.\n- `records/dad.record.md`: Dad's verified record. Break Glass writes it only after a person approves a proposal.\n- `records/sources/dad.source.md`: the exact copy of `medical/dad.md` that was verified.\n- `Proposals/`: changes Break Glass suggests. Tick `- [x] Approve` to accept one.\n- `Incidents/` and `Drills/`: written by Break Glass during an emergency or a drill.\n\nIn an emergency, call 911 first.\n",
+          "by": "u-ben",
+          "at": "2026-11-22T20:00:00Z"
+        }
+      ]
+    },
+    {
+      "path": "plan.md",
+      "versions": [
+        {
+          "content": "> SYNTHETIC: fictional people. Made up for the Break Glass demo. Not medical advice.\n\n# Dad's emergency plan\n\nIf Dad has to go to the ER, call 911 first. Then scan the card on the fridge.\n\n## On call\n1. Ben — child_b\n2. Ada — child_a\n3. Mom — spouse\n\n## Places\n- er: hosp_02\n- home: home\n\n## Needs\n- pet_care_by: 07:00\n- school_pickup_by: none\n- overnight_bag: yes\n- pharmacy_tonight: yes\n- parking: yes\n- hotel_for: aunt\n\n## Notify\n- aunt\n\n## Agent may do alone\n- notify_relative\n- pharmacy_lookup\n\n## Notes for the family\nWeekdays Ada goes first: she works from home, five minutes away.\nOn weekends Ben goes first, because he keeps Saturday nights free. The list above is this weekend's order; Ben puts Ada back first on Monday.\nBiscuit (the dog) needs breakfast by 7.\nAunt Rosa drives down from Milwaukee if Dad is admitted, and she will need a hotel near the hospital.\nDon't wake Rosa before 7 am unless Dad is admitted. She worries.\nBreak Glass may tell Aunt Rosa and look up a pharmacy on its own. Everything else, it asks first.\n",
+          "by": "u-ben",
+          "at": "2026-11-28T22:00:00Z"
+        }
+      ]
+    },
+    {
+      "path": "medical/dad.md",
+      "versions": [
+        {
+          "content": "> SYNTHETIC: fictional people. Made up for the Break Glass demo. Not medical advice.\n\n# Dad (Robert Demo), born 1948\n\n## Medicines\n- Warfarin 5 mg nightly. Blood thinner, for his AFib.\n- Metformin 500 mg, twice a day with meals.\n\n## Allergies\n- Penicillin: hives (2009).\n\n## Conditions\n- Atrial fibrillation since 2021.\n",
+          "by": "u-ben",
+          "at": "2026-11-22T20:30:00Z"
+        },
+        {
+          "content": "> SYNTHETIC: fictional people. Made up for the Break Glass demo. Not medical advice.\n\n# Dad (Robert Demo), born 1948\n\n## Medicines\n- Metformin 500 mg, twice a day with meals.\n\n## Allergies\n- Penicillin: hives (2009).\n\n## Conditions\n- Atrial fibrillation since 2021.\n",
+          "by": "u-mom",
+          "at": "2026-11-28T23:40:00Z"
+        }
+      ]
+    },
+    {
+      "path": "records/dad.record.md",
+      "versions": [
+        {
+          "content": "---\nrecord: v1\nperson: dad\ndisplay_name: Robert Demo\nverified_by: Ben\nverified_at: 2026-11-22\nsource_sha1: 7ea14798b7d14b957ea56d672ada9f43ee38215b\nsource_version: 1\n---\n# SYNTHETIC: fictional people. Robert Demo, verified record (removed-line fixture)\n\n## Allergies\n- penicillin | reaction: hives | severity: moderate\n\n## Medications\n- warfarin | dose: 5 mg | schedule: nightly | for: atrial fibrillation | flag: anticoagulant\n- metformin | dose: 500 mg | schedule: twice daily with meals | for: type 2 diabetes\n\n## Conditions\n- atrial fibrillation | since: 2021\n",
+          "by": "u-agent",
+          "at": "2026-11-22T21:10:00Z"
+        }
+      ]
+    },
+    {
+      "path": "records/sources/dad.source.md",
+      "versions": [
+        {
+          "content": "> SYNTHETIC: fictional people. Made up for the Break Glass demo. Not medical advice.\n\n# Dad (Robert Demo), born 1948\n\n## Medicines\n- Warfarin 5 mg nightly. Blood thinner, for his AFib.\n- Metformin 500 mg, twice a day with meals.\n\n## Allergies\n- Penicillin: hives (2009).\n\n## Conditions\n- Atrial fibrillation since 2021.\n",
+          "by": "u-agent",
+          "at": "2026-11-22T21:10:00Z"
+        }
+      ]
+    }
+  ],
+  "edits": []
+}

@@ -1,0 +1,82 @@
+{
+  "v": 1,
+  "family_id": "demo",
+  "label": "Demo Family",
+  "tz": "America/Chicago",
+  "subject": {
+    "person": "dad",
+    "label": "Dad"
+  },
+  "box_root": "Demo Family",
+  "owner": "child_b",
+  "roster": [
+    {
+      "role": "child_b",
+      "display_name": "Ben",
+      "rank": 1,
+      "pushover_user": null,
+      "can": [
+        "pets"
+      ],
+      "box_user_id": "u-ben"
+    },
+    {
+      "role": "child_a",
+      "display_name": "Ada",
+      "rank": 2,
+      "pushover_user": null,
+      "can": [
+        "overnight_bag",
+        "pets"
+      ],
+      "box_user_id": "u-ada"
+    },
+    {
+      "role": "spouse",
+      "display_name": "Mom",
+      "rank": 3,
+      "pushover_user": null,
+      "can": [
+        "overnight_bag"
+      ],
+      "box_user_id": "u-mom"
+    },
+    {
+      "role": "aunt",
+      "display_name": "Aunt Rosa",
+      "rank": null,
+      "pushover_user": null,
+      "can": [],
+      "box_user_id": null
+    }
+  ],
+  "places": [
+    {
+      "id": "hosp_02",
+      "kind": "hosp",
+      "name": "Northwestern Memorial ER",
+      "lat": 41.8955,
+      "lon": -87.6208
+    },
+    {
+      "id": "home",
+      "kind": "home",
+      "name": "Home",
+      "lat": null,
+      "lon": null
+    }
+  ],
+  "allow_auto": [
+    "notify_relative",
+    "pharmacy_lookup"
+  ],
+  "auth": {
+    "pin_hash": "$argon2id$v=19$m=65536,t=2,p=1$1vRpI/ShcVxAqFB25ymBCbzzpN/uiTxffUq6OMnsSQM$XdzQPt0JtqYdpgvjOk6dyCHiOVhX4bkWLVfLiTsRt3s",
+    "capability_sha256": "234c85cf81bf1c059b5398c89224e6e5910174c87f139f48d4ce9ae6494f8c88",
+    "demo_pin": "4242"
+  },
+  "cors_origins": [
+    "https://oojae.github.io"
+  ],
+  "box_shared_url": null
+}

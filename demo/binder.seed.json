@@ -1,0 +1,154 @@
+{
+  "v": 1,
+  "root": "Demo Family",
+  "agent": {
+    "id": "u-agent",
+    "name": "Break Glass agent"
+  },
+  "users": [
+    {
+      "id": "u-ben",
+      "name": "Ben Demo"
+    },
+    {
+      "id": "u-ada",
+      "name": "Ada Demo"
+    },
+    {
+      "id": "u-mom",
+      "name": "Linda Demo"
+    }
+  ],
+  "files": [
+    {
+      "path": "README.md",
+      "versions": [
+        {
+          "content": "> SYNTHETIC: fictional people. Made up for the Break Glass demo. Not medical advice.\n\n# Demo Family binder\n\nThis is the Demo Family's emergency binder, kept in Box. Everyone in it is fictional.\n\n- `plan.md`: who to call, in what order, and what the family needs on a bad night. Edit it in plain words.\n- `medical/`: one file per person, in the family's own words.\n- `records/dad.record.md`: Dad's verified record. Break Glass writes it only after a person approves a proposal.\n- `records/sources/dad.source.md`: the exact copy of `medical/dad.md` that was verified.\n- `Proposals/`: changes Break Glass suggests. Tick `- [x] Approve` to accept one.\n- `Incidents/` and `Drills/`: written by Break Glass during an emergency or a drill.\n\nIn an emergency, call 911 first.\n",
+          "by": "u-ben",
+          "at": "2026-11-22T20:00:00Z"
+        }
+      ]
+    },
+    {
+      "path": "plan.md",
+      "versions": [
+        {
+          "content": "> SYNTHETIC: fictional people. Made up for the Break Glass demo. Not medical advice.\n\n# Dad's emergency plan\n\nIf Dad has to go to the ER, call 911 first. Then scan the card on the fridge.\n\n## On call\n1. Ben — child_b\n2. Mom — spouse\n\n## Places\n- er: hosp_02\n",
+          "by": "u-ben",
+          "at": "2026-11-22T20:05:00Z"
+        },
+        {
+          "content": "> SYNTHETIC: fictional people. Made up for the Break Glass demo. Not medical advice.\n\n# Dad's emergency plan\n\nIf Dad has to go to the ER, call 911 first. Then scan the card on the fridge.\n\n## On call\n1. Ben — child_b\n2. Mom — spouse\n\n## Places\n- er: hosp_02\n- home: home\n\n## Needs\n- pet_care_by: 07:00\n- school_pickup_by: none\n- overnight_bag: yes\n- pharmacy_tonight: yes\n- parking: yes\n- hotel_for: none\n\n## Notes for the family\nBiscuit (the dog) needs breakfast by 7.\n",
+          "by": "u-mom",
+          "at": "2026-11-23T01:20:00Z"
+        },
+        {
+          "content": "> SYNTHETIC: fictional people. Made up for the Break Glass demo. Not medical advice.\n\n# Dad's emergency plan\n\nIf Dad has to go to the ER, call 911 first. Then scan the card on the fridge.\n\n## On call\n1. Ada — child_a\n2. Ben — child_b\n3. Mom — spouse\n\n## Places\n- er: hosp_02\n- home: home\n\n## Needs\n- pet_care_by: 07:00\n- school_pickup_by: none\n- overnight_bag: yes\n- pharmacy_tonight: yes\n- parking: yes\n- hotel_for: aunt\n\n## Notify\n- aunt\n\n## Notes for the family\nWeekdays Ada goes first: she works from home, five minutes away.\nBiscuit (the dog) needs breakfast by 7.\nAunt Rosa drives down from Milwaukee if Dad is admitted, and she will need a hotel near the hospital.\nDon't wake Rosa before 7 am unless Dad is admitted. She worries.\n",
+          "by": "u-ada",
+          "at": "2026-11-25T03:40:00Z"
+        },
+        {
+          "content": "> SYNTHETIC: fictional people. Made up for the Break Glass demo. Not medical advice.\n\n# Dad's emergency plan\n\nIf Dad has to go to the ER, call 911 first. Then scan the card on the fridge.\n\n## On call\n1. Ada — child_a\n2. Ben — child_b\n3. Mom — spouse\n\n## Places\n- er: hosp_02\n- home: home\n\n## Needs\n- pet_care_by: 07:00\n- school_pickup_by: none\n- overnight_bag: yes\n- pharmacy_tonight: yes\n- parking: yes\n- hotel_for: aunt\n\n## Notify\n- aunt\n\n## Agent may do alone\n- notify_relative\n- pharmacy_lookup\n\n## Notes for the family\nWeekdays Ada goes first: she works from home, five minutes away.\nBiscuit (the dog) needs breakfast by 7.\nAunt Rosa drives down from Milwaukee if Dad is admitted, and she will need a hotel near the hospital.\nDon't wake Rosa before 7 am unless Dad is admitted. She worries.\nBreak Glass may tell Aunt Rosa and look up a pharmacy on its own. Everything else, it asks first.\n",
+          "by": "u-ben",
+          "at": "2026-11-27T16:00:00Z"
+        },
+        {
+          "content": "> SYNTHETIC: fictional people. Made up for the Break Glass demo. Not medical advice.\n\n# Dad's emergency plan\n\nIf Dad has to go to the ER, call 911 first. Then scan the card on the fridge.\n\n## On call\n1. Ben — child_b\n2. Ada — child_a\n3. Mom — spouse\n\n## Places\n- er: hosp_02\n- home: home\n\n## Needs\n- pet_care_by: 07:00\n- school_pickup_by: none\n- overnight_bag: yes\n- pharmacy_tonight: yes\n- parking: yes\n- hotel_for: aunt\n\n## Notify\n- aunt\n\n## Agent may do alone\n- notify_relative\n- pharmacy_lookup\n\n## Notes for the family\nWeekdays Ada goes first: she works from home, five minutes away.\nOn weekends Ben goes first, because he keeps Saturday nights free. The list above is this weekend's order; Ben puts Ada back first on Monday.\nBiscuit (the dog) needs breakfast by 7.\nAunt Rosa drives down from Milwaukee if Dad is admitted, and she will need a hotel near the hospital.\nDon't wake Rosa before 7 am unless Dad is admitted. She worries.\nBreak Glass may tell Aunt Rosa and look up a pharmacy on its own. Everything else, it asks first.\n",
+          "by": "u-ben",
+          "at": "2026-11-28T22:00:00Z"
+        }
+      ]
+    },
+    {
+      "path": "medical/dad.md",
+      "versions": [
+        {
+          "content": "> SYNTHETIC: fictional people. Made up for the Break Glass demo. Not medical advice.\n\n# Dad (Robert Demo), born 1948\n\n## Medicines\n- Apixaban 5 mg, twice a day. Blood thinner, for his AFib.\n- Metformin 500 mg, twice a day with meals.\n- Atorvastatin 40 mg at bedtime.\n\n## Allergies\n- Penicillin: hives (2009).\n- Sulfa drugs: a rash.\n\n## Conditions\n- Atrial fibrillation since 2021.\n- Type 2 diabetes since 2015.\n\n## Devices\n- Hearing aids in both ears. Bring the charger.\n- A walker for anything longer than the hallway.\n\n## Doctors\n- Dr. Imani Okafor, cardiology, Lakeshore Heart Clinic, (312) 555-0147.\n- Dr. Paul Whitcombe, primary care, (312) 555-0151.\n\n## Insurance\n- Medicare, plus a Lakeshore Senior Care supplement. Member ID 0MX4-KD2-PL19. (800) 555-0163.\n\n## Old notes\n- 2016: Velnorastat 15 mg at night for restless legs. Stopped after two weeks because it made him dizzy.\n- 2017: Quorvalide 200 mg twice a day for gout flares. It upset his stomach.\n- 2018: one Zentrivox 2 mg patch a week for shingles pain, for six weeks.\n- 2018: Orlathene eye drops, one drop in each eye at bedtime, for dry eyes. A bottle is still in the bathroom.\n- 2019: Pruvexil 10 mg every morning for three months after the knee surgery.\n- 2019: Kalmidrone 25 mg when needed for sleep. He says it gave him strange dreams.\n- 2020: Sorvelta 50 mg once a week for bone density. Dr. Whitcombe stopped it in 2022.\n- 2020: Trellizine nasal spray, two puffs a day in allergy season.\n- 2021: Vantroquil 5 mg for one week right after the AFib was found.\n- 2021: Myrecort cream on a rash on his left forearm, twice a day for ten days.\n- 2022: Dalvexa 300 mg three times a day for a tooth infection. He finished the course.\n- 2022: one Fenorathyl 1 mg tablet under the tongue at the ER, for chest pain that turned out not to be his heart.\n- 2023: Gluvarin 4 mg with breakfast for six months, then back to metformin alone.\n- 2023: Halcetrine 20 mg at night for a cough that lasted a month.\n- 2024: Ixomerol 0.5 mg before flights for motion sickness. Two tablets are left in his travel bag.\n",
+          "by": "u-ben",
+          "at": "2026-11-22T20:30:00Z"
+        },
+        {
+          "content": "> SYNTHETIC: fictional people. Made up for the Break Glass demo. Not medical advice.\n\n# Dad (Robert Demo), born 1948\n\n## Medicines\n- Apixaban 5 mg, twice a day. Blood thinner, for his AFib.\n- Metformin 500 mg, twice a day with meals.\n- Atorvastatin 40 mg at bedtime.\n- Tamsulosin 0.4 mg at bedtime.\n\n## Allergies\n- Penicillin: hives (2009).\n- Sulfa drugs: a rash.\n\n## Conditions\n- Atrial fibrillation since 2021.\n- Type 2 diabetes since 2015.\n- Enlarged prostate.\n\n## Devices\n- Hearing aids in both ears. Bring the charger.\n- A walker for anything longer than the hallway.\n\n## Doctors\n- Dr. Imani Okafor, cardiology, Lakeshore Heart Clinic, (312) 555-0147.\n- Dr. Paul Whitcombe, primary care, (312) 555-0151.\n\n## Insurance\n- Medicare, plus a Lakeshore Senior Care supplement. Member ID 0MX4-KD2-PL19. (800) 555-0163.\n\n## Wishes\n- Full code. Ben has health-care power of attorney. The papers are in the hall closet, in the blue folder.\n\n## Old notes\n- 2016: Velnorastat 15 mg at night for restless legs. Stopped after two weeks because it made him dizzy.\n- 2017: Quorvalide 200 mg twice a day for gout flares. It upset his stomach.\n- 2018: one Zentrivox 2 mg patch a week for shingles pain, for six weeks.\n- 2018: Orlathene eye drops, one drop in each eye at bedtime, for dry eyes. A bottle is still in the bathroom.\n- 2019: Pruvexil 10 mg every morning for three months after the knee surgery.\n- 2019: Kalmidrone 25 mg when needed for sleep. He says it gave him strange dreams.\n- 2020: Sorvelta 50 mg once a week for bone density. Dr. Whitcombe stopped it in 2022.\n- 2020: Trellizine nasal spray, two puffs a day in allergy season.\n- 2021: Vantroquil 5 mg for one week right after the AFib was found.\n- 2021: Myrecort cream on a rash on his left forearm, twice a day for ten days.\n- 2022: Dalvexa 300 mg three times a day for a tooth infection. He finished the course.\n- 2022: one Fenorathyl 1 mg tablet under the tongue at the ER, for chest pain that turned out not to be his heart.\n- 2023: Gluvarin 4 mg with breakfast for six months, then back to metformin alone.\n- 2023: Halcetrine 20 mg at night for a cough that lasted a month.\n- 2024: Ixomerol 0.5 mg before flights for motion sickness. Two tablets are left in his travel bag.\n",
+          "by": "u-ben",
+          "at": "2026-11-28T15:30:00Z"
+        },
+        {
+          "content": "> SYNTHETIC: fictional people. Made up for the Break Glass demo. Not medical advice.\n\n# Dad (Robert Demo), born 1948\n\n## Medicines\n- Apixaban 5 mg, twice a day. Blood thinner, for his AFib.\n- Metformin 500 mg, twice a day with meals.\n- Atorvastatin 40 mg at bedtime.\n- Tamsulosin 0.4 mg at bedtime.\n- Lisinopril 10 mg, once a day, for blood pressure. Dr. Okafor started it on 2026-11-28. (Mom)\n\n## Allergies\n- Penicillin: hives (2009).\n- Sulfa drugs: a rash.\n\n## Conditions\n- Atrial fibrillation since 2021.\n- Type 2 diabetes since 2015.\n- Enlarged prostate.\n\n## Devices\n- Hearing aids in both ears. Bring the charger.\n- A walker for anything longer than the hallway.\n\n## Doctors\n- Dr. Imani Okafor, cardiology, Lakeshore Heart Clinic, (312) 555-0147.\n- Dr. Paul Whitcombe, primary care, (312) 555-0151.\n\n## Insurance\n- Medicare, plus a Lakeshore Senior Care supplement. Member ID 0MX4-KD2-PL19. (800) 555-0163.\n\n## Wishes\n- Full code. Ben has health-care power of attorney. The papers are in the hall closet, in the blue folder.\n\n## Old notes\n- 2016: Velnorastat 15 mg at night for restless legs. Stopped after two weeks because it made him dizzy.\n- 2017: Quorvalide 200 mg twice a day for gout flares. It upset his stomach.\n- 2018: one Zentrivox 2 mg patch a week for shingles pain, for six weeks.\n- 2018: Orlathene eye drops, one drop in each eye at bedtime, for dry eyes. A bottle is still in the bathroom.\n- 2019: Pruvexil 10 mg every morning for three months after the knee surgery.\n- 2019: Kalmidrone 25 mg when needed for sleep. He says it gave him strange dreams.\n- 2020: Sorvelta 50 mg once a week for bone density. Dr. Whitcombe stopped it in 2022.\n- 2020: Trellizine nasal spray, two puffs a day in allergy season.\n- 2021: Vantroquil 5 mg for one week right after the AFib was found.\n- 2021: Myrecort cream on a rash on his left forearm, twice a day for ten days.\n- 2022: Dalvexa 300 mg three times a day for a tooth infection. He finished the course.\n- 2022: one Fenorathyl 1 mg tablet under the tongue at the ER, for chest pain that turned out not to be his heart.\n- 2023: Gluvarin 4 mg with breakfast for six months, then back to metformin alone.\n- 2023: Halcetrine 20 mg at night for a cough that lasted a month.\n- 2024: Ixomerol 0.5 mg before flights for motion sickness. Two tablets are left in his travel bag.\n",
+          "by": "u-mom",
+          "at": "2026-11-28T23:40:00Z"
+        }
+      ]
+    },
+    {
+      "path": "medical/mom.md",
+      "versions": [
+        {
+          "content": "> SYNTHETIC: fictional people. Made up for the Break Glass demo. Not medical advice.\n\n# Mom (Linda Demo), born 1951\n\nMom keeps her own notes here. She is #3 on call on weekends.\n\n## Medicines\n- Levothyroxine 75 mcg every morning.\n\n## Allergies\n- None known.\n\n## Old notes\n- 2015: Jorvanide 40 mg every morning for blood pressure, until her doctor switched it.\n- 2016: Lumetrix 2 mg at bedtime for hot flashes. Stopped in 2018.\n- 2017: Nervalot 100 mg twice a day for nerve pain in her feet.\n- 2017: Ostravel 70 mg once a week for her bones, always on Sundays.\n- 2018: Pelgradine 10 mg for migraines, at most two a week.\n- 2018: Quillaxin 250 mg four times a day for a bladder infection.\n- 2019: Rivenzol drops in her left ear for an ear infection, for five days.\n- 2019: Selomira 5 mg every morning for anxiety after Grandma died. Off it since 2020.\n- 2020: Tavrolex 1 g with dinner for low iron.\n- 2021: an Ulvatrine 12 mg patch on her shoulder, changed every three days.\n- 2021: Vexmarol 30 mg before bed for heartburn.\n- 2022: Wendaflox 500 mg once a day for seven days, for a sinus infection.\n- 2022: Xyloquent throat spray before dentist visits, for her gag reflex.\n- 2023: Yarvicin 15 mg every other day for her thyroid, before the levothyroxine.\n- 2024: Zorbalide 3 mg the night before her colonoscopy.\n",
+          "by": "u-mom",
+          "at": "2026-11-23T01:15:00Z"
+        }
+      ]
+    },
+    {
+      "path": "records/dad.record.md",
+      "versions": [
+        {
+          "content": "---\nrecord: v1\nperson: dad\ndisplay_name: Robert Demo\nverified_by: Ben\nverified_at: 2026-11-22\nsource_sha1: 3466f9f780577a6637983341270371a5ec840a21\nsource_version: 1\nproposal: P-0001\n---\n# SYNTHETIC: fictional people. Robert Demo, verified record\n\n## Identifiers\n- date of birth | value: 1948-03-14\n- Medicare member ID | value: 0MX4-KD2-PL19\n\n## Allergies\n- penicillin | reaction: hives | severity: moderate\n- sulfa drugs | reaction: rash | severity: mild\n\n## Medications\n- apixaban | dose: 5 mg | schedule: twice daily | for: atrial fibrillation | flag: anticoagulant\n- metformin | dose: 500 mg | schedule: twice daily with meals | for: type 2 diabetes\n- atorvastatin | dose: 40 mg | schedule: at bedtime | for: cholesterol\n\n## Conditions\n- atrial fibrillation | since: 2021\n- type 2 diabetes | since: 2015\n\n## Devices\n- hearing aids | note: both ears; bring the charger\n- walker | note: for anything longer than the hallway\n\n## Care team\n- cardiology | name: Dr. Imani Okafor | phone: (312) 555-0147 | org: Lakeshore Heart Clinic\n- primary care | name: Dr. Paul Whitcombe | phone: (312) 555-0151\n\n## Insurance\n- Medicare and supplement | carrier: Lakeshore Senior Care | member_id: 0MX4-KD2-PL19 | phone: (800) 555-0163\n\n## Emergency contacts\n- Ben | phone: (312) 555-0121 | relation: son\n- Ada | phone: (312) 555-0122 | relation: daughter\n- Mom | phone: (312) 555-0123 | relation: wife\n",
+          "by": "u-agent",
+          "at": "2026-11-22T21:10:00Z"
+        },
+        {
+          "content": "---\nrecord: v1\nperson: dad\ndisplay_name: Robert Demo\nverified_by: Ben\nverified_at: 2026-11-28\nsource_sha1: 190519c4caee1fad7570e794b64ce6eac195c2b4\nsource_version: 2\nproposal: P-0003\n---\n# SYNTHETIC: fictional people. Robert Demo, verified record\n\n## Identifiers\n- date of birth | value: 1948-03-14\n- Medicare member ID | value: 0MX4-KD2-PL19\n\n## Allergies\n- penicillin | reaction: hives | severity: moderate\n- sulfa drugs | reaction: rash | severity: mild\n\n## Medications\n- apixaban | dose: 5 mg | schedule: twice daily | for: atrial fibrillation | flag: anticoagulant\n- metformin | dose: 500 mg | schedule: twice daily with meals | for: type 2 diabetes\n- atorvastatin | dose: 40 mg | schedule: at bedtime | for: cholesterol\n- tamsulosin | dose: 0.4 mg | schedule: at bedtime | for: enlarged prostate\n\n## Conditions\n- atrial fibrillation | since: 2021\n- type 2 diabetes | since: 2015\n- enlarged prostate\n\n## Devices\n- hearing aids | note: both ears; bring the charger\n- walker | note: for anything longer than the hallway\n\n## Directives\n- code status | value: full code\n- health-care power of attorney | value: Ben | where: hall closet, blue folder\n\n## Care team\n- cardiology | name: Dr. Imani Okafor | phone: (312) 555-0147 | org: Lakeshore Heart Clinic\n- primary care | name: Dr. Paul Whitcombe | phone: (312) 555-0151\n\n## Insurance\n- Medicare and supplement | carrier: Lakeshore Senior Care | member_id: 0MX4-KD2-PL19 | phone: (800) 555-0163\n\n## Emergency contacts\n- Ben | phone: (312) 555-0121 | relation: son\n- Ada | phone: (312) 555-0122 | relation: daughter\n- Mom | phone: (312) 555-0123 | relation: wife\n",
+          "by": "u-agent",
+          "at": "2026-11-28T16:05:00Z"
+        }
+      ]
+    },
+    {
+      "path": "records/sources/dad.source.md",
+      "versions": [
+        {
+          "content": "> SYNTHETIC: fictional people. Made up for the Break Glass demo. Not medical advice.\n\n# Dad (Robert Demo), born 1948\n\n## Medicines\n- Apixaban 5 mg, twice a day. Blood thinner, for his AFib.\n- Metformin 500 mg, twice a day with meals.\n- Atorvastatin 40 mg at bedtime.\n\n## Allergies\n- Penicillin: hives (2009).\n- Sulfa drugs: a rash.\n\n## Conditions\n- Atrial fibrillation since 2021.\n- Type 2 diabetes since 2015.\n\n## Devices\n- Hearing aids in both ears. Bring the charger.\n- A walker for anything longer than the hallway.\n\n## Doctors\n- Dr. Imani Okafor, cardiology, Lakeshore Heart Clinic, (312) 555-0147.\n- Dr. Paul Whitcombe, primary care, (312) 555-0151.\n\n## Insurance\n- Medicare, plus a Lakeshore Senior Care supplement. Member ID 0MX4-KD2-PL19. (800) 555-0163.\n\n## Old notes\n- 2016: Velnorastat 15 mg at night for restless legs. Stopped after two weeks because it made him dizzy.\n- 2017: Quorvalide 200 mg twice a day for gout flares. It upset his stomach.\n- 2018: one Zentrivox 2 mg patch a week for shingles pain, for six weeks.\n- 2018: Orlathene eye drops, one drop in each eye at bedtime, for dry eyes. A bottle is still in the bathroom.\n- 2019: Pruvexil 10 mg every morning for three months after the knee surgery.\n- 2019: Kalmidrone 25 mg when needed for sleep. He says it gave him strange dreams.\n- 2020: Sorvelta 50 mg once a week for bone density. Dr. Whitcombe stopped it in 2022.\n- 2020: Trellizine nasal spray, two puffs a day in allergy season.\n- 2021: Vantroquil 5 mg for one week right after the AFib was found.\n- 2021: Myrecort cream on a rash on his left forearm, twice a day for ten days.\n- 2022: Dalvexa 300 mg three times a day for a tooth infection. He finished the course.\n- 2022: one Fenorathyl 1 mg tablet under the tongue at the ER, for chest pain that turned out not to be his heart.\n- 2023: Gluvarin 4 mg with breakfast for six months, then back to metformin alone.\n- 2023: Halcetrine 20 mg at night for a cough that lasted a month.\n- 2024: Ixomerol 0.5 mg before flights for motion sickness. Two tablets are left in his travel bag.\n",
+          "by": "u-agent",
+          "at": "2026-11-22T21:10:00Z"
+        },
+        {
+          "content": "> SYNTHETIC: fictional people. Made up for the Break Glass demo. Not medical advice.\n\n# Dad (Robert Demo), born 1948\n\n## Medicines\n- Apixaban 5 mg, twice a day. Blood thinner, for his AFib.\n- Metformin 500 mg, twice a day with meals.\n- Atorvastatin 40 mg at bedtime.\n- Tamsulosin 0.4 mg at bedtime.\n\n## Allergies\n- Penicillin: hives (2009).\n- Sulfa drugs: a rash.\n\n## Conditions\n- Atrial fibrillation since 2021.\n- Type 2 diabetes since 2015.\n- Enlarged prostate.\n\n## Devices\n- Hearing aids in both ears. Bring the charger.\n- A walker for anything longer than the hallway.\n\n## Doctors\n- Dr. Imani Okafor, cardiology, Lakeshore Heart Clinic, (312) 555-0147.\n- Dr. Paul Whitcombe, primary care, (312) 555-0151.\n\n## Insurance\n- Medicare, plus a Lakeshore Senior Care supplement. Member ID 0MX4-KD2-PL19. (800) 555-0163.\n\n## Wishes\n- Full code. Ben has health-care power of attorney. The papers are in the hall closet, in the blue folder.\n\n## Old notes\n- 2016: Velnorastat 15 mg at night for restless legs. Stopped after two weeks because it made him dizzy.\n- 2017: Quorvalide 200 mg twice a day for gout flares. It upset his stomach.\n- 2018: one Zentrivox 2 mg patch a week for shingles pain, for six weeks.\n- 2018: Orlathene eye drops, one drop in each eye at bedtime, for dry eyes. A bottle is still in the bathroom.\n- 2019: Pruvexil 10 mg every morning for three months after the knee surgery.\n- 2019: Kalmidrone 25 mg when needed for sleep. He says it gave him strange dreams.\n- 2020: Sorvelta 50 mg once a week for bone density. Dr. Whitcombe stopped it in 2022.\n- 2020: Trellizine nasal spray, two puffs a day in allergy season.\n- 2021: Vantroquil 5 mg for one week right after the AFib was found.\n- 2021: Myrecort cream on a rash on his left forearm, twice a day for ten days.\n- 2022: Dalvexa 300 mg three times a day for a tooth infection. He finished the course.\n- 2022: one Fenorathyl 1 mg tablet under the tongue at the ER, for chest pain that turned out not to be his heart.\n- 2023: Gluvarin 4 mg with breakfast for six months, then back to metformin alone.\n- 2023: Halcetrine 20 mg at night for a cough that lasted a month.\n- 2024: Ixomerol 0.5 mg before flights for motion sickness. Two tablets are left in his travel bag.\n",
+          "by": "u-agent",
+          "at": "2026-11-28T16:05:00Z"
+        }
+      ]
+    },
+    {
+      "path": "Proposals/P-0004-dad.md",
+      "versions": [
+        {
+          "content": "> SYNTHETIC: fictional people. Made up for the Break Glass demo. Not medical advice.\n\n# Proposal P-0004 · dad\n\nBreak Glass drafted this from `medical/dad.md` v3 (Mom, 2026-11-28). Nothing in `records/` changes until a person ticks the box.\n\n## Add to Medications\n- lisinopril | dose: 10 mg | schedule: once daily | for: blood pressure\n\n## Approve\n- [ ] Approve\n",
+          "by": "u-agent",
+          "at": "2026-11-28T23:50:00Z"
+        }
+      ]
+    }
+  ],
+  "edits": [
+    {
+      "edit_id": "ada_first_tonight",
+      "path": "plan.md",
+      "content": "> SYNTHETIC: fictional people. Made up for the Break Glass demo. Not medical advice.\n\n# Dad's emergency plan\n\nIf Dad has to go to the ER, call 911 first. Then scan the card on the fridge.\n\nTonight I'm first, I'm five minutes away. (Ada)\n\n## On call\n1. Ada — child_a\n2. Ben — child_b\n3. Mom — spouse\n\n## Places\n- er: hosp_02\n- home: home\n\n## Needs\n- pet_care_by: 07:00\n- school_pickup_by: none\n- overnight_bag: yes\n- pharmacy_tonight: yes\n- parking: yes\n- hotel_for: aunt\n\n## Notify\n- aunt\n\n## Agent may do alone\n- notify_relative\n- pharmacy_lookup\n\n## Notes for the family\nWeekdays Ada goes first: she works from home, five minutes away.\nOn weekends Ben goes first, because he keeps Saturday nights free. The list above is this weekend's order; Ben puts Ada back first on Monday.\nBiscuit (the dog) needs breakfast by 7.\nAunt Rosa drives down from Milwaukee if Dad is admitted, and she will need a hotel near the hospital.\nDon't wake Rosa before 7 am unless Dad is admitted. She worries.\nBreak Glass may tell Aunt Rosa and look up a pharmacy on its own. Everything else, it asks first.\n",
+      "by": "u-ada"
+    },
+    {
+      "edit_id": "mom_new_med_note",
+      "path": "medical/dad.md",
+      "content": "> SYNTHETIC: fictional people. Made up for the Break Glass demo. Not medical advice.\n\n# Dad (Robert Demo), born 1948\n\n## Medicines\n- Apixaban 5 mg, twice a day. Blood thinner, for his AFib.\n- Metformin 500 mg, twice a day with meals.\n- Atorvastatin 40 mg at bedtime.\n- Tamsulosin 0.4 mg at bedtime.\n- Lisinopril 10 mg, once a day, for blood pressure. Dr. Okafor started it on 2026-11-28. (Mom)\n- He took his evening pills at 9 pm tonight, apixaban included. (Mom)\n\n## Allergies\n- Penicillin: hives (2009).\n- Sulfa drugs: a rash.\n\n## Conditions\n- Atrial fibrillation since 2021.\n- Type 2 diabetes since 2015.\n- Enlarged prostate.\n\n## Devices\n- Hearing aids in both ears. Bring the charger.\n- A walker for anything longer than the hallway.\n\n## Doctors\n- Dr. Imani Okafor, cardiology, Lakeshore Heart Clinic, (312) 555-0147.\n- Dr. Paul Whitcombe, primary care, (312) 555-0151.\n\n## Insurance\n- Medicare, plus a Lakeshore Senior Care supplement. Member ID 0MX4-KD2-PL19. (800) 555-0163.\n\n## Wishes\n- Full code. Ben has health-care power of attorney. The papers are in the hall closet, in the blue folder.\n\n## Old notes\n- 2016: Velnorastat 15 mg at night for restless legs. Stopped after two weeks because it made him dizzy.\n- 2017: Quorvalide 200 mg twice a day for gout flares. It upset his stomach.\n- 2018: one Zentrivox 2 mg patch a week for shingles pain, for six weeks.\n- 2018: Orlathene eye drops, one drop in each eye at bedtime, for dry eyes. A bottle is still in the bathroom.\n- 2019: Pruvexil 10 mg every morning for three months after the knee surgery.\n- 2019: Kalmidrone 25 mg when needed for sleep. He says it gave him strange dreams.\n- 2020: Sorvelta 50 mg once a week for bone density. Dr. Whitcombe stopped it in 2022.\n- 2020: Trellizine nasal spray, two puffs a day in allergy season.\n- 2021: Vantroquil 5 mg for one week right after the AFib was found.\n- 2021: Myrecort cream on a rash on his left forearm, twice a day for ten days.\n- 2022: Dalvexa 300 mg three times a day for a tooth infection. He finished the course.\n- 2022: one Fenorathyl 1 mg tablet under the tongue at the ER, for chest pain that turned out not to be his heart.\n- 2023: Gluvarin 4 mg with breakfast for six months, then back to metformin alone.\n- 2023: Halcetrine 20 mg at night for a cough that lasted a month.\n- 2024: Ixomerol 0.5 mg before flights for motion sickness. Two tablets are left in his travel bag.\n",
+      "by": "u-mom"
+    },
+    {
+      "edit_id": "ben_approves_proposal",
+      "path": "Proposals/P-0004-dad.md",
+      "content": "> SYNTHETIC: fictional people. Made up for the Break Glass demo. Not medical advice.\n\n# Proposal P-0004 · dad\n\nBreak Glass drafted this from `medical/dad.md` v3 (Mom, 2026-11-28). Nothing in `records/` changes until a person ticks the box.\n\n## Add to Medications\n- lisinopril | dose: 10 mg | schedule: once daily | for: blood pressure\n\n## Approve\n- [x] Approve\n",
+      "by": "u-ben"
+    }
+  ]
+}
