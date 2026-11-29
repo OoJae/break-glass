@@ -113,6 +113,18 @@ describe("capability and PIN (I-14)", () => {
     expect(sent).toHaveLength(3);
   });
 
+  test("V2S-01: a burst of wrong PINs with the right one among them: checks run one at a time, the right PIN gets 423, one lockout", async () => {
+    const family = testFamily();
+    const ops = openOps(join(tmp(), "ops.db"));
+    let lockouts = 0;
+    const gate = createPinGate({ store: ops, onLockout: () => void lockouts++ });
+    const burst = [...Array.from({ length: 10 }, () => "0000"), TEST_PIN].map((pin) => gate.check(family.family_id, pin, family.auth.pin_hash));
+    const results = await Promise.all(burst);
+    expect(results.slice(0, 4).map((r) => (r.ok ? "ok" : r.error))).toEqual(["bad_pin", "bad_pin", "bad_pin", "bad_pin"]);
+    expect(results.slice(4).every((r) => !r.ok && r.error === "locked")).toBe(true);
+    expect(lockouts).toBe(1);
+  });
+
   test("failures older than the window do not count", async () => {
     const family = testFamily();
     const ops = openOps(join(tmp(), "ops.db"));

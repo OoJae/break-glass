@@ -114,4 +114,27 @@ describe("startReaper", () => {
     expect(fake.calls.filter((c) => c.op === "list").length).toBe(lists);
     r.stop();
   });
+
+  test("V2S-03: poke(0) runs a pass now even with one due later (a leftover holds the slot); passes never overlap", async () => {
+    const ops = opsAt();
+    const fake = fakeFleet({ now: () => T0 });
+    let inFlight = 0;
+    let maxInFlight = 0;
+    let lists = 0;
+    const fleet = { ...fake.fleet, list: async (prefix?: string) => { inFlight++; lists++; maxInFlight = Math.max(maxInFlight, inFlight); await Bun.sleep(15); inFlight--; return fake.fleet.list(prefix); } };
+    const r = startReaper({ fleet, ops, idKind: "dev", now: () => T0, intervalMs: 60_000, onReap: () => undefined, onError: (e) => { throw e; } });
+    await Bun.sleep(80); // the first pass: no glass, so nothing is scheduled after it
+    const afterFirst = lists;
+    r.poke(); // after a birth: within the interval (60 s), not now
+    await Bun.sleep(40);
+    expect(lists).toBe(afterFirst);
+    r.poke(0);
+    r.poke(0);
+    await Bun.sleep(5);
+    r.poke(0); // while that pass runs: it follows it
+    await Bun.sleep(200);
+    expect(lists).toBeGreaterThanOrEqual(afterFirst + 3); // two passes (the first one, followed, skips its glass check)
+    expect(maxInFlight).toBe(1);
+    r.stop();
+  });
 });

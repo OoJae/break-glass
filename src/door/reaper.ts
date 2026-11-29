@@ -117,29 +117,50 @@ export async function reapOnce(o: ReapDeps): Promise<ReapAction[]> {
 }
 
 /**
- * Run reapOnce now and then every REAP_INTERVAL_MS while any glass exists (the door calls start() again when it
- * creates one). `onReap` gets each pass's actions (banners, incident updates).
+ * Run reapOnce now and then every REAP_INTERVAL_MS while any glass exists. poke() makes sure a pass is scheduled: after
+ * a create, after a birth, or sooner (0) when a glass this door could not delete holds the slot. Passes never overlap:
+ * a pass due while one runs follows it. `onReap` gets each pass's actions (banners, incident updates).
  */
 export function startReaper(o: ReapDeps & { intervalMs?: number; onReap: (a: ReapAction[]) => void; onError: (err: unknown) => void }) {
+  const interval = o.intervalMs ?? REAP_INTERVAL_MS;
   let timer: ReturnType<typeof setTimeout> | null = null;
+  let dueAt = Number.POSITIVE_INFINITY;
+  let running = false;
+  let again = false;
   let stopped = false;
-  const pass = async () => {
+  const schedule = (ms: number) => {
+    const at = Date.now() + ms;
+    if (stopped || (timer && dueAt <= at)) return;
+    if (timer) clearTimeout(timer);
+    dueAt = at;
+    timer = setTimeout(pass, ms);
+  };
+  async function pass(): Promise<void> {
     timer = null;
+    dueAt = Number.POSITIVE_INFINITY;
+    if (running) return void (again = true);
+    running = true;
     try {
       const actions = await reapOnce(o);
       if (actions.length) o.onReap(actions);
     } catch (err) {
       o.onError(err);
+    } finally {
+      running = false;
     }
     if (stopped) return;
+    if (again) {
+      again = false;
+      return schedule(0);
+    }
     const any = await o.fleet.list(GLASS_ANY_PREFIX).then((l) => l.length > 0, () => true);
-    if (any && !stopped) timer = setTimeout(pass, o.intervalMs ?? REAP_INTERVAL_MS);
-  };
+    if (any) schedule(interval);
+  }
   void pass();
   return {
-    /** Make sure a pass is scheduled (after a create). */
-    poke() {
-      if (!timer && !stopped) timer = setTimeout(pass, o.intervalMs ?? REAP_INTERVAL_MS);
+    /** Make sure a pass runs within `delayMs` (default: the interval). */
+    poke(delayMs: number = interval) {
+      schedule(delayMs);
     },
     stop() {
       stopped = true;

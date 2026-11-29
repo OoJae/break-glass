@@ -52,6 +52,36 @@ describe("the desk lease (I-34)", () => {
   });
 });
 
+describe("a renewal the desk does not answer (V2-04)", () => {
+  test("the link stays on while this door's lease is valid and retries sooner; off once it lapses; on again when the desk answers", async () => {
+    let nowMs = T0.getTime();
+    const now = () => new Date(nowMs);
+    const base = memFs(now);
+    let failing = false;
+    let reads = 0;
+    const fs = { ...base, read: async (p: string) => (reads++, failing ? Promise.reject(new Error("GET /v1/sprites/hg-dev/fs/read: no answer within 5000 ms")) : base.read(p)) };
+    const changes: Array<[boolean, string | null]> = [];
+    const link = await startDeskLink({ fs, path: PATH, me: { door: "laptop:a", epoch: "000000001aaa" }, now, renewMs: 60, retryMs: 10, onChange: (on, h) => void changes.push([on, h?.door.split(":")[0] ?? null]) });
+    try {
+      nowMs += 30_000; // the lease written at T0 is valid until T0 + 90 s
+      failing = true;
+      const before = reads;
+      await Bun.sleep(120);
+      expect(link.active()).toBe(true);
+      expect(reads - before).toBeGreaterThan(2); // retried every 10 ms, not every 60 ms
+      nowMs += 61_000; // past the lease's until
+      await Bun.sleep(60);
+      expect(link.active()).toBe(false);
+      failing = false;
+      await Bun.sleep(150);
+      expect(link.active()).toBe(true);
+      expect(changes).toEqual([[true, null], [false, "unreachable"], [true, null]]);
+    } finally {
+      await link.stop();
+    }
+  });
+});
+
 describe("desk_in.session", () => {
   test("the namespace follows the family: demo for the Demo Family, the family id for real and drill", () => {
     const ops = openOps(join(mkdtempSync(join(tmpdir(), "bg-desk-")), "ops.db"));

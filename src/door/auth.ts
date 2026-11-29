@@ -3,7 +3,9 @@
  *   capability  from the fridge card; compared as sha256 in constant time with family.auth.capability_sha256.
  *   PIN         argon2id (Bun.password). PIN_MAX_FAILS wrong PINs within PIN_WINDOW_MS lock that family's scans for
  *               LOCKOUT_MS: the door answers 423 and pages lockout_alert to the on-call roster and the owner, once per lock.
- * While a family is locked even the right PIN is refused, so a guesser learns nothing more.
+ * While a family is locked even the right PIN is refused, so a guesser learns nothing more. A family's checks run one at
+ * a time, in arrival order: the verify is slow, so concurrent guesses would otherwise all pass the lock check before
+ * the first failure is counted.
  */
 import { createHash, timingSafeEqual } from "node:crypto";
 import { PAGE_TEMPLATES, localTime, renderPage, type FamilyConfig, type OutgoingPage, type RoleId } from "../shared/contracts.ts";
@@ -40,22 +42,33 @@ export interface PinGate {
 
 export function createPinGate(opts: { store: PinStore; onLockout: (familyId: string) => void; nowMs?: () => number }): PinGate {
   const nowMs = opts.nowMs ?? Date.now;
-  return {
-    async check(familyId, pin, pinHash) {
-      const now = nowMs();
-      const until = opts.store.lockedUntil(familyId);
-      if (until !== null && until > now) return { ok: false, error: "locked", retry_after_s: Math.ceil((until - now) / 1000) };
-      if (await Bun.password.verify(pin, pinHash)) {
-        opts.store.clearPinFailures(familyId);
-        return { ok: true };
-      }
-      opts.store.addPinFailure(familyId, now);
-      const fails = opts.store.pinFailures(familyId, now - PIN_WINDOW_MS);
-      if (fails < PIN_MAX_FAILS) return { ok: false, error: "bad_pin", tries_left: PIN_MAX_FAILS - fails };
-      opts.store.lockPins(familyId, now + LOCKOUT_MS);
+  /** The tail of each family's queue of checks. */
+  const queues = new Map<string, Promise<unknown>>();
+  async function checkNow(familyId: string, pin: string, pinHash: string): Promise<PinResult> {
+    const until = opts.store.lockedUntil(familyId);
+    const t = nowMs();
+    if (until !== null && until > t) return { ok: false, error: "locked", retry_after_s: Math.ceil((until - t) / 1000) };
+    if (await Bun.password.verify(pin, pinHash)) {
       opts.store.clearPinFailures(familyId);
-      opts.onLockout(familyId);
-      return { ok: false, error: "locked", retry_after_s: LOCKOUT_MS / 1000 };
+      return { ok: true };
+    }
+    const now = nowMs();
+    opts.store.addPinFailure(familyId, now);
+    const fails = opts.store.pinFailures(familyId, now - PIN_WINDOW_MS);
+    if (fails < PIN_MAX_FAILS) return { ok: false, error: "bad_pin", tries_left: PIN_MAX_FAILS - fails };
+    opts.store.lockPins(familyId, now + LOCKOUT_MS);
+    opts.store.clearPinFailures(familyId);
+    opts.onLockout(familyId);
+    return { ok: false, error: "locked", retry_after_s: LOCKOUT_MS / 1000 };
+  }
+  return {
+    check(familyId, pin, pinHash) {
+      const run = () => checkNow(familyId, pin, pinHash);
+      const p = (queues.get(familyId) ?? Promise.resolve()).then(run, run);
+      const tail = p.catch(() => undefined);
+      queues.set(familyId, tail);
+      void tail.then(() => queues.get(familyId) === tail && queues.delete(familyId));
+      return p;
     },
   };
 }
