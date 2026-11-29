@@ -120,3 +120,28 @@ incident 800658: resolved; GET /v1/sprites/bgx-glass-d-800658 → 404
 - 27 `call` rows, none retried; 9 fs/renames, all 200. Laptop check afterwards: `status=404`; `sprite list`: bg-door, hg-dev.
 - So the door-side path that Setup A will run takes about 2.5 s from the PIN to the ER sheet with the fake Box. The
   gateway Box adds its own mount and upload (§6 budgets 2.5 s and 1.5 s); that is unmeasured until Box is connected.
+
+## 7. The real model shelf pushed door-side to W2's glass
+
+`scripts/w1-door-selftest.ts --shelf /home/sprite/bg-door/shelf` (W5's `shelf build`, manifest of 10:30 UTC:
+qwen3:4b-instruct, Ollama 0.40.19, 53 files, 2,607,986,808 B), on bg-door with the restricted token, W2's glass at
+commit 688d41f, 11:05:33–11:07:11 UTC, slot A held 11:05:32–11:07:22. One door-token birth (my total today: 5).
+
+```
+incident 800665: glass bgx-glass-d-800665, PIN → ER sheet 2466 ms
+incident 800665: model failed 92140 ms after the ER sheet (glass timings_ms.model_ready null)
+incident 800665: resolved; GET /v1/sprites/bgx-glass-d-800665 → 404
+```
+
+- **The push:** ledger `shelf` row: 203 of 203 chunks, 2,607,986,808 B in 66,852 ms, so **39.0 MB/s** at 8 streams
+  (SHELF_PUSH_STREAMS), started right after the service PUT, in parallel with the ER sheet (PIN → ER sheet 2.5 s, the
+  same as without a push). It matches the random-data measurement (38.6 MB/s, w1-token-ops.md §2).
+- **The glass's model states** (its `glass_status` events, kept in the run's ops.db replay table):
+  waiting (11:05:36) → verifying (11:06:43, the push had ended at 11:06:42) → **loading (11:07:03)** → failed (11:07:09).
+  In W2's `src/glass/shelf.ts`, `receive()` moves from verifying to loading only after `joinShelf()` has joined every
+  file and matched its size and sha256 (a mismatch throws ShelfMismatchError and goes straight to failed) and
+  `ollama serve` has answered `/api/version`. So **all 53 files passed their sha256 check on the glass** and the
+  runtime started, 20.4 s after the push.
+- **The warm-up failed** 5.5 s later (the 1-token chat in `warm()`); the status carried `error: null`, so the cause is
+  not known on the door. That is W2's to look at; the door side worked.
+- The glass was deleted (404 confirmed by the door and by the laptop's `sprite api`); `sprite list`: bg-door, hg-dev.
