@@ -49,3 +49,31 @@ Seconds after the PIN unless noted. Setup B's ranges are from [`integ-setup-b.md
   tries.
 - `deploy door --prod` cannot set the demo's max age, so bg-door runs demos with 600 s, not the runbook's 1800 s.
 - The `ollama_ps` proof is pressed about 13 s after the PIN, before the model is up (about 2 minutes).
+
+## With the real Box (19:24–19:43 UTC)
+
+bg-door was redeployed from `c4f0f4a` (the same code as `0014d53`) with the real Box:
+`BG_BOX_CONNECTIONS=demo=<the Box connection> deploy door --prod --pager webphones --box gateway --box-users child_b=…,child_a=…,spouse=…`.
+The Demo Family lives in four free Box accounts (made-up people): Ben owns the folder; Ada, Mom and the Break Glass
+agent are Editors. The agent's own files (`records/`, `Proposals/P-0004-dad.md`) were written by `seedBox` from a test
+glass, as the agent.
+
+| Beat | Run 1 (incident 2169) | Run 2 (incident 2180) |
+|---|---|---|
+| Result | **16 of 16 required beats** | **16 of 16 required beats** |
+| Access before the glass: the desk and the door | 403 and 403 ("sprite name must start with 'bgx-glass-'") | 403 and 403 |
+| Access during: the glass | 200 "Break Glass Agent" | 200 |
+| Access after Resolve: the desk and the door | 403 and 403 | 403 and 403 |
+| ER sheet (door / seen) | 10.0 / 11.1 s | 7.8 / 8.8 s |
+| Ada's real edit (an upload from her own Box account) → the door pages her as #1 | about 3 s after the upload finished | about 6 s |
+| Local model's answer written to Box | 77.1 s | 51.5 s |
+| Box writes outside the access window | 0 of 30 | 0 of 30 |
+
+- Ada's edit is not timed by the checker: a save in Box is not on the door's clock. The times above are from the
+  operator's watch log against the door's `on_call_changed` event.
+- After each run, `plan.md` was put back to Ben's version by an upload from Ben's account. The glass leaves
+  `Incidents/<id>/` (the ER sheet, one file per timeline event, the postmortem and the answer) and `Drills/<id>/` in Box,
+  written by the agent account; it never mounts those folders.
+- **Box free plan:** no version history (Box answers that versions cannot be retrieved, and the badge stops at V2), and
+  the gateway's Box connector does not forward folder collaborations, so the people's Box ids were read from each
+  person's own Box session.
