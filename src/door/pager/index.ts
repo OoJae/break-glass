@@ -5,8 +5,10 @@
  *   pushover   (bg-door only) the same UI copy, plus one Pushover message to each recipient with a user key: priority 2
  *              (retry 60, expire 1800, receipts polled every 10 s) only for emergency templates in a real incident,
  *              priority 0 otherwise. A recipient without a key gets the UI copy only (the Demo Family has no keys).
- *              validateUsers() asks Pushover about each key once (at door start); a key it does not know is reported
- *              and then treated as no key, so a typo never costs a real page a 400.
+ *              validateUsers() asks Pushover about each key once (at door start). A key Pushover says does not exist
+ *              ({"user":"invalid"}, and no device error) is reported and then treated as no key, so a typo never costs a
+ *              real page a 400. Any other answer (a token 400, an account with no active device, no answer) is
+ *              reported and the key stays in use: muting a valid key would send its real emergency pages to the UI only.
  * Escalation (escalation.ts) is the same for both: the door calls tick() about once a second, or run().
  * The pager is the only source of "page" UI events:
  *   - a re-ring re-emits the same page_id with a later sent_at (a new ring);
@@ -34,7 +36,7 @@ import {
 } from "../../shared/contracts.ts";
 import { pageCopyOf, pagePriority } from "./copy.ts";
 import { ESCALATION, ackCounts, adoptOrder, dueActions, openIncident, type EscalationAction, type IncidentPages, type TrackedPage } from "./escalation.ts";
-import { createPushover, pushoverMessage, type PushoverCall, type PushoverClient } from "./pushover.ts";
+import { createPushover, pushoverMessage, pushoverReason, type PushoverCall, type PushoverClient } from "./pushover.ts";
 
 export { pageCopyOf, pagePriority } from "./copy.ts";
 export { ESCALATION } from "./escalation.ts";
@@ -56,7 +58,11 @@ export type PagerEvent =
    */
   | { kind: "error"; incident_id: string; message: string };
 
-/** validateUsers(): one roster member with a Pushover key. valid null: Pushover gave no answer, so it is still used. */
+/**
+ * validateUsers(): one roster member with a Pushover key. valid false: Pushover says the key does not exist. valid null:
+ * Pushover did not say that (no answer, or a 4xx about something else, such as the app token or no active device), so
+ * the key is still used.
+ */
 export interface PushoverUserCheck {
   role: RoleId;
   valid: boolean | null;
@@ -343,6 +349,7 @@ export function createPager(backend: PagerBackend, deps: PagerDeps): DoorPager {
 
   const checkUser = async (family: FamilyConfig, role: RoleId, key: string): Promise<PushoverUserCheck> => {
     try {
+      // valid: false only when Pushover said this key does not exist (pushover.ts unknownUserKey); every other failure throws.
       const r = await pushover!.validate(key);
       if (!r.valid) {
         unknownKeys.add(key);
@@ -350,7 +357,7 @@ export function createPager(backend: PagerBackend, deps: PagerDeps): DoorPager {
       }
       return { role, valid: r.valid, devices: r.devices };
     } catch (err) {
-      notify({ kind: "error", incident_id: family.family_id, message: `could not check the Pushover user key of ${role}: ${(err as Error).message}`.slice(0, 200) });
+      notify({ kind: "error", incident_id: family.family_id, message: `could not check the Pushover user key of ${role}, so its pages still go to Pushover: ${pushoverReason(err)}`.slice(0, 200) });
       return { role, valid: null, devices: [] };
     }
   };

@@ -4,7 +4,8 @@
  *   - one JSON request per call to <gateway>/1/…, with no Authorization header and no app token field;
  *   - priority 2 (retry 60, expire 1800) only for a real emergency page; receipts polled, cancelled on our own ack;
  *   - retries: 0: a 5xx or a timeout is tried once and only the 60 s re-ring sends it again; a 4xx is never re-sent;
- *   - validateUsers(): users/validate.json once per key; an unknown key is an `error` event and then gets the UI copy only;
+ *   - validateUsers(): users/validate.json once per key; a key Pushover says does not exist is an `error` event and then
+ *     gets the UI copy only; any other answer (a token 400, no active device, no answer) is reported and the key stays in use;
  *   - the ledger row of each call has its path and status, never the message, its signed link or the user key.
  * The fake answers the way pushover.net/api documents; the live gateway is checked once the connector exists
  * (docs/facts/w6-pushover.md).
@@ -258,6 +259,44 @@ describe("pushover through a fake connector gateway", () => {
       [1, "webphones"],
       [2, "webphones"],
     ]);
+  });
+
+  test("validateUsers: a 400 about the app token says nothing about the keys: both stay in use, each is reported as not checked", async () => {
+    const d = door();
+    const tokenRefused = { status: 400, body: { token: "invalid", errors: ["application token is invalid"], status: 0, request: "r9" } };
+    answers.set("/1/users/validate.json", [tokenRefused, tokenRefused]);
+    expect(await d.pager.validateUsers(REAL)).toEqual([
+      { role: "child_b", valid: null, devices: [] },
+      { role: "child_a", valid: null, devices: [] },
+    ]);
+    const errors = d.events.flatMap((e) => (e.kind === "error" ? [e.message] : []));
+    expect(errors.map((m) => m.split(":")[0])).toEqual(["could not check the Pushover user key of child_b, so its pages still go to Pushover", "could not check the Pushover user key of child_a, so its pages still go to Pushover"]);
+    expect(errors[0]).toContain("HTTP 400: application token is invalid");
+    // Asked again in the same process: the same answer, and the refused requests are not sent again unchanged.
+    expect((await d.pager.validateUsers(REAL)).map((c) => c.valid)).toEqual([null, null]);
+    expect(seen.filter((s) => s.path === "/1/users/validate.json")).toHaveLength(2);
+    // Ben's real emergency page goes to Pushover, not only to the UI.
+    const ben = d.open("1207");
+    const receipt = await d.pager.send(ben);
+    expect([receipt.backend, typeof receipt.receipt]).toEqual(["pushover", "string"]);
+    expect(messagesTo(BEN_KEY).map((s) => s.body?.priority)).toEqual([2]);
+    expect(d.events.filter((e) => e.kind === "sent").map((e) => e.kind === "sent" && e.view.backend)).toEqual(["pushover"]);
+  });
+
+  test("validateUsers: a real key whose account has no active device yet is not muted; its real emergency page goes to Pushover", async () => {
+    const d = door();
+    // pushover.net/api: a user validates only "if there is at least one active device on the account".
+    answers.set("/1/users/validate.json", [{ status: 400, body: { user: "invalid", errors: ["user has no active devices"], status: 0, request: "r10" } }]);
+    expect(await d.pager.validateUsers(REAL)).toEqual([
+      { role: "child_b", valid: null, devices: [] },
+      { role: "child_a", valid: true, devices: ["iphone"] },
+    ]);
+    const errors = d.events.flatMap((e) => (e.kind === "error" ? [e.message] : []));
+    expect(errors).toEqual(["could not check the Pushover user key of child_b, so its pages still go to Pushover: HTTP 400: user has no active devices"]);
+    // Ben adds a device after the check: his real emergency page reaches Pushover.
+    const ben = d.open("1207");
+    expect(await d.pager.send(ben)).toMatchObject({ backend: "pushover" });
+    expect(messagesTo(BEN_KEY).map((s) => s.body?.priority)).toEqual([2]);
   });
 
   test("validateUsers: no answer is reported and the key stays in use; the webphones pager asks nothing", async () => {

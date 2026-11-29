@@ -592,6 +592,8 @@ describe("resolve", () => {
 
 describe("pushover", () => {
   const status = (s: number) => Object.assign(new Error(`HTTP ${s}`), { status: s });
+  /** A refusal as core's GatewayError carries it: the HTTP status, and Pushover's answer as the response text. */
+  const refused = (s: number, body: unknown) => Object.assign(new Error(`HTTP ${s}: ${JSON.stringify(body)}`), { status: s, body: JSON.stringify(body) });
 
   test("a priority-2 page is re-rung by Pushover, not the door; its receipt is polled every 10 s until acked", async () => {
     let acked = false;
@@ -701,12 +703,42 @@ describe("pushover", () => {
     const calls: string[] = [];
     const client = createPushover(async (path, o) => {
       calls.push(path);
-      if ((o.json as { user: string }).user === "bad") throw status(400);
+      if ((o.json as { user: string }).user === "bad") throw refused(400, { user: "invalid", errors: ["user key is invalid"], status: 0, request: "r1" });
       return { status: 1, devices: ["iphone", "pixel"] };
     });
     expect(await client.validate("good")).toEqual({ valid: true, devices: ["iphone", "pixel"] });
     expect(await client.validate("bad")).toEqual({ valid: false, devices: [] });
     expect(await client.validate("bad")).toEqual({ valid: false, devices: [] });
     expect(calls).toEqual(["/1/users/validate.json", "/1/users/validate.json"]);
+  });
+
+  test("users/validate: only Pushover's own 'this user key is invalid' makes a key unknown; any other answer is thrown", async () => {
+    const answers: Record<string, unknown> = {
+      typo: refused(400, { user: "invalid", errors: ["user key is invalid"], status: 0, request: "r1" }),
+      // A fake that gives the body as an object, not as the response text core's GatewayError carries.
+      typo2: Object.assign(new Error("HTTP 400"), { status: 400, body: { user: "invalid", errors: ["user identifier is invalid"], status: 0 } }),
+      token: refused(400, { token: "invalid", errors: ["application token is invalid"], status: 0, request: "r2" }),
+      both: refused(400, { user: "invalid", token: "invalid", errors: ["user key is invalid", "application token is invalid"], status: 0 }),
+      no_device: refused(400, { user: "invalid", errors: ["user has no active devices"], status: 0, request: "r3" }),
+      bare: status(400),
+      html: Object.assign(new Error("HTTP 400"), { status: 400, body: "<html><body>400 Bad Request</body></html>" }),
+      server: refused(500, { user: "invalid", errors: ["user key is invalid"], status: 0 }),
+    };
+    const calls: string[] = [];
+    const client = createPushover(async (_path, o) => {
+      const user = (o.json as { user: string }).user;
+      calls.push(user);
+      throw answers[user];
+    });
+    const outcome = (user: string) => client.validate(user).then(
+      (r) => r.valid,
+      (e: unknown) => `thrown ${(e as { status?: number }).status}`,
+    );
+    const users = Object.keys(answers);
+    const want = [false, false, "thrown 400", "thrown 400", "thrown 400", "thrown 400", "thrown 400", "thrown 500"];
+    expect(await Promise.all(users.map(outcome))).toEqual(want);
+    // Asked again: the same outcome, and only the 5xx goes out again (a 4xx is never re-sent unchanged).
+    expect(await Promise.all(users.map(outcome))).toEqual(want);
+    expect(calls).toEqual([...users, "server"]);
   });
 });
