@@ -14,6 +14,7 @@
  * where audienceReaches(audience, viewer). An invalid event is dropped, so a page copy that carries a link (PageView.text
  * rejects "://", I-26) never reaches a stream.
  */
+import { fileURLToPath } from "node:url";
 import { ledger, type Ledger, type LedgerRow } from "../core/ledger.ts";
 import { audienceReaches, validateUiEvent, type UiAudience, type UiEventType, type UiViewer } from "../shared/contracts.ts";
 
@@ -26,7 +27,11 @@ export interface ServerOptions {
   viewer?: ViewerHook;
 }
 
-const PUBLIC_DIR = new URL("./public/", import.meta.url).pathname;
+/** The static files' directory as a filesystem path: a URL pathname would keep %20 for a space in the checkout path. */
+export function publicDir(moduleUrl: string): string {
+  return fileURLToPath(new URL("./public/", moduleUrl));
+}
+const PUBLIC_DIR = publicDir(import.meta.url);
 const SSE_PING_MS = 15_000;
 const AUDIENCE_RE = /^(public|incident:[0-9]{4,6}|phone:ph-[0-9a-z]{4,12})$/;
 
@@ -82,11 +87,14 @@ export function isFamilyRow(r: Pick<LedgerRow, "data">): boolean {
   return r.data !== null && typeof r.data === "object" && Object.hasOwn(r.data, "family");
 }
 
-/** What a public route may show of a ledger row: the summary and the `data.public` payload, never other data. */
+/**
+ * What a public route may show of a ledger row: the summary and the `data.public` payload, never other data. No row id:
+ * the global autoincrement id would count the {family} rows written between two public rows (I-27). The hash prefix
+ * names a row instead.
+ */
 function publicRow(r: LedgerRow) {
   const data = (r.data && typeof r.data === "object" && (r.data as Record<string, unknown>).public) ?? null;
   return {
-    id: r.id,
     ts: r.ts,
     kind: r.kind,
     actor: r.actor,

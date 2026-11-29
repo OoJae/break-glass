@@ -11,8 +11,11 @@
  *   --auto off  play only the door's own steps; acks, verdicts, the Ada edit and resolve wait for the API
  *
  * POST /api/demo (demo PIN 4242) starts a public demo. POST /api/scan with the capability and PIN printed at start opens
- * a drill on audience incident:<id>, visible only with its token (/drill#t=<token>), as I-27 requires. One incident
- * runs at a time.
+ * a drill on audience incident:<id>, visible only with its token (/drill#t=<token>), as I-27 requires; it preempts a
+ * running demo, as the door does. One incident runs at a time.
+ *
+ * GET /dev/links?token=<session token> (fake door only) lists the signed links a phone would get for that incident's
+ * pages (/a, /q, /i) and a label link (/label), so the confirm, info and label pages can be tried by hand.
  */
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { mkdtempSync } from "node:fs";
@@ -53,6 +56,9 @@ import {
   type IncidentState,
   type IncidentSummary,
   type IncidentView,
+  type DeckView,
+  type JevState,
+  type LessonsStored,
   type LinkAction,
   type LogisticsAnswer,
   type MetricsReport,
@@ -61,6 +67,7 @@ import {
   type PageView,
   type PhoneRow,
   type PhoneState,
+  type PostmortemReady,
   type ProofCheck,
   type ProofResult,
   type RenderContext,
@@ -85,6 +92,10 @@ const HOSPITAL = "hosp_02";
 const AGENT_NAME = "Break Glass (agent)";
 const GATEWAY_403 = "sprite name must start with 'bgx-glass-'";
 const SHELF_CHUNKS = 149;
+/** The fake family's desk namespace (drills), and the demo's. */
+const FAMILY_NAMESPACE = "fam-fake01";
+/** How often the synthetic banner is repeated on the public stream, so a viewer who arrives late still sees it. */
+const BANNER_EVERY_MS = 5000;
 
 type Setup = "A" | "B";
 export interface FakeDoorOptions {
@@ -92,6 +103,8 @@ export interface FakeDoorOptions {
   speed?: number;
   setup?: Setup;
   auto?: boolean;
+  /** Repeat the synthetic banner this often (ms). */
+  bannerEveryMs?: number;
 }
 export interface FakeDoor {
   url: string;
@@ -103,6 +116,8 @@ export interface FakeDoor {
   failures: string[];
   /** Resolves when no incident script is running. */
   settled(): Promise<void>;
+  /** How many labels each accepted POST /api/labels carried. */
+  labelsReceived: readonly number[];
   stop(): void;
 }
 
@@ -111,6 +126,11 @@ interface Member {
   name: string;
   rank: number | null;
   phone_id: string;
+}
+/** A door-made Yes/No (an action page such as pet_care): d-<id>-9NN, answered by the role it went to. */
+interface DoorAsk {
+  role: RoleId;
+  step: DecisionRecord["step"];
 }
 /** SYNTHETIC: the Demo Family (fictional people). */
 const MEMBERS: readonly Member[] = [
@@ -143,8 +163,11 @@ interface Incident {
   replay: UiEvent[];
   onCall: RoleId[];
   answered: Set<string>;
+  doorAsks: Map<string, DoorAsk>;
+  postmortem: PostmortemReady | null;
+  lessons: LessonsStored | null;
   timers: Array<ReturnType<typeof setTimeout>>;
-  n: { page: number; event: number; query: number; q: number; seq: number };
+  n: { page: number; event: number; query: number; q: number; seq: number; door: number };
   openedMs: number;
 }
 
@@ -223,20 +246,45 @@ export function syntheticMetrics(): MetricsReport {
     generated_at: at,
     git_sha: null,
     records: [
-      rec("M1", "birth.pin_to_er_sheet_s", "PIN to ER sheet", 6.2, "s", 12, 6.2, 9.8),
-      rec("M1", "birth.pin_to_first_page_s", "PIN to first page", 0.4, "s", 12, 0.4, 0.7),
-      rec("M8", "pinecone.margin.dense", "Runner-up / winner score, dense", 0.967, "ratio", 20, null, null),
-      rec("M8", "pinecone.margin.sparse", "Runner-up / winner score, sparse", 0.718, "ratio", 20, null, null),
-      rec("M9", "privacy.provider_bytes_out", "Bytes from the glass to model providers", 0, "bytes", 12, null, null),
+      rec("M1", "m1.pin_to_first_page_s", "PIN → first page accepted", 0.4, "s", 12, 0.4, 0.7),
+      rec("M1", "m1.pin_to_er_sheet_s", "PIN → ER sheet written", 6.2, "s", 12, 6.2, 9.8),
+      rec("M1", "m1.delete_to_404_ms", "Resolve: DELETE → GET 404", 500, "ms", 12, 500, 710),
+      rec("M8", "m8.margin.dense", "Dense index (bg-city-dense)", 0.967, "ratio", 20, null, null),
+      rec("M8", "m8.margin.sparse", "Sparse index (bg-city-sparse)", 0.718, "ratio", 20, null, null),
+      rec("M9", "m9.glass_out_bytes", "Bytes that crossed the airlock out of the glass", 2140, "bytes", 12, null, null),
+      rec("M9", "m9.provider_bytes_out", "Bytes from the glass to model providers", 0, "bytes", 12, null, null),
     ],
   };
+}
+
+/** SYNTHETIC: a five-item label deck for the blind label page (no p is ever served). */
+export function syntheticDeck(): DeckView {
+  const state = (local_time: string, weekday: JevState["weekday"], overnight: boolean): JevState => ({
+    situation: "er_visit",
+    local_time,
+    weekday,
+    on_call: ["child_b", "child_a", "spouse"],
+    notify: ["aunt"],
+    place: HOSPITAL,
+    needs: { pet_care_by: null, school_pickup_by: null, overnight_bag: overnight, pharmacy_tonight: true, parking: false, hotel_for: null },
+  });
+  const items: DeckView["items"] = [
+    { item_id: "i-01-001", step: "notify_relative", state: state("02:07", "Sun", false) },
+    { item_id: "i-01-002", step: "notify_relative", state: state("19:30", "Tue", true) },
+    { item_id: "i-01-003", step: "notify_relative", state: state("23:55", "Fri", false) },
+    { item_id: "i-01-004", step: "notify_relative", state: state("06:10", "Mon", true) },
+    { item_id: "i-01-005", step: "notify_relative", state: state("14:20", "Sat", false) },
+  ];
+  return { deck_id: "deck-01", purpose: "graduation", items };
 }
 
 const b64u = (b: Buffer | string) => Buffer.from(b).toString("base64url");
 /** Shared by every fake door in the process, so two of them (tests) never reuse an incident id. */
 let lastIncidentId: string | null = null;
+/** Resolved runs in this process: the second one supersedes the first one's lessons, as re-upserting does on the desk. */
+let resolvedRuns = 0;
 
-export function startFakeDoor({ port = 8090, speed = 1, setup = "B", auto = true }: FakeDoorOptions = {}): FakeDoor {
+export function startFakeDoor({ port = 8090, speed = 1, setup = "B", auto = true, bannerEveryMs = BANNER_EVERY_MS }: FakeDoorOptions = {}): FakeDoor {
   process.env.AGENT_HOME ??= mkdtempSync(join(tmpdir(), "bg-fake-door-"));
   const key = randomBytes(32);
   const capability = b64u(randomBytes(16)).slice(0, 22);
@@ -246,6 +294,11 @@ export function startFakeDoor({ port = 8090, speed = 1, setup = "B", auto = true
   let live: Incident | null = null;
   const joined = new Map<string, { row: PhoneRow; incident_id: string }>();
   const at = (ms: number) => Math.max(0, Math.round(ms / speed));
+  /** Incident-less logistics answers (query ids l-0000-NNN, the door's scope for queries with no incident). */
+  const looseAnswers = new Map<string, LogisticsAnswer>();
+  let looseQueries = 0;
+  const deck = syntheticDeck();
+  const labelsReceived: number[] = [];
 
   const door: ComputerRow =
     setup === "A"
@@ -309,7 +362,10 @@ export function startFakeDoor({ port = 8090, speed = 1, setup = "B", auto = true
     inc.timeline.push({ event, text });
     say(inc, "timeline", { incident_id: inc.summary.incident_id, event, text });
   }
-  function page(inc: Incident, role: RoleId, template_id: TemplateId, slots: PageSlots): PageView {
+  /** Send one page. A template with Yes/No links needs the decision they answer (as the door's page sender does). */
+  function page(inc: Incident, role: RoleId, template_id: TemplateId, slots: PageSlots, decision_id: string | null = null): PageView {
+    const yesNo = PAGE_TEMPLATES[template_id].text.includes("{yes_url}");
+    if (yesNo !== (decision_id !== null)) throw new Error(`fake door: ${template_id} ${yesNo ? "needs" : "takes no"} decision id`);
     const p: PageView = {
       page_id: `p-${inc.summary.incident_id}-${pad(++inc.n.page)}`,
       incident_id: inc.summary.incident_id,
@@ -322,6 +378,7 @@ export function startFakeDoor({ port = 8090, speed = 1, setup = "B", auto = true
       sent_at: iso(),
       acked_at: null,
       escalated: false,
+      decision_id,
     };
     inc.pages.push(p);
     say(inc, "page", { page: p });
@@ -391,14 +448,28 @@ export function startFakeDoor({ port = 8090, speed = 1, setup = "B", auto = true
     const newest = ringing(inc, role).at(-1);
     if (newest) ack(inc, newest.page_id);
   }
+  /** An answer to a desk ASK, or to a door-made Yes/No action page. The first answer wins. */
   function verdict(inc: Incident, decisionId: string, v: "yes" | "no", by: RoleId): ApiErrorCode | null {
     const d = inc.decisions.find((x) => x.decision_id === decisionId);
-    if (!d) return "not_found";
-    if (d.decision !== "ask" || d.template_id !== "ask_yes_no") return "bad_request";
+    const door = inc.doorAsks.get(decisionId);
+    if (!d && !door) return "not_found";
+    if (d && (d.decision !== "ask" || d.template_id !== "ask_yes_no")) return "bad_request";
     if (inc.answered.has(decisionId)) return "busy";
     inc.answered.add(decisionId);
-    line(inc, "ask_answered", { role: by, step: d.step, verdict: v });
-    if (v === "yes" && d.on_yes) for (const r of d.on_yes.to) page(inc, r, d.on_yes.template_id, d.on_yes.slots);
+    if (door) {
+      line(inc, "ask_answered", { role: door.role, step: door.step, verdict: v });
+      return null;
+    }
+    line(inc, "ask_answered", { role: by, step: d!.step, verdict: v });
+    if (v === "yes" && d!.on_yes) {
+      const y = d!.on_yes;
+      const yesNo = PAGE_TEMPLATES[y.template_id].text.includes("{yes_url}");
+      for (const r of y.to) {
+        const id = yesNo ? `d-${inc.summary.incident_id}-${900 + ++inc.n.door}` : null;
+        if (id) inc.doorAsks.set(id, { role: r, step: d!.step });
+        page(inc, r, y.template_id, y.slots, id);
+      }
+    }
     return null;
   }
   function edit(inc: Incident, editId: FakeEditId) {
@@ -412,8 +483,9 @@ export function startFakeDoor({ port = 8090, speed = 1, setup = "B", auto = true
     line(inc, "roster_updated");
     const order = inc.onCall.map((r) => MEMBERS.find((m) => m.role === r)!.phone_id);
     inc.phones = new Map([...order, "ph-aunt01"].map((id) => [id, inc.phones.get(id)!]));
+    inc.onCall.forEach((role, i) => setPhone(inc, role, inc.phones.get(MEMBERS.find((m) => m.role === role)!.phone_id)!.state, { rank: i + 1 }));
     page(inc, "child_a", "on_call_changed", { rank: 1, place: HOSPITAL });
-    for (const d of inc.decisions) if (d.template_id === "ask_yes_no" && !inc.answered.has(d.decision_id)) page(inc, "child_a", "ask_yes_no", { step: d.step });
+    for (const d of inc.decisions) if (d.template_id === "ask_yes_no" && !inc.answered.has(d.decision_id)) page(inc, "child_a", "ask_yes_no", { step: d.step }, d.decision_id);
   }
   function escalate(inc: Incident, role: RoleId) {
     const p = inc.pages.find((x) => x.role === role && x.template_id === "incident_open" && !x.acked_at);
@@ -458,13 +530,14 @@ export function startFakeDoor({ port = 8090, speed = 1, setup = "B", auto = true
       say(inc, "proof", { result: r });
     });
   }
+  /** A logistics query: an incident's own (l-<id>-NNN), or one with no incident (l-0000-NNN, never another incident's id). */
   function logistics(owner: Incident | null, need: NeedKind, place: string, live: boolean): string {
-    const id = owner?.summary.incident_id ?? lastIncidentId ?? "800000";
-    const query_id = `l-${id}-${pad(owner ? ++owner.n.query : 900 + Math.floor(Math.random() * 99))}`;
+    const query_id = owner ? `l-${owner.summary.incident_id}-${pad(++owner.n.query)}` : `l-0000-${pad(++looseQueries)}`;
     const delay = live ? 10_100 : 490;
     const send = () => {
       const a = pharmacyAnswer(query_id, need, place, live ? "live" : "memory", delay);
-      owner?.logistics.set(query_id, a);
+      if (owner) owner.logistics.set(query_id, a);
+      else looseAnswers.set(query_id, a);
       say(owner, "logistics", { answer: a }, owner?.audience ?? "public");
       if (owner) line(owner, "logistics_found", { need, place });
     };
@@ -483,8 +556,22 @@ export function startFakeDoor({ port = 8090, speed = 1, setup = "B", auto = true
     later(inc, 1500, () => {
       crossing(inc, "glass", "door", "postmortem_ready", ["ok", "files", "box_writes_total", "box_writes_outside_window", "error"]);
       glassStatus(inc, { phase: "resolved" });
+      inc.postmortem = { ok: true, files: inc.summary.mode === "real" ? ["postmortem"] : ["postmortem", "review"], box_writes_total: 4 + inc.n.event, box_writes_outside_window: 0, error: null };
+      say(inc, "postmortem", { incident_id: inc.summary.incident_id, result: inc.postmortem });
       line(inc, "postmortem_written");
-      line(inc, "lessons_kept", { count: 4 });
+    });
+    later(inc, 1800, () => {
+      const run = ++resolvedRuns;
+      inc.lessons = {
+        kept: 4,
+        superseded: run > 1 ? 2 : 0,
+        rejected: 0,
+        namespace: inc.summary.mode === "demo" ? "demo" : FAMILY_NAMESPACE,
+        audit: { canaries: 30, max_similarity: 0.41, exact_hits: 0, positive_min: 0.83, baseline_max: 0.44 },
+      };
+      crossing(inc, "desk", "door", "lessons_stored", ["kept", "superseded", "rejected", "namespace", "audit"]);
+      say(inc, "lessons", { incident_id: inc.summary.incident_id, stored: inc.lessons });
+      line(inc, "lessons_kept", { count: inc.lessons.kept });
     });
     later(inc, 2000, () => setGlass(inc, { state: "dying" }));
     later(inc, 2600, () => {
@@ -511,17 +598,36 @@ export function startFakeDoor({ port = 8090, speed = 1, setup = "B", auto = true
   }
 
   // ---- the script ----
+  const idlePhone = (m: Member): PhoneRow => ({ phone_id: m.phone_id, role: m.role, display_name: m.name, state: "idle", page_id: null, rang_at: null, acked_at: null, joined: "drill_page", rank: m.rank });
+
+  /** A real or drill scan stops a running demo, as the door does: its glass is deleted and the demo resolves. */
+  function preempt(demo: Incident) {
+    for (const t of demo.timers) clearTimeout(t);
+    demo.timers = [];
+    say(null, "banner", { text: `demo ${demo.summary.incident_id} was stopped: a family emergency needs its glass`, level: "info" });
+    if (demo.summary.state !== "resolving") setIncident(demo, "resolving");
+    if (demo.glass && demo.glass.state !== "gone") {
+      if (demo.glass.state !== "dying") setGlass(demo, { state: "dying" });
+      const gone = Date.now();
+      setGlass(demo, { state: "gone", gone_at: iso(gone), lived_s: Math.round((gone - Date.parse(demo.glass.born_at!)) / 1000), cost_usd: 0.0008 });
+    }
+    for (const m of MEMBERS) setPhone(demo, m.role, "idle");
+    ledger().record({ kind: "incident", actor: "fake-door", summary: "demo preempted", data: ledgerData("public", { incident_id: demo.summary.incident_id, mode: "demo", event: "preempted", situation: demo.summary.situation, t_ms: Date.now() - demo.openedMs }) });
+    setIncident(demo, "resolved", { resolved_at: iso() });
+    if (live === demo) live = null;
+  }
+
   function open(mode: IncidentMode): Incident {
     const id = nextIncidentId(lastIncidentId, new Date(), "dev");
     lastIncidentId = id;
     const audience = audienceFor(mode, id);
     const inc: Incident = {
-      summary: { incident_id: id, mode, situation: "er_visit", state: "opening", opened_at: iso(), resolved_at: null, glass: null, t_er_sheet_ms: null },
+      summary: { incident_id: id, mode, situation: "er_visit", state: "opening", opened_at: iso(), resolved_at: null, glass: null, t_er_sheet_ms: null, tz: TZ },
       audience,
       token: mint(mode === "demo" ? "demo" : "incident", { i: id }),
       glass: null,
       glassStatus: null,
-      phones: new Map(MEMBERS.map((m) => [m.phone_id, { phone_id: m.phone_id, role: m.role, display_name: m.name, state: "idle", page_id: null, rang_at: null, acked_at: null, joined: "drill_page" }])),
+      phones: new Map(MEMBERS.map((m) => [m.phone_id, idlePhone(m)])),
       pages: [],
       decisions: [],
       timeline: [],
@@ -533,8 +639,11 @@ export function startFakeDoor({ port = 8090, speed = 1, setup = "B", auto = true
       replay: [],
       onCall: MEMBERS.filter((m) => m.rank !== null).map((m) => m.role),
       answered: new Set(),
+      doorAsks: new Map(),
+      postmortem: null,
+      lessons: null,
       timers: [],
-      n: { page: 0, event: 0, query: 0, q: 0, seq: 0 },
+      n: { page: 0, event: 0, query: 0, q: 0, seq: 0, door: 0 },
       openedMs: Date.now(),
     };
     incidents.set(id, inc);
@@ -576,7 +685,6 @@ export function startFakeDoor({ port = 8090, speed = 1, setup = "B", auto = true
       glassStatus(inc, { phase: "self_check" });
     });
     step(2000, () => glassStatus(inc, { phase: "locked", egress_ok: true, timings_ms: { ...inc.glassStatus!.timings_ms, self_check: 180 } }));
-    step(2200, () => probe(inc, "glass", "during"));
     act(2600, () => ackRole(inc, "child_a"));
     step(3000, () => glassStatus(inc, { phase: "mounted", binder: { files: 12, bytes: 48_213, skipped: 0 }, box: { ...inc.glassStatus!.box, reads: 13 }, timings_ms: { ...inc.glassStatus!.timings_ms, mount: 1100 } }));
     step(5800, () => {
@@ -586,6 +694,7 @@ export function startFakeDoor({ port = 8090, speed = 1, setup = "B", auto = true
       setIncident(inc, "live", { t_er_sheet_ms: ms });
       line(inc, "er_sheet_written", { latency_s: Math.round(ms / 1000) });
       for (const r of inc.onCall) page(inc, r, "er_sheet_ready", {});
+      probe(inc, "glass", "during");
     });
     step(6500, () => {
       crossing(inc, "glass", "door", "needs", ["playbook_hint", "local_time", "weekday", "on_call", "notify", "place", "needs", "allow_auto", "plan_version"]);
@@ -599,7 +708,7 @@ export function startFakeDoor({ port = 8090, speed = 1, setup = "B", auto = true
       inc.decisions = demoDecisions(id);
       for (const d of inc.decisions) {
         say(inc, "decision", { incident_id: id, decision: d });
-        if (d.template_id) for (const r of d.to) page(inc, r, d.template_id, d.slots);
+        if (d.template_id) for (const r of d.to) page(inc, r, d.template_id, d.slots, d.template_id === "ask_yes_no" ? d.decision_id : null);
         if (d.decision === "auto") line(inc, "decision_auto", { step: d.step });
         if (d.template_id === "ask_yes_no") line(inc, "ask_sent", { role: d.to[0]!, step: d.step });
       }
@@ -654,7 +763,7 @@ export function startFakeDoor({ port = 8090, speed = 1, setup = "B", auto = true
   const latestDemo = () => [...incidents.values()].filter((i) => i.summary.mode === "demo").pop() ?? null;
 
   function view(inc: Incident): IncidentView {
-    return { ...inc.summary, pages: inc.pages, decisions: inc.decisions, timeline: inc.timeline, airlock: inc.airlock, glass_status: inc.glassStatus, proofs: inc.proofs, access: inc.access, answers: inc.answers };
+    return { ...inc.summary, pages: inc.pages, decisions: inc.decisions, timeline: inc.timeline, airlock: inc.airlock, glass_status: inc.glassStatus, proofs: inc.proofs, access: inc.access, answers: inc.answers, postmortem: inc.postmortem, lessons: inc.lessons };
   }
 
   async function route(req: Request, url: URL): Promise<Response | undefined> {
@@ -670,7 +779,7 @@ export function startFakeDoor({ port = 8090, speed = 1, setup = "B", auto = true
     }
     if (get && path === "/api/phones") {
       const inc = byToken(token) ?? latestDemo();
-      const phones = inc ? [...inc.phones.values()] : MEMBERS.map((m): PhoneRow => ({ phone_id: m.phone_id, role: m.role, display_name: m.name, state: "idle", page_id: null, rang_at: null, acked_at: null, joined: "drill_page" }));
+      const phones = inc ? [...inc.phones.values()] : MEMBERS.map(idlePhone);
       return reply("PhoneRows", [...phones, ...[...joined.values()].filter((j) => !inc || j.incident_id === inc.summary.incident_id).map((j) => j.row)]);
     }
     if (get && path === "/api/incidents") return reply("IncidentSummaries", [...incidents.values()].filter((i) => visible(i, token)).map((i) => i.summary));
@@ -707,7 +816,7 @@ export function startFakeDoor({ port = 8090, speed = 1, setup = "B", auto = true
       if (b.value.cap !== capability) return fail(401, "bad_capability");
       if (b.value.pin !== pin) return fail(401, "bad_pin", { tries_left: 4 });
       if (live && live.summary.mode !== "demo") return reply("ScanResponse", { incident_id: live.summary.incident_id, state: live.summary.state, token: live.token });
-      if (live) return fail(409, "busy");
+      if (live) preempt(live);
       const inc = open(b.value.drill ? "drill" : "real");
       return reply("ScanResponse", { incident_id: inc.summary.incident_id, state: inc.summary.state, token: inc.token });
     }
@@ -752,7 +861,8 @@ export function startFakeDoor({ port = 8090, speed = 1, setup = "B", auto = true
       const inc = b.value.incident_id ? incidents.get(b.value.incident_id) : (live ?? latestDemo());
       if (!inc || inc.summary.mode !== "demo" || !ROLES.has(b.value.role)) return fail(403, "forbidden");
       const phone_id = `ph-${b64u(randomBytes(6)).toLowerCase().replace(/[^0-9a-z]/g, "0").slice(0, 8)}`;
-      const row: PhoneRow = { phone_id, role: b.value.role, display_name: `${ROLES.get(b.value.role)} (own phone)`, state: "idle", page_id: null, rang_at: null, acked_at: null, joined: "own_phone" };
+      const rank = MEMBERS.find((m) => m.role === b.value.role)?.rank ?? null;
+      const row: PhoneRow = { phone_id, role: b.value.role, display_name: `${ROLES.get(b.value.role)} (own phone)`, state: "idle", page_id: null, rang_at: null, acked_at: null, joined: "own_phone", rank };
       joined.set(phone_id, { row, incident_id: inc.summary.incident_id });
       say(inc, "phone", { row });
       const t = mint("phone", { i: inc.summary.incident_id, h: phone_id, r: b.value.role });
@@ -776,7 +886,78 @@ export function startFakeDoor({ port = 8090, speed = 1, setup = "B", auto = true
       const err = ack(inc, pg.page_id);
       return err ? fail(400, err) : accepted(200);
     }
+    return linkRoute(req, url);
+  }
+
+  /** The routes behind the links a phone gets (I-33: only a POST changes state) and the blind label deck. */
+  async function linkRoute(req: Request, url: URL): Promise<Response | undefined> {
+    const path = url.pathname;
+    const post = req.method === "POST";
+    const ackLink = /^\/a\/([^/]+)$/.exec(path);
+    if (post && ackLink) {
+      const p = verify(ackLink[1]!, ["ack"]);
+      const inc = p?.i ? incidents.get(p.i) : undefined;
+      if (!p || !inc || !p.p) return fail(403, "forbidden");
+      if (inc.summary.state === "resolved") return fail(409, "busy");
+      const err = ack(inc, p.p);
+      return err ? fail(err === "not_found" ? 404 : 400, err) : accepted(200);
+    }
+    const verdictLink = /^\/q\/([^/]+)$/.exec(path);
+    if (post && verdictLink) {
+      const p = verify(verdictLink[1]!, ["verdict"]);
+      const b = await body<{ v: "yes" | "no" }>(req, "LinkVerdictRequest");
+      if (!b.ok) return b.res;
+      const inc = p?.i ? incidents.get(p.i) : undefined;
+      if (!p || !inc || !p.d || !p.r) return fail(403, "forbidden");
+      if (inc.summary.state === "resolved") return fail(409, "busy");
+      const err = verdict(inc, p.d, b.value.v, p.r);
+      return err ? fail(err === "not_found" ? 404 : err === "busy" ? 409 : 400, err) : accepted(200);
+    }
+    const info = /^\/api\/info\/([^/]+)$/.exec(path);
+    if (req.method === "GET" && info) {
+      const p = verify(info[1]!, ["info"]);
+      if (!p?.q) return fail(403, "forbidden");
+      const answer = (p.i ? incidents.get(p.i)?.logistics.get(p.q) : undefined) ?? looseAnswers.get(p.q);
+      return answer ? reply("LogisticsAnswer", answer) : fail(404, "not_found");
+    }
+    const deckRoute = /^\/api\/decks\/(deck-[0-9]{2})$/.exec(path);
+    if (req.method === "GET" && deckRoute) {
+      const p = verify(url.searchParams.get("token"), ["label"]);
+      if (!p) return fail(403, "forbidden");
+      return p.k === deckRoute[1] && deck.deck_id === p.k ? reply("DeckView", deck) : fail(404, "not_found");
+    }
+    if (post && path === "/api/labels") {
+      const b = await body<{ token: string; deck_id: string; labels: Array<{ item_id: string; label: string }> }>(req, "LabelsRequest");
+      if (!b.ok) return b.res;
+      const p = verify(b.value.token, ["label"]);
+      if (!p) return fail(403, "forbidden");
+      if (p.k !== b.value.deck_id || deck.deck_id !== p.k) return fail(404, "not_found");
+      if (b.value.labels.some((l) => !deck.items.some((i) => i.item_id === l.item_id))) return fail(400, "bad_request", { issues: ["a label names an item that is not in the deck"] });
+      labelsReceived.push(b.value.labels.length);
+      return accepted(200);
+    }
+    if (req.method === "GET" && path === "/dev/links") return devLinks(url);
     return undefined;
+  }
+
+  /**
+   * Fake door only: the links a phone would get for an incident's pages, so /a, /q, /i and /label can be opened by hand.
+   * Needs that incident's session token; the label link needs none (a label token names no incident).
+   */
+  function devLinks(url: URL): Response {
+    const inc = byToken(url.searchParams.get("token"));
+    const label = `${url.origin}/label/${mint("label", { k: deck.deck_id, r: "child_a" })}`;
+    if (!inc) return Response.json({ label, pages: [] });
+    const i = inc.summary.incident_id;
+    const pages = inc.pages.map((p) => ({
+      page_id: p.page_id,
+      role: p.role,
+      template_id: p.template_id,
+      ack: PAGE_TEMPLATES[p.template_id].ack ? `${url.origin}/a/${mint("ack", { i, p: p.page_id, r: p.role })}` : null,
+      yes: p.decision_id ? `${url.origin}/q/${mint("verdict", { i, d: p.decision_id, r: p.role })}?v=yes` : null,
+    }));
+    const info = [...inc.logistics.keys()].map((q) => `${url.origin}/i/${mint("info", { i, q })}`);
+    return Response.json({ label, pages, info });
   }
 
   function viewer(_req: Request, url: URL): UiViewer | null {
@@ -790,6 +971,7 @@ export function startFakeDoor({ port = 8090, speed = 1, setup = "B", auto = true
   }
 
   const server = startServer({ port, extraRoutes: [route], viewer });
+  const banner = setInterval(() => say(null, "banner", { text: SYNTHETIC_BANNER, level: "info" }), bannerEveryMs);
   return {
     url: `http://localhost:${server.port}`,
     capability,
@@ -797,7 +979,9 @@ export function startFakeDoor({ port = 8090, speed = 1, setup = "B", auto = true
     demoPin: DEMO_PIN,
     failures,
     settled: () => (live ? new Promise<void>((r) => waiters.push(r)) : Promise.resolve()),
+    labelsReceived,
     stop: () => {
+      clearInterval(banner);
       for (const inc of incidents.values()) for (const t of inc.timers) clearTimeout(t);
       server.stop(true);
     },
@@ -816,4 +1000,5 @@ if (import.meta.main) {
   const fake = startFakeDoor({ port: Number(flag(argv, "port") ?? 8090), speed: Number(flag(argv, "speed") ?? 1), setup, auto: flag(argv, "auto") !== "off" });
   console.log(`fake door (synthetic) on ${fake.url}/drill  ·  setup ${setup}  ·  demo PIN ${fake.demoPin}`);
   console.log(`drill scan: POST /api/scan {"cap":"${fake.capability}","pin":"${fake.pin}","drill":true}`);
+  console.log(`page links (/a, /q, /i, /label): GET ${fake.url}/dev/links?token=<demo token from #t=>`);
 }

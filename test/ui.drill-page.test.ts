@@ -25,11 +25,13 @@ beforeAll(async () => {
 afterAll(() => server.stop(true));
 
 describe("/drill", () => {
-  test("has the M1 testids and the resolve button, with the access strip first", () => {
+  test("has the 12 panels BUILD_SPEC §5 W4 requires, with the access strip first", () => {
     const ids = [...html.matchAll(/data-testid="([a-z]+)"/g)].map((m) => m[1]);
-    for (const id of ["access", "computers", "phones", "timeline", "resolve"]) expect(ids).toContain(id);
+    const required = ["access", "computers", "phones", "timeline", "decisions", "airlock", "proof", "bill", "logistics", "ask", "resolve", "charts"];
+    expect([...ids].sort()).toEqual([...required].sort());
     expect(ids[0]).toBe("access");
     expect(html).toContain("Who can open the binder right now");
+    for (const id of required) expect(html).toMatch(new RegExp(`data-testid="${id}"[^>]*>\\s*<h2>[^<]+</h2>\\s*<div data-body`));
   });
 
   test("is HTML with no-store, no-referrer and a strict CSP", () => {
@@ -54,10 +56,10 @@ describe("/drill", () => {
   });
 
   test("its scripts and stylesheet are served", async () => {
-    for (const path of ["/js/drill.js", "/js/render.js", "/js/store.js", "/js/contract.js", "/vendor/uqr.mjs", "/css/drill.css"]) {
+    for (const path of ["/js/drill.js", "/js/render.js", "/js/store.js", "/js/contract.js", "/js/view.js", "/js/charts.js", "/vendor/uqr.mjs", "/css/drill.css", "/favicon.svg"]) {
       const res = await fetch(`http://localhost:${server.port}${path}`);
       expect(res.status).toBe(200);
-      expect(res.headers.get("content-type") ?? "").toMatch(path.endsWith(".css") ? /text\/css/ : /javascript/);
+      expect(res.headers.get("content-type") ?? "").toMatch(path.endsWith(".css") ? /text\/css/ : path.endsWith(".svg") ? /image\/svg/ : /javascript/);
     }
   });
 });

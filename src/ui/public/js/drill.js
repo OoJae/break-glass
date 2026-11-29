@@ -1,16 +1,34 @@
-// The drill page controller: loads the door's snapshot, follows /events, and re-renders the panels through render.js.
-// Public by default (demos); /drill#t=<incident token> is the family view of a real or drill incident.
+// The drill page controller: loads the door's snapshot, follows /events, and re-renders the panels through view.js.
+// Public by default (demos). /drill#t=<token>: a demo session token (the page that started the demo keeps it there, so
+// it survives a reload and can be handed to scripts/beats.ts), or a family's incident token (the family view of a
+// real or drill incident, which never follows public demos).
 import { encode } from "../vendor/uqr.mjs";
-import { TOKEN_RE, UI_EVENT_TYPES } from "./contract.js";
-import { errorText, renderAccess, renderComputers, renderPhones, renderTimeline, statusText, sync } from "./render.js";
-import { accessModel, applyEvent, computersModel, createState, familyOffset, focusIncident, loadSnapshot, phonesModel, timelineModel } from "./store.js";
+import { renderCharts } from "./charts.js";
+import { DEMO_PLACES, TOKEN_RE, UI_EVENT_TYPES, tokenClaims } from "./contract.js";
+import { errorText, statusText, sync } from "./render.js";
+import { PANELS, applyEvent, focusIncident, isOpen, loadSnapshot, markAnswered, phonesNeedRefetch, createState } from "./store.js";
+import { panelNodes } from "./view.js";
 
-const SESSION_KEY = "bg.demo";
-const ALL = ["controls", "access", "computers", "phones", "timeline", "banner"];
+/** How long boot waits for the stream's hello before it loads the REST snapshot anyway. */
+const HELLO_WAIT_MS = 3000;
+/** A proof whose result has not arrived by then frees its button. */
+const PROOF_WAIT_MS = 30_000;
 
 const state = createState();
 const busy = new Set();
-const ui = { familyToken: hashToken(), session: readSession(), focus: null, join: { state: "idle" }, message: null };
+const ui = {
+  token: hashToken(),
+  claims: null,
+  focus: null,
+  join: { state: "idle" },
+  message: null,
+  box: null,
+  metrics: null,
+  logistics: { need: "pharmacy_24h", place: DEMO_PLACES[0].id, live: false, pending: false },
+  ownQueries: [],
+  pendingAsks: [],
+};
+ui.claims = tokenClaims(ui.token);
 
 const $ = (sel) => document.querySelector(sel);
 const bodyOf = (testid) => document.querySelector(`[data-testid="${testid}"] [data-body]`);
@@ -19,27 +37,14 @@ function hashToken() {
   const t = new URLSearchParams(location.hash.slice(1)).get("t");
   return t && TOKEN_RE.test(t) ? t : null;
 }
-function readSession() {
-  try {
-    const s = JSON.parse(sessionStorage.getItem(SESSION_KEY) ?? "null");
-    return s && TOKEN_RE.test(s.token) ? s : null;
-  } catch {
-    return null;
-  }
-}
-function saveSession(s) {
-  try {
-    sessionStorage.setItem(SESSION_KEY, JSON.stringify(s));
-  } catch {
-    /* private mode: the session lasts as long as the page */
-  }
-}
 
-/** Family links widen what the door shows; demos are public, so their token is only for actions. */
-const withToken = (path) => (ui.familyToken ? `${path}?token=${encodeURIComponent(ui.familyToken)}` : path);
-const actToken = () => ui.familyToken ?? (ui.session?.incident_id === ui.focus ? ui.session.token : null);
+/** The family view: an incident token for a real or drill incident. Its page stays on that incident. */
+const familyView = () => ui.claims?.a === "incident";
+/** REST and stream URLs carry the token, so a family view sees its incident (demos are public anyway). */
+const withToken = (path) => (ui.token ? `${path}${path.includes("?") ? "&" : "?"}token=${encodeURIComponent(ui.token)}` : path);
+/** The token acts only on the incident it was issued for. */
+const actToken = () => (ui.token && ui.claims?.i === ui.focus ? ui.token : null);
 const focused = () => (ui.focus ? (state.incidents.get(ui.focus) ?? null) : null);
-const isOpen = (inc) => !!inc && inc.state !== "resolved" && inc.state !== "failed";
 
 async function api(method, path, payload) {
   const init = method === "GET" ? {} : { method, headers: { "content-type": "application/json" }, body: JSON.stringify(payload) };
@@ -53,13 +58,9 @@ async function api(method, path, payload) {
 
 function renderControls() {
   const inc = focused();
-  const open = isOpen(inc);
-  $("#status").textContent = statusText(inc);
-  $("#start").hidden = !!ui.familyToken || (open && !!actToken());
-  $("#lede").hidden = !!ui.familyToken;
-  const resolve = $('[data-testid="resolve"]');
-  resolve.hidden = !(open && actToken());
-  resolve.disabled = busy.has("resolve");
+  $("#status").textContent = familyView() && !inc ? "Loading the incident…" : statusText(inc);
+  $("#start").hidden = familyView() || isOpen(inc);
+  $("#lede").hidden = familyView();
   $("#message").textContent = ui.message ?? "";
 }
 
@@ -67,30 +68,39 @@ function renderBanner() {
   const el = $("#banner");
   el.hidden = !state.banner;
   el.textContent = state.banner?.text ?? "";
+  el.className = `banner level-${state.banner?.level ?? "info"}`;
 }
 
-/** Times on the page use the family's clock, the same one the door's timeline lines are written in. */
+function ctx() {
+  return {
+    focus: ui.focus,
+    now: Date.now(),
+    live: true,
+    token: actToken(),
+    busy,
+    join: ui.join,
+    box: ui.box,
+    places: familyView() ? [] : DEMO_PLACES,
+    logistics: ui.logistics,
+    ownQueries: ui.ownQueries,
+    pendingAsks: ui.pendingAsks,
+  };
+}
+
 function render(panels) {
-  const now = Date.now();
-  const id = ui.focus;
-  const inc = focused();
-  const tz = familyOffset(state, id) ?? undefined;
+  const c = ctx();
   for (const p of new Set(panels)) {
-    if (p === "access") sync(bodyOf("access"), renderAccess(accessModel(state, id, now), { tz }));
-    if (p === "computers") sync(bodyOf("computers"), renderComputers(computersModel(state, id), { tz, now }));
-    if (p === "phones") {
-      const join = !ui.familyToken && inc?.mode === "demo" && isOpen(inc) ? ui.join : null;
-      const canAct = !ui.familyToken && !!actToken() && isOpen(inc);
-      sync(bodyOf("phones"), renderPhones({ phones: phonesModel(state, id, canAct), join }, { tz, busy }));
-    }
-    if (p === "timeline") sync(bodyOf("timeline"), renderTimeline(timelineModel(state, id)));
     if (p === "controls") renderControls();
-    if (p === "banner") renderBanner();
+    else if (p === "banner") renderBanner();
+    else if (p === "charts") sync(bodyOf("charts"), renderCharts(ui.metrics));
+    else sync(bodyOf(p), panelNodes(p, state, c));
   }
 }
+const ALL = [...PANELS, "charts"];
 
 function refocus() {
-  const next = ui.familyToken ? ui.focus : focusIncident(state, ui.session?.incident_id ?? null);
+  const own = ui.claims?.i ?? null;
+  const next = familyView() ? own : focusIncident(state, own);
   if (next === ui.focus) return false;
   ui.focus = next;
   ui.join = { state: "idle" };
@@ -105,16 +115,25 @@ async function refreshPhones() {
   }
 }
 
+/** A result or answer the page was waiting for frees its button. */
+function settle(ev) {
+  if (ev.type === "proof") busy.delete(`proof:${ev.result.check}`);
+  if (ev.type === "logistics" && ui.ownQueries.includes(ev.answer.query_id)) ui.logistics.pending = false;
+  if (ev.type === "incident" && !isOpen(ev.incident)) busy.delete("resolve");
+}
+
 function onEvent(ev) {
   const panels = applyEvent(state, ev);
+  settle(ev);
   if (ev.type === "incident" && refocus()) panels.push(...ALL);
-  if (ev.type === "timeline" && ev.event.type === "roster_updated") void refreshPhones();
+  if (ev.type === "timeline" && ev.event.type === "roster_updated" && phonesNeedRefetch(state)) void refreshPhones();
   render(panels);
 }
 
 async function loadAll() {
-  const [computers, phones, incidents] = await Promise.all(["/api/computers", "/api/phones", "/api/incidents"].map((p) => api("GET", withToken(p))));
-  loadSnapshot(state, { computers: computers.ok ? computers.body : [], phones: phones.ok ? phones.body : [], incidents: incidents.ok ? incidents.body : [] });
+  const paths = ["/api/computers", "/api/phones", "/api/incidents", "/api/bill"];
+  const [computers, phones, incidents, bill] = await Promise.all(paths.map((p) => api("GET", withToken(p))));
+  loadSnapshot(state, { computers: computers.ok ? computers.body : [], phones: phones.ok ? phones.body : [], incidents: incidents.ok ? incidents.body : [], bill: bill.ok ? bill.body : undefined });
   refocus();
   if (ui.focus) {
     const view = await api("GET", withToken(`/api/incidents/${ui.focus}`));
@@ -122,12 +141,22 @@ async function loadAll() {
   }
 }
 
+/** The door's backends (the Box decides what "simulated" means) and its metrics report. */
+async function loadDoor() {
+  const [health, metrics] = await Promise.all([api("GET", "/health"), api("GET", "/api/metrics")]);
+  ui.box = health.ok ? health.body.backends.box : null;
+  ui.metrics = metrics.ok ? metrics.body : null;
+}
+
 /** Follow /events; events that arrive before the snapshot is loaded are applied after it. */
 function follow() {
   let buffer = [];
   let stale = false;
   const es = new EventSource(withToken("/events"));
-  const hello = new Promise((resolve) => es.addEventListener("hello", (e) => resolve(JSON.parse(e.data)), { once: true }));
+  const hello = new Promise((resolve) => {
+    es.addEventListener("hello", (e) => resolve(JSON.parse(e.data)), { once: true });
+    setTimeout(() => resolve(null), HELLO_WAIT_MS);
+  });
   for (const type of UI_EVENT_TYPES) {
     es.addEventListener(type, (e) => {
       const ev = JSON.parse(e.data);
@@ -150,40 +179,50 @@ function follow() {
     flush() {
       const pending = buffer;
       buffer = null;
-      for (const ev of pending) applyEvent(state, ev);
+      for (const ev of pending) {
+        applyEvent(state, ev);
+        settle(ev);
+      }
       refocus();
       render(ALL);
     },
   };
 }
 
+/** A token the door does not accept (expired, forged) turns the page back into the public page. */
+function dropToken(why) {
+  ui.token = null;
+  ui.claims = null;
+  ui.message = why;
+  history.replaceState(null, "", location.pathname);
+}
+
 async function boot() {
   const stream = follow();
-  const hello = await stream.hello;
-  if (ui.familyToken) {
-    if (hello.incident_id) ui.focus = hello.incident_id;
-    else {
-      ui.familyToken = null;
-      ui.message = "This link has expired or is not valid, so this is the public page.";
-    }
-  }
+  const [hello] = await Promise.all([stream.hello, loadDoor()]);
+  if (ui.token && !ui.claims) dropToken("This link is not valid, so this is the public page.");
+  if (ui.token && hello && hello.incident_id !== ui.claims.i) dropToken("This link has expired or is not valid, so this is the public page.");
   await loadAll();
+  if (ui.token && !state.incidents.has(ui.claims.i)) dropToken("This link has expired or is not valid, so this is the public page.");
   stream.flush();
   setInterval(() => {
-    const glassLive = [...state.computers.values()].some((c) => c.role === "glass" && c.incident_id === ui.focus && c.state !== "gone");
-    if (glassLive) render(["access", "computers"]);
+    const live = [...state.computers.values()].some((c) => c.role === "glass" && c.incident_id === ui.focus && c.state !== "gone");
+    if (live) render(["access", "computers", "resolve"]);
   }, 1000);
 }
 
-async function act(key, path, payload) {
+/**
+ * POST an action with `key` marked busy. untilEvent: keep it busy after a success until the event that reports the
+ * result arrives (settle): the incident closing for resolve, the proof result for a proof.
+ */
+async function act(key, path, payload, { untilEvent = false, onDone } = {}) {
   busy.add(key);
-  render(["phones", "controls"]);
+  render(ALL);
   const r = await api("POST", path, payload);
-  if (!r.ok) {
-    busy.delete(key);
-    ui.message = errorText(r.status, r.body);
-  }
-  render(["phones", "controls"]);
+  if (!r.ok) ui.message = errorText(r.status, r.body);
+  onDone?.(r);
+  if (!r.ok || !untilEvent) busy.delete(key);
+  render(ALL);
 }
 
 async function join() {
@@ -199,28 +238,80 @@ document.addEventListener("click", (e) => {
   if (!btn || btn.disabled || !ui.focus) return;
   const base = `/api/incidents/${ui.focus}`;
   const token = actToken();
-  const { action, pageId, decisionId, verdict } = btn.dataset;
+  const { action, pageId, decisionId, verdict, check } = btn.dataset;
   ui.message = null;
   if (action === "ack") void act(pageId, `${base}/ack`, { token, page_id: pageId });
-  if (action === "verdict") void act(decisionId, `${base}/verdict`, { token, decision_id: decisionId, verdict });
-  if (action === "resolve") void act("resolve", `${base}/resolve`, { token });
+  if (action === "verdict") {
+    const onDone = (r) => (r.ok || r.status === 409) && markAnswered(state, decisionId, r.ok ? verdict : "answered");
+    void act(decisionId, `${base}/verdict`, { token, decision_id: decisionId, verdict }, { onDone });
+  }
+  if (action === "resolve") void act("resolve", `${base}/resolve`, { token }, { untilEvent: true });
+  if (action === "proof") {
+    const key = `proof:${check}`;
+    void act(key, `${base}/proof`, { token, check }, { untilEvent: true });
+    setTimeout(() => busy.delete(key) && render(["proof"]), PROOF_WAIT_MS);
+  }
   if (action === "join") void join();
+});
+
+document.addEventListener("change", (e) => {
+  const el = e.target;
+  if (!(el instanceof HTMLInputElement || el instanceof HTMLSelectElement) || !el.closest('[data-form="logistics"]')) return;
+  if (el.name === "need" || el.name === "place") ui.logistics[el.name] = el.value;
+  if (el.name === "live") ui.logistics.live = el.checked;
+});
+
+async function submitLogistics() {
+  const f = ui.logistics;
+  f.pending = true;
+  render(["logistics"]);
+  const r = await api("POST", "/api/logistics", { token: actToken(), need: f.need, place: f.place, live: f.live });
+  if (r.ok) ui.ownQueries.push(r.body.query_id);
+  else {
+    f.pending = false;
+    ui.message = errorText(r.status, r.body);
+  }
+  render(["logistics", "controls"]);
+}
+
+async function submitAsk(form) {
+  const field = form.elements.namedItem("question");
+  const question = field.value.trim();
+  if (!question || !ui.focus) return;
+  const r = await api("POST", `/api/incidents/${ui.focus}/ask`, { token: actToken(), question });
+  if (r.ok) {
+    ui.pendingAsks.push(r.body.q_id);
+    field.value = "";
+  } else ui.message = errorText(r.status, r.body);
+  render(["ask", "controls"]);
+}
+
+document.addEventListener("submit", (e) => {
+  const form = e.target;
+  if (!(form instanceof HTMLFormElement)) return;
+  e.preventDefault();
+  ui.message = null;
+  if (form.dataset.form === "logistics") void submitLogistics();
+  if (form.dataset.form === "ask") void submitAsk(form);
 });
 
 $("#start").addEventListener("submit", async (e) => {
   e.preventDefault();
+  e.stopPropagation();
   ui.message = null;
   const r = await api("POST", "/api/demo", { demo_pin: $("#demo-pin").value.trim() });
   if (r.ok) {
-    ui.session = { incident_id: r.body.incident_id, token: r.body.token };
-    saveSession(ui.session);
+    ui.token = r.body.token;
+    ui.claims = tokenClaims(r.body.token);
+    history.replaceState(null, "", `#t=${r.body.token}`);
     ui.focus = r.body.incident_id;
+    ui.pendingAsks = [];
     if (r.body.queue_position > 0) ui.message = `You are number ${r.body.queue_position} in the queue.`;
   } else ui.message = errorText(r.status, r.body);
   render(ALL);
 });
 
-// A new #t= means a different viewer: start over rather than mix two incidents' state.
+// A new #t= typed or pasted in means a different viewer: start over rather than mix two incidents' state.
 window.addEventListener("hashchange", () => location.reload());
 
 void boot();

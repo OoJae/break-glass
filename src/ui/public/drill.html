@@ -6,6 +6,7 @@
   <meta name="referrer" content="no-referrer">
   <meta name="color-scheme" content="light dark">
   <title>Break Glass · drill</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/css/drill.css">
   <script type="module" src="/js/drill.js"></script>
 </head>
@@ -16,32 +17,65 @@
   </section>
 
   <header class="top">
-    <h1>Break Glass</h1>
-    <p class="lede" id="lede">Scanning the card on a family's fridge creates one computer that can read their binder in Box. The door pages everyone and deletes that computer when the emergency is over. This page runs it on the Demo Family: the people and records are made up.</p>
-    <form id="start" class="start" autocomplete="off">
+    <div class="title">
+      <h1>Break Glass</h1>
+      <p id="status" class="status">Connecting to the door…</p>
+    </div>
+    <p class="lede" id="lede">Scanning the card on a family's fridge creates one computer that can read their binder in Box. The door pages everyone, and deletes that computer when the emergency is over. This page runs it on the Demo Family: the people and records are made up.</p>
+    <form id="start" class="start" autocomplete="off" hidden>
       <label for="demo-pin">Demo PIN</label>
       <input id="demo-pin" name="demo_pin" inputmode="numeric" maxlength="8" value="4242">
       <button type="submit">Break the Demo Family's glass</button>
-      <p class="hint">The demo PIN is 4242. One demo runs at a time.</p>
+      <p class="hint">The demo PIN is 4242. One demo runs at a time, for up to 10 minutes.</p>
     </form>
-    <p id="status" class="status">Connecting to the door…</p>
     <p id="message" class="message" role="status"></p>
-    <button type="button" class="resolve" data-testid="resolve" data-action="resolve" hidden>Resolve: delete the glass</button>
-    <p id="banner" class="banner" hidden></p>
+    <p id="banner" class="banner" role="status" hidden></p>
   </header>
 
-  <main>
-    <section class="panel" data-testid="computers">
+  <main class="grid">
+    <section class="panel area-computers" data-testid="computers">
       <h2>Computers</h2>
       <div data-body class="cards"></div>
     </section>
-    <section class="panel" data-testid="phones">
+    <section class="panel area-phones" data-testid="phones">
       <h2>Phones</h2>
       <div data-body class="cards"></div>
     </section>
-    <section class="panel" data-testid="timeline">
+    <section class="panel area-resolve" data-testid="resolve">
+      <h2>Resolve</h2>
+      <div data-body></div>
+    </section>
+    <section class="panel area-timeline" data-testid="timeline">
       <h2>Timeline</h2>
       <div data-body></div>
+    </section>
+    <section class="panel area-decisions" data-testid="decisions">
+      <h2>Decisions</h2>
+      <div data-body></div>
+    </section>
+    <section class="panel area-proof" data-testid="proof">
+      <h2>Proof terminal</h2>
+      <div data-body></div>
+    </section>
+    <section class="panel area-airlock" data-testid="airlock">
+      <h2>Airlock</h2>
+      <div data-body></div>
+    </section>
+    <section class="panel area-ask" data-testid="ask">
+      <h2>Ask the binder</h2>
+      <div data-body></div>
+    </section>
+    <section class="panel area-logistics" data-testid="logistics">
+      <h2>Logistics</h2>
+      <div data-body></div>
+    </section>
+    <section class="panel area-bill" data-testid="bill">
+      <h2>Bill</h2>
+      <div data-body></div>
+    </section>
+    <section class="panel area-charts" data-testid="charts">
+      <h2>Charts</h2>
+      <div data-body class="charts"></div>
     </section>
   </main>
 </body>

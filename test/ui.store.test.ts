@@ -137,11 +137,15 @@ describe("models", () => {
     expect(familyOffset(lagos, ID)).toBe(60);
   });
 
-  test("focus: the preferred incident, else the newest open one", () => {
+  test("focus: the viewer's own demo while it is open; once it closed, a newer open demo; else the own one", () => {
     const s = createState();
-    loadSnapshot(s, { incidents: [summary({ incident_id: "800100", state: "resolved", opened_at: "2026-11-29T08:00:00Z" }), summary({ incident_id: "800200", state: "live", opened_at: "2026-11-29T07:00:00Z" })] });
-    expect(focusIncident(s)).toBe("800200");
+    loadSnapshot(s, { incidents: [summary({ incident_id: "800100", state: "live", opened_at: "2026-11-29T07:00:00Z" })] });
     expect(focusIncident(s, "800100")).toBe("800100");
+    loadSnapshot(s, { incidents: [summary({ incident_id: "800100", state: "resolved", opened_at: "2026-11-29T07:00:00Z" })] });
+    expect(focusIncident(s, "800100")).toBe("800100");
+    loadSnapshot(s, { incidents: [summary({ incident_id: "800200", state: "live", opened_at: "2026-11-29T08:00:00Z" })] });
+    expect(focusIncident(s, "800100")).toBe("800200");
+    expect(focusIncident(s)).toBe("800200");
     expect(focusIncident(createState())).toBeNull();
   });
 });

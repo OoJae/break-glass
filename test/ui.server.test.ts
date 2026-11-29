@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ledger } from "../src/core/ledger.ts";
 import { ledgerData, type AccessRow, type LedgerPublicPayloads, type PageView, type UiAudience } from "../src/shared/contracts.ts";
-import { emit, isFamilyRow, pageFor, startServer } from "../src/ui/server.ts";
+import { emit, isFamilyRow, pageFor, publicDir, startServer } from "../src/ui/server.ts";
 import { openStream, waitFor, type Stream } from "./ui.helpers.test.ts";
 
 process.env.AGENT_HOME ??= mkdtempSync(join(tmpdir(), "bg-ui-server-"));
@@ -197,6 +197,18 @@ describe("routes", () => {
     const res = await fetch(`${base}/`, { redirect: "manual" });
     expect(res.status).toBe(302);
     expect(res.headers.get("location")).toBe("/drill");
+  });
+
+  test("the static directory is a filesystem path, even with a space in the checkout path (D4)", () => {
+    expect(publicDir("file:///Users/judge/My%20Projects/break-glass/src/ui/server.ts")).toBe("/Users/judge/My Projects/break-glass/src/ui/public/");
+    expect(publicDir("file:///home/sprite/bg-door/app/door.js")).toBe("/home/sprite/bg-door/app/public/");
+  });
+
+  test("public ledger rows carry no row id, so ids cannot count the {family} rows between them", async () => {
+    ledger().record({ kind: "system", actor: "door", summary: "id check" });
+    const rows = (await (await fetch(`${base}/api/ledger?limit=5`)).json()) as Array<Record<string, unknown>>;
+    expect(rows.length).toBeGreaterThan(0);
+    for (const r of rows) expect(Object.keys(r)).not.toContain("id");
   });
 
   test("a POST to a page or a stream changes nothing and finds nothing (I-33)", async () => {

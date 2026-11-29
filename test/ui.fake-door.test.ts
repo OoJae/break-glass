@@ -91,7 +91,12 @@ describe("a scripted demo, Setup B", () => {
     expect(pick("glass", "during")).toMatchObject({ status: 200, sprite: `bgx-glass-d-${demo.incident_id}` });
     expect(pick("desk", "after")).toMatchObject({ status: 403 });
     const glass = ofType(pub, "computer").map((e) => e.row as ComputerRow).filter((r) => r.role === "glass");
-    expect(glass.map((r) => r.state)).toEqual(["born", "locked", "locked", "ready", "dying", "gone"]);
+    // The "during" probe runs after the ER sheet (BUILD_SPEC §6 row 8a), so the glass is ready before it reads 200.
+    expect(glass.map((r) => r.state)).toEqual(["born", "locked", "ready", "ready", "dying", "gone"]);
+    const during = rows.findIndex((r) => r.phase === "during");
+    const sheet = uiEvents(pub).findIndex((e) => e.type === "glass_status" && e.status.phase === "er_sheet");
+    expect(uiEvents(pub).findIndex((e) => e.type === "access" && e.row.phase === "during")).toBeGreaterThan(sheet);
+    expect(during).toBeGreaterThan(-1);
     expect(glass.at(-1)).toMatchObject({ can_read: "Demo Family", box_status: 200 });
   });
 
@@ -249,6 +254,156 @@ describe("--auto off: people act through the API", () => {
       expect(fake.failures).toEqual([]);
       const join = await post(`${fake.url}/api/phones/join`, { role: "aunt", incident_id: demo.incident_id });
       expect(validateApi("JoinPhoneResponse", join.body)).toEqual([]);
+    } finally {
+      pub.close();
+      fake.stop();
+    }
+  });
+});
+
+describe("pass 2: preemption, late viewers, incident-less queries, postmortem and lessons, the link routes", () => {
+  test("a drill scan preempts a running demo (BUILD_SPEC §2.4, I-20): the demo's glass is deleted and the drill opens", async () => {
+    const fake = startFakeDoor({ port: 0, speed: 1, setup: "B", auto: false });
+    const pub = await openStream(`${fake.url}/events`);
+    try {
+      await waitFor(() => pub.events.some((e) => e.event === "hello"));
+      const demo = (await post(`${fake.url}/api/demo`, { demo_pin: fake.demoPin })).body as DemoResponse;
+      await waitFor(() => ofType(pub, "computer").some((e) => e.row.role === "glass"), 3000, "the demo glass");
+      const scan = await post(`${fake.url}/api/scan`, { cap: fake.capability, pin: fake.pin, drill: true });
+      expect(scan.status).toBe(200);
+      expect(validateApi("ScanResponse", scan.body)).toEqual([]);
+      const drill = scan.body as ScanResponse;
+      expect(drill.incident_id).not.toBe(demo.incident_id);
+      await waitFor(() => ofType(pub, "incident").some((e) => e.incident.incident_id === demo.incident_id && e.incident.state === "resolved"), 2000, "the demo resolved");
+      const glass = ofType(pub, "computer").filter((e) => e.row.name === `bgx-glass-d-${demo.incident_id}`).map((e) => e.row.state);
+      expect(glass.at(-1)).toBe("gone");
+      expect(ofType(pub, "banner").map((e) => e.text)).toContain(`demo ${demo.incident_id} was stopped: a family emergency needs its glass`);
+      expect(pub.raw()).not.toContain(drill.incident_id);
+      expect(fake.failures).toEqual([]);
+    } finally {
+      pub.close();
+      fake.stop();
+    }
+  });
+
+  test("a stream opened mid-demo still gets the synthetic banner (D7)", async () => {
+    const fake = startFakeDoor({ port: 0, speed: 1, setup: "B", auto: false, bannerEveryMs: 50 });
+    try {
+      await post(`${fake.url}/api/demo`, { demo_pin: fake.demoPin });
+      await Bun.sleep(120);
+      const late = await openStream(`${fake.url}/events`);
+      await waitFor(() => ofType(late, "banner").some((e) => e.text === SYNTHETIC_BANNER), 2000, "the banner");
+      late.close();
+    } finally {
+      fake.stop();
+    }
+  });
+
+  test("an incident-less logistics query never names an incident on the public stream (D6)", async () => {
+    const fake = startFakeDoor({ port: 0, speed: 40, setup: "B" });
+    const pub = await openStream(`${fake.url}/events`);
+    try {
+      await waitFor(() => pub.events.some((e) => e.event === "hello"));
+      const drill = (await post(`${fake.url}/api/scan`, { cap: fake.capability, pin: fake.pin, drill: true })).body as ScanResponse;
+      await fake.settled();
+      const res = await post(`${fake.url}/api/logistics`, { token: null, need: "pharmacy_24h", place: "hosp_02", live: false });
+      expect(res.status).toBe(202);
+      expect(res.body).toEqual({ query_id: "l-0000-001" });
+      await waitFor(() => ofType(pub, "logistics").length === 1, 2000, "the answer");
+      expect(pub.raw()).not.toContain(drill.incident_id);
+    } finally {
+      pub.close();
+      fake.stop();
+    }
+  });
+
+  test("resolve sends postmortem and lessons events and fills the incident view; a second run supersedes", async () => {
+    const fake = startFakeDoor({ port: 0, speed: 40, setup: "B" });
+    const pub = await openStream(`${fake.url}/events`);
+    try {
+      await waitFor(() => pub.events.some((e) => e.event === "hello"));
+      const runs: string[] = [];
+      for (let i = 0; i < 2; i++) {
+        runs.push(((await post(`${fake.url}/api/demo`, { demo_pin: fake.demoPin })).body as DemoResponse).incident_id);
+        await fake.settled();
+      }
+      await Bun.sleep(30);
+      const pms = ofType(pub, "postmortem");
+      expect(pms.map((e) => e.incident_id)).toEqual(runs);
+      for (const e of pms) expect(e.result.box_writes_outside_window).toBe(0);
+      const lessons = ofType(pub, "lessons").filter((e) => runs.includes(e.incident_id ?? ""));
+      expect(lessons.map((e) => e.stored.namespace)).toEqual(["demo", "demo"]);
+      expect(lessons[1]!.stored.superseded).toBeGreaterThan(0);
+      const view = (await getJson(`${fake.url}/api/incidents/${runs[1]}`, "IncidentView")) as { postmortem: unknown; lessons: { superseded: number }; tz: string };
+      expect(view.postmortem).toEqual(pms[1]!.result);
+      expect(view.lessons.superseded).toBeGreaterThan(0);
+      expect(view.tz).toBe("America/Chicago");
+      const phones = ofType(pub, "phone").map((e) => e.row);
+      expect(phones.every((p) => p.rank !== undefined)).toBe(true);
+      const askPages = ofType(pub, "page").filter((e) => e.page.template_id === "ask_yes_no");
+      expect(askPages.length).toBeGreaterThan(0);
+      for (const e of askPages) expect(e.page.decision_id).toMatch(/^d-[0-9]+-00[0-9]$/);
+      for (const e of uiEvents(pub)) expect(validateUiEvent(e).issues).toEqual([]);
+      expect(fake.failures).toEqual([]);
+    } finally {
+      pub.close();
+      fake.stop();
+    }
+  });
+
+  test("the plan edit re-ranks the phones: Ada #1, Ben #2", async () => {
+    const fake = startFakeDoor({ port: 0, speed: 40, setup: "B" });
+    const pub = await openStream(`${fake.url}/events`);
+    try {
+      await waitFor(() => pub.events.some((e) => e.event === "hello"));
+      await post(`${fake.url}/api/demo`, { demo_pin: fake.demoPin });
+      await fake.settled();
+      const ranks = new Map<string, number | null | undefined>();
+      for (const e of ofType(pub, "phone")) if (e.row.state !== "idle" || ranks.has(e.row.role)) ranks.set(e.row.role, e.row.rank);
+      expect(ranks.get("child_a")).toBe(1);
+      expect(ranks.get("child_b")).toBe(2);
+    } finally {
+      pub.close();
+      fake.stop();
+    }
+  });
+
+  test("link routes: /a and /q change state only on POST; /api/info, /api/decks (blind) and /api/labels validate", async () => {
+    const fake = startFakeDoor({ port: 0, speed: 10, setup: "B", auto: false });
+    const pub = await openStream(`${fake.url}/events`);
+    try {
+      await waitFor(() => pub.events.some((e) => e.event === "hello"));
+      const demo = (await post(`${fake.url}/api/demo`, { demo_pin: fake.demoPin })).body as DemoResponse;
+      await waitFor(() => ofType(pub, "decision").length === 7, 3000, "the decisions");
+      await waitFor(() => ofType(pub, "logistics").length === 1, 3000, "the first logistics answer");
+      const links = (await (await fetch(`${fake.url}/dev/links?token=${demo.token}`)).json()) as { label: string; pages: Array<{ page_id: string; ack: string | null; yes: string | null }>; info: string[] };
+      const ackLink = links.pages.find((p) => p.ack)!.ack!;
+      const pagePath = new URL(ackLink).pathname;
+      await fetch(`${fake.url}${pagePath}`);
+      await Bun.sleep(30);
+      expect(ofType(pub, "ack")).toHaveLength(0);
+      const acked = await fetch(`${fake.url}${pagePath}`, { method: "POST" });
+      expect(acked.status).toBe(200);
+      expect(validateApi("Accepted", await acked.json())).toEqual([]);
+      await waitFor(() => ofType(pub, "ack").length === 1, 2000, "the ack event");
+      const yes = links.pages.find((p) => p.yes)!.yes!;
+      const q = new URL(yes);
+      expect((await post(`${fake.url}${q.pathname}`, { v: "yes" })).status).toBe(200);
+      expect((await post(`${fake.url}${q.pathname}`, { v: "no" })).status).toBe(409);
+      expect((await post(`${fake.url}${q.pathname}`, { v: "maybe" })).status).toBe(400);
+      const info = new URL(links.info[0]!).pathname.split("/").at(-1)!;
+      await getJson(`${fake.url}/api/info/${info}`, "LogisticsAnswer");
+      expect((await fetch(`${fake.url}/api/info/${demo.token}`)).status).toBe(403);
+      const labelToken = new URL(links.label).pathname.split("/").at(-1)!;
+      const deck = (await getJson(`${fake.url}/api/decks/deck-01?token=${labelToken}`, "DeckView")) as { items: Array<Record<string, unknown>> };
+      for (const item of deck.items) expect(Object.keys(item).sort()).toEqual(["item_id", "state", "step"]);
+      expect((await fetch(`${fake.url}/api/decks/deck-02?token=${labelToken}`)).status).toBe(404);
+      const labels = deck.items.map((i, n) => ({ item_id: i.item_id as string, label: n % 2 ? "no" : "yes" }));
+      const sent = await post(`${fake.url}/api/labels`, { token: labelToken, deck_id: "deck-01", labels });
+      expect(sent.status).toBe(200);
+      expect(fake.labelsReceived).toEqual([deck.items.length]);
+      expect((await post(`${fake.url}/api/labels`, { token: demo.token, deck_id: "deck-01", labels })).status).toBe(403);
+      expect(fake.failures).toEqual([]);
     } finally {
       pub.close();
       fake.stop();

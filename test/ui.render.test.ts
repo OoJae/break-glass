@@ -31,7 +31,7 @@ describe("escaping and the allow-lists", () => {
 
   test("hostile text inside every M1 panel stays text", () => {
     const row: ComputerRow = { name: "bgx-glass-d-800123", role: "glass", host: "sprite", state: "ready", incident_id: "800123", born_at: "2026-11-29T08:07:16Z", gone_at: null, lived_s: null, can_read: "Demo Family", box_status: 200, egress: "gateway_only", cost_usd: null };
-    const phone: PhoneModel = { phone_id: "ph-ben001", role: "child_b", display_name: HOSTILE, state: "ringing", joined: "drill_page", messages: [{ page_id: "p-800123-001", text: HOSTILE, sent_at: "2026-11-29T08:07:16Z", acked_at: null, ack: true, ask: null }] };
+    const phone: PhoneModel = { phone_id: "ph-ben001", role: "child_b", display_name: HOSTILE, state: "ringing", joined: "drill_page", rank: 1, messages: [{ page_id: "p-800123-001", text: HOSTILE, sent_at: "2026-11-29T08:07:16Z", acked_at: null, ack: true, ask: null }] };
     const trees = [
       ...renderAccess({ rows: [{ name: "hg-dev", role: "desk", status: 403, body: HOSTILE, phase: "before", at: "2026-11-29T08:07:16Z", deleted: false }], window: null }, { tz: TZ }),
       ...renderComputers([row], { tz: TZ, now: Date.parse("2026-11-29T08:08:00Z") }),
@@ -159,8 +159,9 @@ describe("the M1 panels", () => {
       display_name: "Ben",
       state: "ringing",
       joined: "drill_page",
+      rank: 1,
       messages: [
-        { page_id: "p-800123-009", text: "DRILL · May I ask someone to look after the pets? Yes: [link] · No: [link]", sent_at: "2026-11-29T08:07:24Z", acked_at: null, ack: false, ask: { decision_id: "d-800123-003", step: "pet_care" } },
+        { page_id: "p-800123-009", text: "DRILL · May I ask someone to look after the pets? Yes: [link] · No: [link]", sent_at: "2026-11-29T08:07:24Z", acked_at: null, ack: false, ask: { decision_id: "d-800123-003" } },
         { page_id: "p-800123-001", text: "DRILL · Dad → Northwestern Memorial ER. You're #1 on call (02:07). Ack: [link] · Incident: [link]", sent_at: "2026-11-29T08:07:16Z", acked_at: null, ack: true, ask: null },
         { page_id: "p-800123-005", text: "DRILL · The ER sheet for Dad is in Box: [link]", sent_at: "2026-11-29T08:07:22Z", acked_at: null, ack: false, ask: null },
       ],
