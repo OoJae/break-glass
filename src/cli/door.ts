@@ -77,8 +77,27 @@ export function doorEnv(c: DoorBackendChoice): Record<string, string> {
   return env;
 }
 
-export function doorServiceDef(env: Record<string, string>): ServiceDef {
-  return hardenedService(PATHS.bun, ["run", PATHS.door.bundle, "serve"], { dir: PATHS.door.root, env, http_port: DOOR_PORT });
+/** The door's configuration, as KEY=value lines (no secret: the token stays in its own file). */
+export const DOOR_ENV_FILE = `${PATHS.door.app}/door.env`;
+
+/**
+ * One service definition for every deploy. MEASURED on bg-door 10:36-10:37 UTC: a PUT over an existing service never
+ * changes it (it answers "Service already running with that command", even stopped, with a new env or new args), and the
+ * only way out is an undocumented DELETE. So the definition is fixed, and the configuration lives in door.env, which
+ * deploy writes, reads back and rolls back with the bundle.
+ */
+export function doorServiceDef(): ServiceDef {
+  return hardenedService("bash", ["-c", `set -a && . ${DOOR_ENV_FILE} && exec ${PATHS.bun} run ${PATHS.door.bundle} serve`], { dir: PATHS.door.root, http_port: DOOR_PORT });
+}
+
+/** door.env: every value is a path, a URL, an enum or a connection list, so a shell can source it as it is. */
+export function envFileText(env: Record<string, string>): string {
+  for (const [k, v] of Object.entries(env)) {
+    if (!/^[A-Z_][A-Z0-9_]*$/.test(k) || !/^[A-Za-z0-9_.:/,=+@-]*$/.test(v)) throw new Error(`door env ${k}: the value has a character door.env cannot hold safely`);
+  }
+  return `${Object.entries(env)
+    .map(([k, v]) => `${k}=${v}`)
+    .join("\n")}\n`;
 }
 
 /** Every file under `dir`, as paths relative to it, sorted. */
@@ -180,11 +199,11 @@ export async function chooseBackends(fleet: Fleet, o: { pager?: string; box?: st
 
 export async function deployDoor(fleet: Fleet, d: { bundle: Uint8Array; sources: DoorSources; backends: DoorBackendChoice; health?: () => Promise<Check> }, o: DeployOptions): Promise<DeployResult> {
   const env = doorEnv(d.backends);
-  const files = doorFiles(d.sources);
+  const files = [...doorFiles(d.sources), { path: DOOR_ENV_FILE, data: enc(envFileText(env)) }];
   o.log(`${DOOR_SPRITE}: pager ${env.BG_PAGER}, box ${env.BG_BOX}, shelf ${env.BG_SHELF}, desk ${env.BG_DESK}, ${d.backends.family ? "the real family" : "no real family (/api/scan answers 503)"}, ${files.length} files`);
   return deployApp(
     fleet,
-    { sprite: DOOR_SPRITE, service: DOOR_SERVICE, bundlePath: PATHS.door.bundle, def: doorServiceDef(env), files, probe: d.health ?? (() => doorHealth(fleet)) },
+    { sprite: DOOR_SPRITE, service: DOOR_SERVICE, bundlePath: PATHS.door.bundle, def: doorServiceDef(), files, probe: d.health ?? (() => doorHealth(fleet)) },
     d.bundle,
     o,
   );

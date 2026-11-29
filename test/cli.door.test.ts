@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { chooseBackends, deployDoor, doorEnv, doorFiles, doorHealth, doorServiceDef, HEALTH_ARGV, parseHealth, SHELF_MANIFEST_PATH, type DoorBackendChoice, type DoorSources } from "../src/cli/door.ts";
+import { chooseBackends, deployDoor, DOOR_ENV_FILE, doorEnv, doorFiles, doorHealth, doorServiceDef, envFileText, HEALTH_ARGV, parseHealth, SHELF_MANIFEST_PATH, type DoorBackendChoice, type DoorSources } from "../src/cli/door.ts";
 import { loadFamily } from "../src/cli/devhome.ts";
 import { REPO_ROOT } from "../src/cli/io.ts";
 import { backendsFromEnv, isHardened, PATHS, type ExecResult } from "../src/shared/contracts.ts";
@@ -38,11 +38,17 @@ describe("the door service", () => {
     expect(() => doorEnv({ ...TODAY, box: "gateway" })).toThrow("needs BG_BOX_CONNECTIONS");
   });
 
-  test("the door service is hardened and routes the Sprite URL to port 8080", () => {
-    const def = doorServiceDef(doorEnv(TODAY));
+  test("the door service is hardened, routes the Sprite URL to port 8080, and never changes: its config is door.env", () => {
+    const def = doorServiceDef();
     expect(isHardened(def)).toBe(true);
     expect(def).toMatchObject({ http_port: 8080, dir: PATHS.door.root });
-    expect(def.args.slice(-3)).toEqual(["run", PATHS.door.bundle, "serve"]);
+    expect(def.env).toBeUndefined();
+    expect(def.args.at(-1)).toBe(`set -a && . ${DOOR_ENV_FILE} && exec ${PATHS.bun} run ${PATHS.door.bundle} serve`);
+    const text = envFileText(doorEnv(TODAY));
+    expect(text.split("\n")).toContain("BG_SHELF=off");
+    expect(text.endsWith("\n")).toBe(true);
+    expect(() => envFileText({ BG_DOOR_URL: "https://x; rm -rf ~" })).toThrow("cannot hold safely");
+    expect(() => envFileText({ "BAD KEY": "x" })).toThrow();
   });
 
   test("backends follow what exists: Box ids → gateway, a valid shelf manifest → push, flags win", async () => {
@@ -80,6 +86,7 @@ describe("deployDoor", () => {
     const put = fleet.calls.find((c) => c.op === "service_put")!;
     expect(put.ctx.service).toBe("door");
     expect(isHardened(put.ctx.def!)).toBe(true);
+    expect(new TextDecoder().decode(fleet.files.get(`bg-door:${DOOR_ENV_FILE}`))).toBe(envFileText(doorEnv(TODAY)));
     expect(fleet.calls.filter((c) => c.op === "exec").every((c) => c.ctx.argv === HEALTH_ARGV)).toBe(true);
   });
 
