@@ -344,6 +344,19 @@ describe("pass 2: what the UI, the ledger and the desk see", () => {
   });
 });
 
+describe("pass 2: one resolve per incident", () => {
+  test("a person's resolve and the max age at once delete the glass once and page `resolved` once", async () => {
+    const s = setup();
+    const r = await s.post("/api/scan", { cap: TEST_CAPABILITY, pin: TEST_PIN, drill: true });
+    const id = r.incident_id as string;
+    await s.runtime.pending();
+    const [a, b] = await Promise.all([s.runtime.resolve(s.ops.incident(id)!, "max_age", null), s.runtime.resolve(s.ops.incident(id)!, "max_age", null)]);
+    expect(a).toBe(b);
+    expect(s.fake.calls.filter((c) => c.op === "destroy" && c.sprite === `bgx-glass-r-${id}`)).toHaveLength(1);
+    expect(s.pager.views(id).filter((v) => v.template_id === "resolved")).toHaveLength(3);
+  });
+});
+
 describe("pass 2: shelf, desk state, access rows", () => {
   test("push: with a shelf manifest on the door, the glass gets the chunks then shelf_ready, with shelf events and a ledger row; without one, incident.json says off", async () => {
     const dir = mkdtempSync(join(tmpdir(), "bg-runtime-shelf-"));

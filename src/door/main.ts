@@ -2,8 +2,8 @@
  * The door (BUILD_SPEC §1, §5 W1): `bun run src/door/main.ts serve | selftest [--stub-glass] | label-links`.
  *
  * createRuntime() is the incident flow behind the routes and the courier:
- *   timeline  every §3.4 event goes to ops.db, the UI (`timeline`, audience by mode) and, once the glass is up, to
- *             glass_in (one Box file each). Events from before the glass exist only in ops.db until then.
+ *   timeline  every §3.4 event goes to ops.db, the UI (`timeline`, audience by mode) and, while the glass is up and
+ *             has not sent its postmortem, to glass_in (one Box file each). Events from before the glass wait in ops.db.
  *   birth     after the scan's pages: the glass slot (a real or drill scan preempts this door's demo glass, a real
  *             scan its drill glass; a busy slot is retried until the birth deadline), then birth() in §6 order. The
  *             glass is attached to the courier as soon as its service is PUT; the queued events follow in order.
@@ -152,7 +152,8 @@ export function createRuntime(ctx: DoorContext, input: RuntimeInput): Runtime {
     const ev: TimelineEvent = { n, type, at: ctx.now().toISOString(), ...fields };
     ops.putEvent(id, ev);
     ctx.emit("timeline", { incident_id: id, event: ev, text: renderEventText(ev, renderContextOf(familyOf(incident), incident.mode, id)) }, audienceOf(incident));
-    if (ctx.courier.glassAttached(id)) void ctx.courier.writeGlass(id, "event", ev).catch(logError(`event ${type} of ${id}`));
+    // Once the glass sent its postmortem it is done with Box; later events stay on the door.
+    if (ctx.courier.glassAttached(id) && !ops.postmortem(id)) void ctx.courier.writeGlass(id, "event", ev).catch(logError(`event ${type} of ${id}`));
   }
 
   /** A glass's computer row, only along COMPUTER_TRANSITIONS (the UI animates nothing else). */
@@ -252,9 +253,14 @@ export function createRuntime(ctx: DoorContext, input: RuntimeInput): Runtime {
     void cleanup(failed);
   }
 
+  /** One resolve per incident: a second request (a person and the max age at once) joins the one in progress. */
+  const resolving = new Map<string, Promise<ResolveResult>>();
   const resolve = (incident: IncidentRow, reason: ResolveBody["reason"], by: RoleId | null): Promise<ResolveResult> => {
-    clearTimeout(registryLocks.get(incident.incident_id));
-    return track(
+    const id = incident.incident_id;
+    const running = resolving.get(id);
+    if (running) return running;
+    clearTimeout(registryLocks.get(id));
+    const p = track(
       resolveIncident(incident, reason, by, {
         ops,
         fleet,
@@ -275,8 +281,13 @@ export function createRuntime(ctx: DoorContext, input: RuntimeInput): Runtime {
         probeAfter: (i) => probe(i, "after"),
         pokeReaper: () => input.pokeReaper?.(),
         summary,
-      }).finally(syncAwake),
+      }).finally(() => {
+        resolving.delete(id);
+        syncAwake();
+      }),
     );
+    resolving.set(id, p);
+    return p;
   };
 
   /** Wait for a glass slot. A real or drill incident preempts this door's demo glass, a real one its drill glass. */
