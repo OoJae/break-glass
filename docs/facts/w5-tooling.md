@@ -194,3 +194,27 @@ script that releases it only from a trap set after its own mkdir succeeds (`soak
   `glass: gone`, exit 1. That is the true reading until Box is connected: I-1 needs the glass's 200.
 - `status` (2.0 s) listed bg-door, hg-dev and W7's demo glass, then `service door on bg-door: running pid 623, hardened`
   and `service bg-desk on hg-dev: running pid 32264, hardened`, read through W1's `serviceStatus`.
+
+## The proof checks on a real test glass (10:57:52–10:58:06 UTC, slot A held 14 s)
+
+`runProof` from e4376b9 on `bgx-glass-d-950001`, created through the laptop's `sprite api` (no door-token birth), with
+`GLASS_EGRESS` set and read back, and no glass service:
+
+| Check | ok | observed | ms |
+|---|---|---|---|
+| egress_readback | true | matches GLASS_EGRESS: api.sprites.dev allow, * deny | 644 |
+| dns_example | true | status: REFUSED, rc=2 | 767 |
+| dns_registry | true | status: REFUSED, rc=2 | 677 |
+| raw_ip | true | rc=7 (dropped) | 704 |
+| env_keys | true | 0 | 688 |
+| gateway_list | true | no connectors listed (exit 0) | 2412 |
+
+So the v2.1 `gateway_list` prints nothing on a glass today, as the architect predicted; it should print
+`"provider":"box"` once the Box connector exists. Create took 850 ms; DELETE 204, then GET 404 confirmed (1,920 ms).
+`sprite list` showed only bg-door and hg-dev afterwards.
+
+## report --prod (11:00 UTC)
+
+`report --prod` copied bg-door's live ledger (`ledger.db`, `-wal`, `-shm`) through the fleet, folded the WAL into the
+copy (`PRAGMA journal_mode=DELETE`; a read-only open of a WAL copy with no `-shm` failed with "unable to open database
+file" in the offline test) and wrote 0 records: bg-door has had no incident yet. 13.7 s.
