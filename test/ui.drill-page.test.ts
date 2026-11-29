@@ -34,6 +34,13 @@ describe("/drill", () => {
     for (const id of required) expect(html).toMatch(new RegExp(`data-testid="${id}"[^>]*>\\s*<h2>[^<]+</h2>\\s*<div data-body`));
   });
 
+  test("the start form's hint names no demo length: the door's demo max age is set per door (BG_DEMO_MAX_AGE_S), not here (SEC-50)", () => {
+    const hint = /<p class="hint">([^<]*)<\/p>/.exec(html)?.[1] ?? "";
+    expect(hint).toContain("The demo PIN is 4242.");
+    expect(hint).toContain("One demo runs at a time");
+    expect(hint).not.toMatch(/[0-9]+ (minutes?|min|seconds?|s)\b/);
+  });
+
   test("is HTML with no-store, no-referrer and a strict CSP", () => {
     expect(headers.get("content-type")).toContain("text/html");
     expect(headers.get("cache-control")).toBe("no-store");
