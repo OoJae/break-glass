@@ -256,6 +256,12 @@ Gaps found and fixed this round (each new test was run on the code before its fi
   only in `deploy desk --prod`, after bgx-desk's create and its 60 s wait.
 - b2d6a24, soak: found live (below). A glass list that stalls while soak takes the slot is tried again after 2 s; if
   it stalls again, the slot counts as busy and is tried again 30 s later, unlocked.
+- 646f485, shelf build: W2 measured that every chat on a glass failed because `shelfFiles` wrote 0644 for every file
+  but `runtime/bin/ollama`, so Ollama 0.40.19's runner `lib/ollama/llama-server` could not start
+  (`docs/facts/w2-model-on-glass.md`). A runtime file now keeps the archive's executable bit (0755), and models and
+  libraries stay 0644. The live manifest on bg-door (built 10:29) still lists llama-server as 0644; W2's glass makes an
+  ELF program executable whatever the manifest says (83420e4). The shelf was not rebuilt: that would open bg-door's
+  egress window again for no gain tonight.
 
 ## Live soak through a throwaway laptop door (Setup B, slot A, 15:09–15:22 UTC)
 
@@ -296,6 +302,11 @@ births 2, ok 2, confirm_404 rows 2, PIN → ER sheet p50 11.95 s, p95 28.01 s, g
 
 - `./break-glass access --dev` at 15:07:42 UTC, 1.0 s wall: `door laptop status=0 laptop: not a Sprite` and
   `desk hg-dev status=404 {"error":"no box connection configured for this organization"}`.
+- `report --from-desk --ledger <the soak door's ledger>` at 15:30 UTC, 8.3 s: it read hg-dev's
+  `/home/sprite/bg-desk/reports/metrics.json` (W3 wrote it at 15:22, W3P2-ACC-06) through the fleet, and wrote 32
+  records, 2 synthetic (M6: the Jev fixtures). From the 3 soak births: PIN → ER sheet p50 14.82 s, p95 28.01 s
+  (nearest rank of 11.95, 14.82 and 28.01 s), 3 deletions confirmed by a 404, M2 0 of 3 (the glass read 404 "no box
+  connection configured" during each; the laptop door's status-0 rows are not judged).
 - `bundle glass` at 0ae8d0e: 138,711 B, sha256 `1c8bba41…eeb1`, on the laptop (Bun 1.4.5) and on hg-dev (Bun 1.4.4).
 - hg-dev `~/dev-w5-i1-1` (a `git archive` of 0ae8d0e, no removal): `bun test test/cli test/proof test/contracts
   test/airlock-io` 273 pass, 0 fail; `tsc -p tsconfig/w5.json` ok; `report --ledger-json …` 86 rows, 23 records, all
