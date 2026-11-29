@@ -242,6 +242,10 @@ describe("--auto off: people act through the API", () => {
       const ask = ofType(pub, "decision").find((e) => e.decision.step === "pet_care")!.decision;
       expect((await post(`${base}/verdict`, { token: demo.token, decision_id: ask.decision_id, verdict: "yes" })).status).toBe(200);
       expect((await post(`${base}/verdict`, { token: demo.token, decision_id: ask.decision_id, verdict: "no" })).status).toBe(409);
+      await waitFor(() => ofType(pub, "page").some((e) => e.page.template_id === "pet_care"), 2000, "the pet_care follow-up");
+      const followUp = ofType(pub, "page").find((e) => e.page.template_id === "pet_care")!.page;
+      expect(followUp.decision_id).toMatch(/^d-[0-9]+-9[0-9]{2}$/);
+      expect((await post(`${base}/verdict`, { token: demo.token, decision_id: followUp.decision_id, verdict: "no" })).status).toBe(200);
       const ask503 = await post(`${base}/ask`, { token: demo.token, question: "What does Dad take at night?" });
       expect(ask503.status).toBe(503);
       expect((await post(`${base}/resolve`, { token: demo.token })).status).toBe(202);
@@ -249,7 +253,8 @@ describe("--auto off: people act through the API", () => {
       await Bun.sleep(30);
       const lines = ofType(pub, "timeline").map((e) => e.event);
       expect(lines.find((l) => l.type === "page_acked")).toMatchObject({ role: "child_b" });
-      expect(lines.find((l) => l.type === "ask_answered")).toMatchObject({ role: "child_a", step: "pet_care", verdict: "yes" });
+      // The follow-up's "no" answers the pet_care page, not the ASK: the only ask_answered line is Ada's yes.
+      expect(lines.filter((l) => l.type === "ask_answered")).toEqual([expect.objectContaining({ role: "child_a", step: "pet_care", verdict: "yes" })]);
       expect(ofType(pub, "page").some((e) => e.page.template_id === "pet_care" && e.page.role === "spouse")).toBe(true);
       expect(fake.failures).toEqual([]);
       const join = await post(`${fake.url}/api/phones/join`, { role: "aunt", incident_id: demo.incident_id });

@@ -170,6 +170,9 @@ describe("decisions", () => {
     expect(decisionsModel(s, ID).find((r) => r.step === "pet_care")!.answer).toEqual({ role: "child_a", name: "child_a", verdict: "yes" });
     applyEvent(s, ev({ type: "phone", row: phone({ phone_id: "ph-ada001", role: "child_a", display_name: "Ada", state: "idle", rank: 2 }) }));
     expect(decisionsModel(s, ID).find((r) => r.step === "pet_care")!.answer).toMatchObject({ name: "Ada", verdict: "yes" });
+    // A later line for the same step answers a page that came after the ASK (the first answer wins): the row keeps Ada's.
+    applyEvent(s, ev({ type: "timeline", incident_id: ID, event: { n: 31, type: "ask_answered", at: "2026-11-29T08:09:30Z", role: "spouse", step: "pet_care", verdict: "no" }, text: "02:09:30 · Mom answered no." }));
+    expect(decisionsModel(s, ID).find((r) => r.step === "pet_care")!.answer).toMatchObject({ role: "child_a", name: "Ada", verdict: "yes" });
     expect(decisionsModel(s, ID).find((r) => r.step === "overnight_bag")!.answer).toBeNull();
     const money = decisionsModel(s, ID).find((r) => r.step === "hotel_for_relative")!;
     expect(money).toMatchObject({ yes_no: false, answer: null });

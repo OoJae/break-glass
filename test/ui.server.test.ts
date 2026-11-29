@@ -174,6 +174,16 @@ describe("ledger rows", () => {
     expect(isFamilyRow({ data: Object.create({ family: 1 }) })).toBe(false);
   });
 
+  test("?limit=N gives the newest N public rows, whatever {family} rows sit among them, so the count says nothing (I-27)", async () => {
+    for (let i = 1; i <= 5; i++) ledger().record({ kind: "system", actor: "door", summary: `limit check ${i}` });
+    ledger().record({ kind: "incident", actor: "door", summary: "limit family 1", data: ledgerData("family", payload) });
+    ledger().record({ kind: "incident", actor: "door", summary: "limit family 2", data: { family: null } });
+    ledger().record({ kind: "incident", actor: "door", summary: "limit family 3", data: ledgerData("family", payload) });
+    const summaries = async (n: number) => ((await (await fetch(`${base}/api/ledger?limit=${n}`)).json()) as Array<{ summary: string }>).map((r) => r.summary);
+    expect(await summaries(1)).toEqual(["limit check 5"]);
+    expect(await summaries(5)).toEqual(["limit check 1", "limit check 2", "limit check 3", "limit check 4", "limit check 5"]);
+  });
+
   test("a bad ?limit falls back to the default", async () => {
     const res = await fetch(`${base}/api/ledger?limit=abc`);
     expect(res.status).toBe(200);

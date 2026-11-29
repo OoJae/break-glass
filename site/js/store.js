@@ -288,10 +288,13 @@ export function computersModel(state, incidentId) {
     .sort((a, b) => ROLE_ORDER[a.role] - ROLE_ORDER[b.role] || (a.born_at ?? "").localeCompare(b.born_at ?? ""));
 }
 
-/** Steps of an incident's ASKs answered so far (timeline ask_answered), with who answered what. */
+/**
+ * Steps of an incident's ASKs answered so far (timeline ask_answered), with who answered what. The first answer per
+ * step is the ASK's own: the first answer wins, and a later line for the step answers a page that came after it.
+ */
 function answeredSteps(state, incidentId) {
   const out = new Map();
-  for (const l of state.timeline.get(incidentId)?.values() ?? []) if (l.event.type === "ask_answered") out.set(l.event.step, { role: l.event.role, verdict: l.event.verdict });
+  for (const { event: e } of timelineLines(state, incidentId)) if (e.type === "ask_answered" && !out.has(e.step)) out.set(e.step, { role: e.role, verdict: e.verdict });
   return out;
 }
 
@@ -360,7 +363,7 @@ export function phonesNeedRefetch(state) {
  * fallback: a v2.1 door sends IncidentSummary.tz.
  */
 export function familyOffset(state, incidentId) {
-  const first = [...(state.timeline.get(incidentId)?.values() ?? [])].sort((a, b) => a.event.n - b.event.n)[0];
+  const first = timelineLines(state, incidentId)[0];
   const m = first && /^([0-2][0-9]):([0-5][0-9]):([0-5][0-9]) · /.exec(first.text);
   if (!m) return null;
   const at = new Date(first.event.at);
@@ -375,11 +378,14 @@ export function familyTz(state, incidentId) {
   return state.incidents.get(incidentId)?.tz ?? familyOffset(state, incidentId) ?? undefined;
 }
 
+/** An incident's timeline lines as received, in event order. */
+function timelineLines(state, incidentId) {
+  return [...(state.timeline.get(incidentId)?.values() ?? [])].sort((a, b) => a.event.n - b.event.n);
+}
+
 /** Timeline lines of an incident, in event order. */
 export function timelineModel(state, incidentId) {
-  return [...(state.timeline.get(incidentId)?.values() ?? [])]
-    .sort((a, b) => a.event.n - b.event.n)
-    .map((l) => ({ n: l.event.n, type: l.event.type, text: l.text }));
+  return timelineLines(state, incidentId).map((l) => ({ n: l.event.n, type: l.event.type, text: l.text }));
 }
 
 /** Graduation per the dial: n ≥ minN labels with p ≥ τ and a Wilson lower bound ≥ target. */

@@ -39,7 +39,7 @@ async function send() {
   ui.busy = false;
   if (r.ok) {
     ui.sent = true;
-    status(`Sent ${answers(labels.length)}. Thank you: they count toward what the agent may do on its own.`);
+    status(`Sent ${answers(labels.length)} to the agent's desk. Thank you.`);
   } else status(errorText(r.status, r.body));
   render();
 }

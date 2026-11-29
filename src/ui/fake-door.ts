@@ -128,11 +128,6 @@ interface Member {
   rank: number | null;
   phone_id: string;
 }
-/** A door-made Yes/No (an action page such as pet_care): d-<id>-9NN, answered by the role it went to. */
-interface DoorAsk {
-  role: RoleId;
-  step: DecisionRecord["step"];
-}
 /** SYNTHETIC: the Demo Family (fictional people). */
 const MEMBERS: readonly Member[] = [
   { role: "child_b", name: "Ben", rank: 1, phone_id: "ph-ben001" },
@@ -164,7 +159,8 @@ interface Incident {
   replay: UiEvent[];
   onCall: RoleId[];
   answered: Set<string>;
-  doorAsks: Map<string, DoorAsk>;
+  /** Door-made Yes/No action pages (pet_care and the like, d-<id>-9NN) sent after an ASK's yes. */
+  followUps: Set<string>;
   postmortem: PostmortemReady | null;
   lessons: LessonsStored | null;
   timers: Array<ReturnType<typeof setTimeout>>;
@@ -459,22 +455,20 @@ export function startFakeDoor({ port = 8090, speed = 1, setup = "B", auto = true
   /** An answer to a desk ASK, or to a door-made Yes/No action page. The first answer wins. */
   function verdict(inc: Incident, decisionId: string, v: "yes" | "no", by: RoleId): ApiErrorCode | null {
     const d = inc.decisions.find((x) => x.decision_id === decisionId);
-    const door = inc.doorAsks.get(decisionId);
-    if (!d && !door) return "not_found";
+    const followUp = inc.followUps.has(decisionId);
+    if (!d && !followUp) return "not_found";
     if (d && (d.decision !== "ask" || d.template_id !== "ask_yes_no")) return "bad_request";
     if (inc.answered.has(decisionId)) return "busy";
     inc.answered.add(decisionId);
-    if (door) {
-      line(inc, "ask_answered", { role: door.role, step: door.step, verdict: v });
-      return null;
-    }
+    // A follow-up answers its action page, not the ASK: the step's ask_answered line stays the ASK's own answer.
+    if (followUp) return null;
     line(inc, "ask_answered", { role: by, step: d!.step, verdict: v });
     if (v === "yes" && d!.on_yes) {
       const y = d!.on_yes;
       const yesNo = PAGE_TEMPLATES[y.template_id].text.includes("{yes_url}");
       for (const r of y.to) {
         const id = yesNo ? `d-${inc.summary.incident_id}-${900 + ++inc.n.door}` : null;
-        if (id) inc.doorAsks.set(id, { role: r, step: d!.step });
+        if (id) inc.followUps.add(id);
         page(inc, r, y.template_id, y.slots, id);
       }
     }
@@ -647,7 +641,7 @@ export function startFakeDoor({ port = 8090, speed = 1, setup = "B", auto = true
       replay: [],
       onCall: MEMBERS.filter((m) => m.rank !== null).map((m) => m.role),
       answered: new Set(),
-      doorAsks: new Map(),
+      followUps: new Set(),
       postmortem: null,
       lessons: null,
       timers: [],

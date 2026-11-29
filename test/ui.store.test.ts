@@ -9,7 +9,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AccessRow, ComputerRow, DecisionRecord, DemoResponse, IncidentSummary, PageView, PhoneRow, ReplayFile, UiEvent } from "../src/shared/contracts.ts";
 import { accessModel, applyEvent, asksAbout, computersModel, createState, familyOffset, focusIncident, loadSnapshot, phonesModel, timelineModel } from "../src/ui/public/js/store.js";
+import { renderAccess, sync } from "../src/ui/public/js/render.js";
 import { demoDecisions, startFakeDoor } from "../src/ui/fake-door.ts";
+import { allElements, doc, fakeDocument } from "./ui.helpers.test.ts";
 
 process.env.AGENT_HOME ??= mkdtempSync(join(tmpdir(), "bg-ui-store-"));
 
@@ -60,7 +62,7 @@ describe("state machines", () => {
 });
 
 describe("models", () => {
-  test("access: the glass row appears only once a probe got 200, and is deleted once gone; the window is born → gone", () => {
+  test("access: the glass row appears with its first probe (here a 200) and is deleted once gone; the window is born → gone", () => {
     const s = createState();
     loadSnapshot(s, {
       computers: [
@@ -90,6 +92,26 @@ describe("models", () => {
     applyEvent(replayed, ev({ type: "access", row: access({ caller: "door", sprite: null, status: 0, body: "laptop: not a Sprite" }) }));
     expect(accessModel(replayed, ID, now).rows.map((r) => r.name)).toEqual(["laptop", "hg-dev"]);
     expect(computersModel(s, "800999").map((c) => c.name)).toEqual(["laptop", "hg-dev"]);
+  });
+
+  test("access: with the fake Box the glass row shows its 404 and the gateway's words, then 'deleted · 404' once the glass is gone", () => {
+    const s = createState();
+    const words = "no box connection configured for this organization";
+    const now = Date.parse("2026-11-29T08:08:16Z");
+    applyEvent(s, ev({ type: "computer", row: glass({}) }));
+    expect(accessModel(s, ID, now).rows).toEqual([]);
+    applyEvent(s, ev({ type: "access", row: access({ caller: "glass", sprite: GLASS, phase: "during", status: 404, body: words }) }));
+    expect(accessModel(s, ID, now).rows).toEqual([expect.objectContaining({ name: GLASS, status: 404, body: words, phase: "during", deleted: false })]);
+    const glassRow = () => {
+      const root = fakeDocument.createElement("div");
+      sync(root as unknown as Element, renderAccess(accessModel(s, ID, now), { tz: "UTC" }), doc);
+      const li = allElements(root).find((e) => e.getAttribute("data-key") === GLASS)!;
+      const part = (c: string) => allElements(li).find((e) => e.getAttribute("class") === c)!.textContent;
+      return { class: li.getAttribute("class"), code: part("code"), words: part("words") };
+    };
+    expect(glassRow()).toEqual({ class: "access-row role-glass", code: "404", words });
+    applyEvent(s, ev({ type: "computer", row: glass({ state: "gone", gone_at: "2026-11-29T08:11:40Z", lived_s: 264 }) }));
+    expect(glassRow()).toEqual({ class: "access-row role-glass deleted", code: "deleted · 404", words: "the glass is gone" });
   });
 
   test("phones: actions only with a demo token; Ack on the newest ringing page; an ASK re-sent to the new #1 can be answered on both", () => {

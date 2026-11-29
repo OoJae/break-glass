@@ -9,12 +9,12 @@ import { join } from "node:path";
 import { V, validateReplay, type PageView, type ReplayFile } from "../src/shared/contracts.ts";
 import { pathToken } from "../src/ui/public/js/net.js";
 import { labelQuestion, renderInbox, renderLabelItem, sync } from "../src/ui/public/js/render.js";
-import { RETRY_DELAYS_MS, TREE_AFTER_MS, retryable, scanError, scanWithRetries } from "../src/ui/public/js/scan.js";
+import { ATTEMPT_TIMEOUT_MS, RETRY_DELAYS_MS, TREE_AFTER_MS, attempt, doorOrigin, retryable, scanError, tap, withRetries, type ScanClock } from "../src/ui/public/js/scan.js";
 import * as siteStore from "../src/ui/public/js/store.js";
 import { syntheticDeck } from "../src/ui/fake-door.ts";
 import { startServer } from "../src/ui/server.ts";
-import { SITE_SHARED, siteIndex } from "../src/ui/site-files.ts";
 import { allElements, doc, fakeDocument, type FakeElement } from "./ui.helpers.test.ts";
+import { SITE_COPY_COMMAND, SITE_SHARED, siteIndex } from "./ui.site-files.test.ts";
 
 process.env.AGENT_HOME ??= mkdtempSync(join(tmpdir(), "bg-ui-site-"));
 const ROOT = join(import.meta.dir, "..");
@@ -122,6 +122,9 @@ describe("the pages behind links (M3)", () => {
     expect(text).toContain("a pharmacy tonight, an overnight bag");
     expect(text).not.toMatch(/\b0\.[0-9]+\b/);
     expect(allElements(root).filter((e) => e.getAttribute("data-action") === "label").map((b) => b.getAttribute("data-label"))).toEqual(["yes", "no", "skip"]);
+    // The page cannot know whether a deck counts toward graduation (only jev decks do, D39), so it claims nothing.
+    expect(read(join(PUBLIC, "js/label.js"))).toContain("to the agent's desk. Thank you.");
+    expect(read(join(PUBLIC, "js/label.js"))).not.toMatch(/count toward|on its own/);
   });
 });
 
@@ -145,7 +148,7 @@ describe("the scan page (M4)", () => {
     const run = async (answers: number[]) => {
       const slept: number[] = [];
       let tries = 0;
-      const last = await scanWithRetries(
+      const last = await withRetries(
         async () => ({ status: answers[Math.min(tries++, answers.length - 1)]!, body: null }),
         async (ms) => void slept.push(ms),
       );
@@ -158,7 +161,130 @@ describe("the scan page (M4)", () => {
     expect(scanError(401, { error: "bad_pin", tries_left: 2 })).toBe("That PIN is not right. 2 tries left.");
     expect(scanError(423, { error: "locked" })).toContain("locked for an hour");
   });
+
+  test("a POST that never answers: each try gives up after 5 s, the retries run, and the phone tree shows 10 s after the tap", async () => {
+    const clock = virtualClock();
+    const starts: number[] = [];
+    let aborts = 0;
+    const tree: number[] = [];
+    const done = tap({
+      door: async () => "https://door.example",
+      post: () =>
+        attempt(
+          (signal) => {
+            starts.push(clock.now());
+            signal.addEventListener("abort", () => aborts++);
+            return new Promise<never>(() => {});
+          },
+          ATTEMPT_TIMEOUT_MS,
+          clock,
+        ),
+      showTree: () => void tree.push(clock.now()),
+      clock,
+    });
+    await clock.run(60_000);
+    expect(await done).toEqual({ status: 0, body: null, origin: "https://door.example", sent: true });
+    expect(ATTEMPT_TIMEOUT_MS).toBe(5000);
+    expect(starts).toEqual([0, 6000, 13_000, 22_000]);
+    expect(aborts).toBe(4);
+    expect(tree).toEqual([10_000]);
+  });
+
+  test("config.json that hangs does not hold the phone tree back; the POST waits for it and goes to its door", async () => {
+    const clock = virtualClock();
+    const sent: string[] = [];
+    const tree: number[] = [];
+    const done = tap({
+      door: () => clock.sleep(25_000).then(() => "https://door.example"),
+      post: async (origin) => {
+        sent.push(`${origin} at ${clock.now()}`);
+        return { status: 200, body: { token: TOKEN, incident_id: "1207" } };
+      },
+      showTree: () => void tree.push(clock.now()),
+      clock,
+    });
+    await clock.run(30_000);
+    expect(tree).toEqual([10_000]);
+    expect(sent).toEqual(["https://door.example at 25000"]);
+    expect(await done).toMatchObject({ status: 200, origin: "https://door.example", sent: true });
+  });
+
+  test("a Pages copy whose config.json names no door sends nothing and shows the tree at once; the door's own copy posts to its origin", async () => {
+    const posts: string[] = [];
+    let shown = 0;
+    const r = await tap({
+      door: async () => doorOrigin(true, null),
+      post: async (origin) => {
+        posts.push(origin);
+        return { status: 200, body: null };
+      },
+      showTree: () => void shown++,
+      clock: virtualClock(),
+    });
+    expect(r).toEqual({ status: 0, body: null, origin: null, sent: false });
+    expect(posts).toEqual([]);
+    expect(shown).toBe(1);
+    expect(doorOrigin(false, null)).toBe("");
+    for (const bad of [null, {}, { door_url: "" }, { door_url: "/api" }, { door_url: "javascript:alert(1)" }, { door_url: 42 }]) expect(doorOrigin(true, bad)).toBeNull();
+    expect(doorOrigin(true, { door_url: "https://bg-door-b642d.sprites.app/" })).toBe("https://bg-door-b642d.sprites.app");
+    expect(doorOrigin(true, JSON.parse(read(join(SITE, "config.json"))))).toBe("https://bg-door-b642d.sprites.app");
+    expect(read(join(PUBLIC, "js/scan.js"))).not.toMatch(/fetch\(`\/api\/scan`|fetch\("\/api\/scan"/);
+  });
+
+  test("an attempt keeps an answer that comes in time; a network error is no answer", async () => {
+    const clock = virtualClock();
+    expect(await attempt(async () => ({ status: 401, body: { error: "bad_pin" } }), ATTEMPT_TIMEOUT_MS, clock)).toEqual({ status: 401, body: { error: "bad_pin" } });
+    expect(
+      await attempt(
+        async () => {
+          throw new TypeError("Failed to fetch");
+        },
+        ATTEMPT_TIMEOUT_MS,
+        clock,
+      ),
+    ).toEqual({ status: 0, body: null });
+  });
+
+  test("the phone tree names the binder link only when the page shows it", () => {
+    for (const html of [read(join(SITE, "index.html")), read(join(PUBLIC, "index.html"))]) {
+      expect(html).toMatch(/<a id="binder"[^>]*\shidden>/);
+      expect(html).toMatch(/<p id="tree-binder" hidden>[^<]*the binder link above/);
+      expect(html).toMatch(/<p id="tree-plain">[^<]*in the order you know\.<\/p>/);
+      expect(html).toMatch(/<p id="trying" class="note" hidden>/);
+    }
+    const scan = read(join(PUBLIC, "js/scan.js"));
+    expect(scan).toContain('$("#binder").hidden = false;\n      $("#tree-plain").hidden = true;\n      $("#tree-binder").hidden = false;');
+  });
 });
+
+/** A virtual clock for scan.js: timers fire in time order as the test runs it forward, with promises settling in between. */
+function virtualClock(): ScanClock & { now(): number; run(until: number): Promise<void> } {
+  let now = 0;
+  let seq = 0;
+  const timers = new Map<number, { at: number; fn: () => void }>();
+  const settle = () => new Promise<void>((resolve) => setImmediate(resolve));
+  const clock = {
+    now: () => now,
+    after(ms: number, fn: () => void) {
+      const id = ++seq;
+      timers.set(id, { at: now + ms, fn });
+      return () => void timers.delete(id);
+    },
+    sleep: (ms: number) => new Promise<void>((resolve) => clock.after(ms, resolve)),
+    async run(until: number) {
+      for (;;) {
+        await settle();
+        const next = [...timers].sort((a, b) => a[1].at - b[1].at || a[0] - b[0])[0];
+        if (!next || next[1].at > until) break;
+        timers.delete(next[0]);
+        now = next[1].at;
+        next[1].fn();
+      }
+      now = until;
+    },
+  };
+  return clock;
+}
 
 describe("site/ (M4)", () => {
   test("the Pages copy keeps the scan page for offline use: the worker holds exactly the page's own files", () => {
@@ -183,7 +309,7 @@ describe("site/ (M4)", () => {
   });
 
   test("the site's shared files are byte-identical to the ones the door serves", () => {
-    for (const f of SITE_SHARED) expect({ f, same: read(join(SITE, f)) === read(join(PUBLIC, f)), fix: "bun run src/ui/site-files.ts" }).toEqual({ f, same: true, fix: "bun run src/ui/site-files.ts" });
+    for (const f of SITE_SHARED) expect({ f, same: read(join(SITE, f)) === read(join(PUBLIC, f)), fix: SITE_COPY_COMMAND }).toEqual({ f, same: true, fix: SITE_COPY_COMMAND });
     expect(read(join(SITE, "index.html"))).toBe(siteIndex(read(join(PUBLIC, "index.html"))));
     expect(read(join(SITE, "index.html"))).toContain('<body data-config="config.json">');
     const imported = [...read(join(SITE, "js/replay.js")).matchAll(/from\s+"\.\/([a-z]+\.js)"/g)].map((m) => `js/${m[1]}`);

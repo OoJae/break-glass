@@ -6,7 +6,7 @@
  *   GET /drill /phone/:token /label/:token /a/:token /q/:token /i/:token   static pages. A GET never changes state (I-33)
  *   GET /events               SSE: public UiEvents and public ledger rows; ?token= adds that incident (viewer hook)
  *   GET /phone/:token/events  SSE: only audience phone:<id>
- *   GET /api/ledger           recent ledger rows, never a {family} row (I-27)
+ *   GET /api/ledger           the newest ?limit= public rows: never a {family} row, which is filtered before the limit (I-27)
  *   GET /api/totals           per-provider calls, cost and bytes out, over public rows only (I-27)
  *   GET /api/verify           re-derives the ledger hash chain: {ok} only (a row count would count {family} rows)
  *
@@ -92,7 +92,8 @@ export function isFamilyRow(r: Pick<LedgerRow, "data">): boolean {
  * the global autoincrement id would count the {family} rows written between two public rows (I-27). The hash prefix
  * names a row instead.
  */
-function publicRow(r: LedgerRow) {
+type PublicFields = Pick<LedgerRow, "ts" | "kind" | "actor" | "provider" | "endpoint" | "status" | "ms" | "bytesOut" | "costUsd" | "summary" | "hash" | "data">;
+function publicRow(r: PublicFields) {
   const data = (r.data && typeof r.data === "object" && (r.data as Record<string, unknown>).public) ?? null;
   return {
     ts: r.ts,
@@ -108,6 +109,35 @@ function publicRow(r: LedgerRow) {
     hash: r.hash.slice(0, 12),
     data,
   };
+}
+
+/**
+ * The newest `limit` rows that are not {family} rows, oldest first. The filter runs before the LIMIT: filtering the
+ * newest N rows afterwards would return fewer rows when {family} rows sit among them, and so count them (I-27).
+ */
+function publicRecent(L: Ledger, limit: number) {
+  const rows = L.db
+    .query(
+      `SELECT ts, kind, actor, provider, endpoint, status, ms, bytes_out, cost_usd, summary, hash, data
+       FROM events WHERE json_type(data, '$.family') IS NULL ORDER BY id DESC LIMIT ?`,
+    )
+    .all(limit) as Array<Record<string, unknown>>;
+  return rows.reverse().map((r) =>
+    publicRow({
+      ts: String(r.ts),
+      kind: String(r.kind),
+      actor: String(r.actor),
+      provider: String(r.provider),
+      endpoint: String(r.endpoint),
+      status: Number(r.status),
+      ms: Number(r.ms),
+      bytesOut: Number(r.bytes_out),
+      costUsd: Number(r.cost_usd),
+      summary: String(r.summary),
+      hash: String(r.hash),
+      data: JSON.parse(String(r.data ?? "null")),
+    }),
+  );
 }
 
 /**
@@ -217,10 +247,7 @@ export function startServer({ port = Number(process.env.PORT ?? 8080), extraRout
       const who = await viewerOf(req, url);
       return who.phone_id ? sse(req, { phone_id: who.phone_id }, false) : apiError(403, "forbidden");
     }
-    if (path === "/api/ledger") {
-      const rows = L.recent(intParam(url, "limit", 300, 2000)).filter((r) => !isFamilyRow(r));
-      return Response.json(rows.map(publicRow), { headers: SECURITY_HEADERS });
-    }
+    if (path === "/api/ledger") return Response.json(publicRecent(L, intParam(url, "limit", 300, 2000)), { headers: SECURITY_HEADERS });
     if (path === "/api/totals") return Response.json(publicTotals(L, url.searchParams.get("since")), { headers: SECURITY_HEADERS });
     // Whether the hash chain holds, and nothing else: a row count would say how many {family} rows exist (I-27).
     if (path === "/api/verify") return Response.json({ ok: L.verifyChain().ok }, { headers: SECURITY_HEADERS });
