@@ -65,12 +65,29 @@ export async function openStream(url: string): Promise<Stream> {
  * outerHTML) throws, so a test fails if any code path tries to parse markup.
  */
 export class FakeText {
+  readonly nodeType = 3;
   parent: FakeElement | null = null;
   constructor(public data: string) {}
+  get nextSibling(): FakeElement | FakeText | null {
+    return siblingAfter(this);
+  }
+}
+function siblingAfter(n: FakeElement | FakeText): FakeElement | FakeText | null {
+  if (!n.parent) return null;
+  return n.parent.childNodes[n.parent.childNodes.indexOf(n) + 1] ?? null;
 }
 export class FakeElement {
+  readonly nodeType = 1;
   parent: FakeElement | null = null;
   childNodes: Array<FakeElement | FakeText> = [];
+  /** How many times a node was inserted into this element (sync must not re-insert children that stay in place). */
+  inserts = 0;
+  get firstChild(): FakeElement | FakeText | null {
+    return this.childNodes[0] ?? null;
+  }
+  get nextSibling(): FakeElement | FakeText | null {
+    return siblingAfter(this);
+  }
   readonly attrs = new Map<string, string>();
   constructor(
     readonly localName: string,
@@ -102,9 +119,20 @@ export class FakeElement {
     };
   }
   appendChild<T extends FakeElement | FakeText>(c: T): T {
+    return this.insertBefore(c, null);
+  }
+  insertBefore<T extends FakeElement | FakeText>(c: T, ref: FakeElement | FakeText | null): T {
     c.parent?.childNodes.splice(c.parent.childNodes.indexOf(c), 1);
     c.parent = this;
-    this.childNodes.push(c);
+    const at = ref ? this.childNodes.indexOf(ref) : -1;
+    if (at < 0) this.childNodes.push(c);
+    else this.childNodes.splice(at, 0, c);
+    this.inserts++;
+    return c;
+  }
+  removeChild<T extends FakeElement | FakeText>(c: T): T {
+    this.childNodes.splice(this.childNodes.indexOf(c), 1);
+    c.parent = null;
     return c;
   }
   replaceChildren(...nodes: Array<FakeElement | FakeText>) {

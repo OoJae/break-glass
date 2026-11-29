@@ -1,5 +1,5 @@
 // Types for render.js.
-import type { Bill, ComputerRow, IncidentSummary, LogisticsAnswer, NeedKind, ProofCheck } from "../../../shared/contracts.ts";
+import type { Bill, ComputerRow, DeckView, IncidentSummary, LogisticsAnswer, NeedKind, PageView, ProofCheck, StepId } from "../../../shared/contracts.ts";
 import type { AccessModel, AirlockModel, AskModel, DecisionRow, PhoneModel, ProofModel, ResolveModel } from "./store.js";
 
 export type AttrValue = string | number | boolean | null | undefined;
@@ -56,3 +56,6 @@ export declare function renderLogistics(answers: LogisticsAnswer[], opts: { plac
 export declare function renderAsk(model: AskModel, opts: { enabled: boolean; box: string | null | undefined; pending?: readonly string[] }): VNode[];
 export declare function auditPasses(audit: { canaries: number; max_similarity: number; exact_hits: number; positive_min: number | null; baseline_max: number | null }): boolean;
 export declare function renderResolve(model: ResolveModel, opts: { enabled: boolean; busy: boolean; tz?: Tz }): VNode[];
+export declare function renderInbox(pages: PageView[], opts?: { busy?: ReadonlySet<string>; tz?: Tz }): VNode[];
+export declare function labelQuestion(step: StepId): string;
+export declare function renderLabelItem(item: DeckView["items"][number], opts: { index: number; total: number; busy: boolean }): VNode[];

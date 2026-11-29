@@ -83,6 +83,12 @@ describe("models", () => {
     expect(m.rows.at(-1)).toMatchObject({ name: GLASS, status: 200, deleted: true });
     expect(m.window).toEqual({ from: "2026-11-29T08:07:16Z", to: "2026-11-29T08:11:40Z", seconds: 264 });
     expect(computersModel(s, ID).map((c) => c.name)).toEqual(["laptop", "hg-dev", GLASS]);
+    const replayed = createState();
+    applyEvent(replayed, ev({ type: "computer", row: { ...glass({}), name: "hg-dev", role: "desk", incident_id: null, born_at: null } }));
+    applyEvent(replayed, ev({ type: "computer", row: { ...glass({}), name: "laptop", role: "door", host: "laptop", incident_id: null, born_at: null } }));
+    applyEvent(replayed, ev({ type: "access", row: access({}) }));
+    applyEvent(replayed, ev({ type: "access", row: access({ caller: "door", sprite: null, status: 0, body: "laptop: not a Sprite" }) }));
+    expect(accessModel(replayed, ID, now).rows.map((r) => r.name)).toEqual(["laptop", "hg-dev"]);
     expect(computersModel(s, "800999").map((c) => c.name)).toEqual(["laptop", "hg-dev"]);
   });
 

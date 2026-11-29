@@ -4,6 +4,7 @@
  * number here is scripted, nothing is measured, and a banner says so on every run.
  *
  *   bun run src/ui/fake-door.ts [--port 8090] [--speed 1] [--setup B|A] [--auto on|off]
+ *   bun run src/ui/fake-door.ts --record site/replays/synthetic.json   # one demo (about 35 s), saved as a ReplayFile
  *
  *   --speed N   play the script N times faster
  *   --setup B   (default) the laptop door ("laptop: not a Sprite"), the desk on hg-dev, the model shelf off
@@ -276,6 +277,13 @@ export function syntheticDeck(): DeckView {
     { item_id: "i-01-005", step: "notify_relative", state: state("14:20", "Sat", false) },
   ];
   return { deck_id: "deck-01", purpose: "graduation", items };
+}
+
+/** The scan page may live on another origin (GitHub Pages): like a dev door, the fake door allows any (BUILD_SPEC §3.7). */
+const SCAN_CORS = { "access-control-allow-origin": "*", "access-control-allow-methods": "POST", "access-control-allow-headers": "content-type" };
+function withCors(res: Response): Response {
+  for (const [k, v] of Object.entries(SCAN_CORS)) res.headers.set(k, v);
+  return res;
 }
 
 const b64u = (b: Buffer | string) => Buffer.from(b).toString("base64url");
@@ -766,6 +774,18 @@ export function startFakeDoor({ port = 8090, speed = 1, setup = "B", auto = true
     return { ...inc.summary, pages: inc.pages, decisions: inc.decisions, timeline: inc.timeline, airlock: inc.airlock, glass_status: inc.glassStatus, proofs: inc.proofs, access: inc.access, answers: inc.answers, postmortem: inc.postmortem, lessons: inc.lessons };
   }
 
+  /** POST /api/scan: capability, PIN, then a live real incident is returned as is; a demo is preempted. */
+  async function scan(req: Request): Promise<Response> {
+    const b = await body<{ cap: string; pin: string; drill?: boolean }>(req, "ScanRequest");
+    if (!b.ok) return b.res;
+    if (b.value.cap !== capability) return fail(401, "bad_capability");
+    if (b.value.pin !== pin) return fail(401, "bad_pin", { tries_left: 4 });
+    if (live && live.summary.mode !== "demo") return reply("ScanResponse", { incident_id: live.summary.incident_id, state: live.summary.state, token: live.token });
+    if (live) preempt(live);
+    const inc = open(b.value.drill ? "drill" : "real");
+    return reply("ScanResponse", { incident_id: inc.summary.incident_id, state: inc.summary.state, token: inc.token });
+  }
+
   async function route(req: Request, url: URL): Promise<Response | undefined> {
     const path = url.pathname;
     const token = url.searchParams.get("token");
@@ -810,16 +830,8 @@ export function startFakeDoor({ port = 8090, speed = 1, setup = "B", auto = true
       const inc = open("demo");
       return reply("DemoResponse", { incident_id: inc.summary.incident_id, token: inc.token, queue_position: 0 });
     }
-    if (req.method === "POST" && path === "/api/scan") {
-      const b = await body<{ cap: string; pin: string; drill?: boolean }>(req, "ScanRequest");
-      if (!b.ok) return b.res;
-      if (b.value.cap !== capability) return fail(401, "bad_capability");
-      if (b.value.pin !== pin) return fail(401, "bad_pin", { tries_left: 4 });
-      if (live && live.summary.mode !== "demo") return reply("ScanResponse", { incident_id: live.summary.incident_id, state: live.summary.state, token: live.token });
-      if (live) preempt(live);
-      const inc = open(b.value.drill ? "drill" : "real");
-      return reply("ScanResponse", { incident_id: inc.summary.incident_id, state: inc.summary.state, token: inc.token });
-    }
+    if (req.method === "OPTIONS" && path === "/api/scan") return new Response(null, { status: 204, headers: SCAN_CORS });
+    if (req.method === "POST" && path === "/api/scan") return withCors(await scan(req));
     const act = /^\/api\/incidents\/([0-9]{4,6})\/(resolve|ask|edit|proof|ack|verdict)$/.exec(path);
     if (req.method === "POST" && act) {
       const inc = incidents.get(act[1]!);
@@ -993,11 +1005,39 @@ function flag(argv: string[], name: string): string | undefined {
   return i >= 0 ? argv[i + 1] : undefined;
 }
 
+/**
+ * Play one scripted demo and return its ReplayFile (what GET /api/incidents/:id/replay serves), for
+ * site/replays/synthetic.json. At speed 1 the events keep the script's pace. Its label and its banner say it is synthetic.
+ */
+export async function recordDemo(setup: Setup = "B", speed = 1): Promise<ReplayFile> {
+  const fake = startFakeDoor({ port: 0, speed, setup });
+  try {
+    const res = await fetch(`${fake.url}/api/demo`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ demo_pin: fake.demoPin }) });
+    const demo = (await res.json()) as { incident_id: string };
+    await fake.settled();
+    return (await (await fetch(`${fake.url}/api/incidents/${demo.incident_id}/replay`)).json()) as ReplayFile;
+  } finally {
+    fake.stop();
+  }
+}
+
+function positive(name: string, raw: string | undefined, fallback: number): number {
+  const n = Number(raw ?? fallback);
+  if (!Number.isFinite(n) || n <= 0) throw new RangeError(`--${name} ${raw}: expected a positive number`);
+  return n;
+}
+
 if (import.meta.main) {
   const argv = process.argv.slice(2);
   const setup = (flag(argv, "setup") ?? "B").toUpperCase();
   if (setup !== "A" && setup !== "B") throw new RangeError(`--setup ${setup}: expected A or B`);
-  const fake = startFakeDoor({ port: Number(flag(argv, "port") ?? 8090), speed: Number(flag(argv, "speed") ?? 1), setup, auto: flag(argv, "auto") !== "off" });
+  const record = flag(argv, "record");
+  if (record) {
+    await Bun.write(record, `${JSON.stringify(await recordDemo(setup), null, 1)}\n`);
+    console.log(`wrote a synthetic replay to ${record}`);
+    process.exit(0);
+  }
+  const fake = startFakeDoor({ port: positive("port", flag(argv, "port"), 8090), speed: positive("speed", flag(argv, "speed"), 1), setup, auto: flag(argv, "auto") !== "off" });
   console.log(`fake door (synthetic) on ${fake.url}/drill  ·  setup ${setup}  ·  demo PIN ${fake.demoPin}`);
   console.log(`drill scan: POST /api/scan {"cap":"${fake.capability}","pin":"${fake.pin}","drill":true}`);
   console.log(`page links (/a, /q, /i, /label): GET ${fake.url}/dev/links?token=<demo token from #t=>`);

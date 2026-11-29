@@ -1,0 +1,121 @@
+/* Shared by every page the door serves. No inline styles anywhere: the door's CSP is style-src 'self'. */
+:root {
+  --bg: #f5f4f0;
+  --card: #ffffff;
+  --card-2: #faf9f6;
+  --ink: #1c1d1f;
+  --muted: #6a6b6f;
+  --line: #e2e0da;
+  --good: #1f7a4d;
+  --good-soft: #e6f2ea;
+  --bad: #b4342d;
+  --bad-soft: #f8e7e5;
+  --wait: #a86a12;
+  --wait-soft: #f7eedf;
+  --focus: #2f5fd0;
+  --mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
+  --sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
+  --radius: 10px;
+  color-scheme: light dark;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0f1012;
+    --card: #17191c;
+    --card-2: #1c1f23;
+    --ink: #e9e7e2;
+    --muted: #9a9893;
+    --line: #2a2d31;
+    --good: #5fc58b;
+    --good-soft: #15291d;
+    --bad: #f0857b;
+    --bad-soft: #2d1716;
+    --wait: #e0a64c;
+    --wait-soft: #2a2213;
+    --focus: #8fb0ff;
+  }
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html { -webkit-text-size-adjust: 100%; }
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--ink);
+  font: 15px/1.5 var(--sans);
+  overflow-wrap: anywhere;
+}
+h1 { font-size: 1.6rem; line-height: 1.2; margin: 0; letter-spacing: -0.01em; }
+h2 { font-size: .72rem; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); margin: 0 0 .6rem; font-weight: 600; }
+a { color: var(--focus); }
+code, .mono { font-family: var(--mono); }
+.muted { color: var(--muted); }
+.note { color: var(--muted); font-size: .85rem; margin: .5rem 0 0; }
+.good { color: var(--good); }
+.bad { color: var(--bad); }
+.error { color: var(--bad); }
+.status { font-family: var(--mono); font-size: .9rem; margin: .6rem 0 0; }
+.status:empty { display: none; }
+
+button {
+  font: inherit;
+  font-weight: 600;
+  padding: .55rem 1rem;
+  min-height: 2.6rem;
+  border-radius: 8px;
+  border: 1px solid var(--ink);
+  background: var(--ink);
+  color: var(--bg);
+  cursor: pointer;
+  transition: opacity .2s ease, background-color .2s ease;
+}
+button.quiet { background: transparent; color: var(--ink); border-color: var(--line); }
+button.primary { background: var(--good); border-color: var(--good); color: #fff; }
+button:disabled { opacity: .45; cursor: default; }
+button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible, a:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+input, select, textarea {
+  font: inherit;
+  color: var(--ink);
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: .5rem .6rem;
+  max-width: 100%;
+}
+textarea { width: 100%; resize: vertical; }
+label { font-size: .85rem; color: var(--muted); }
+
+.card {
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: .8rem .9rem;
+}
+.card header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: .3rem .6rem; }
+.card .title { font-weight: 650; min-width: 0; }
+.card .meta { color: var(--muted); font-size: .85rem; margin: .3rem 0 0; }
+.badge {
+  font-family: var(--mono);
+  font-size: .72rem;
+  padding: .1rem .5rem;
+  border-radius: 99px;
+  border: 1px solid var(--line);
+  white-space: nowrap;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--muted);
+}
+.badge.synthetic { border-color: var(--wait); color: var(--wait); background: var(--wait-soft); }
+.badge.measured { border-color: var(--good); color: var(--good); background: var(--good-soft); }
+dl { margin: .6rem 0 0; display: grid; grid-template-columns: auto 1fr; gap: .15rem .8rem; font-size: .88rem; }
+.fact { display: contents; }
+.fact dt { color: var(--muted); }
+.fact dd { margin: 0; min-width: 0; }
+
+.actions { display: flex; flex-wrap: wrap; gap: .5rem; margin-top: .6rem; }
+.enter { animation: slide-in .4s ease-out; }
+@keyframes slide-in { from { opacity: 0; transform: translateY(-.35rem); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; }
+}

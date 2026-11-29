@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <meta name="color-scheme" content="light dark">
+  <title>Break Glass</title>
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="css/page.css">
+  <script type="module" src="js/scan.js"></script>
+</head>
+<body data-config="config.json">
+  <main class="page">
+    <h1 id="family">Break Glass</h1>
+    <a class="call911" href="tel:911">Call 911 first</a>
+    <a id="binder" class="binder-link" hidden>Open the family binder in Box</a>
+    <form id="scan" class="pin-form" autocomplete="off">
+      <label for="pin">Family PIN</label>
+      <input id="pin" name="pin" inputmode="numeric" pattern="[0-9]*" minlength="4" maxlength="8" required>
+      <label class="drill"><input type="checkbox" name="drill"> This is a drill</label>
+      <button type="submit" class="primary">Page everyone on call</button>
+    </form>
+    <p id="status" class="status" role="status"></p>
+    <div id="tree" class="tree" role="alert" hidden>
+      <p><strong>The door has not answered.</strong> Call 911 if you have not. Then call the people on the family's plan yourself, in order: the binder link above has the plan.</p>
+      <p class="note">This page keeps trying in the background.</p>
+    </div>
+    <p class="note">Your PIN goes only to the family's door. A correct PIN pages everyone on call before anything else happens.</p>
+  </main>
+</body>
+</html>

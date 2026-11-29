@@ -1,7 +1,7 @@
 // View nodes, the pages' renderers, and the only code that turns them into DOM.
 // Display text only ever becomes a text node (document.createTextNode); nothing here hands markup to the browser.
 // Attributes come from an allow-list and links pass safeHref(). Renderers are pure: model in, view nodes out.
-import { DIAL, EGRESS_LABELS, MODE_LABELS, NEED_LABELS } from "./contract.js";
+import { ACK_TEMPLATES, DIAL, EGRESS_LABELS, MODE_LABELS, NEED_LABELS, STEP_LABELS } from "./contract.js";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 const BLOCKED_TAGS = new Set(["script", "style", "iframe", "object", "embed", "link", "meta", "base", "template", "foreignObject"]);
@@ -108,15 +108,25 @@ const LIVE_INPUTS = new Set(["input", "textarea", "select"]);
 
 /**
  * Make the container's children match `nodes`. An element whose data-key matches an existing child of the same tag is
- * kept and updated in place, so CSS transitions run on it; a new keyed element gets class "enter" (the slide-in).
+ * kept and updated in place, so CSS transitions run on it; a new keyed element gets class "enter" (the slide-in). Text
+ * nodes are reused in order. Nothing that stays in place is detached, because re-inserting an element restarts its
+ * animation: only new or re-ordered children move.
  */
 export function sync(container, nodes, doc = globalThis.document) {
   const old = new Map();
-  for (const el of Array.from(container.children)) {
-    const k = el.getAttribute("data-key");
-    if (k !== null) old.set(k, el);
+  const texts = [];
+  for (const c of Array.from(container.childNodes)) {
+    if (c.nodeType === TEXT_NODE) texts.push(c);
+    else if (c.getAttribute("data-key") !== null) old.set(c.getAttribute("data-key"), c);
   }
+  let t = 0;
   const next = nodes.map((n) => {
+    if (typeof n === "string") {
+      const reuse = texts[t++];
+      if (!reuse) return doc.createTextNode(n);
+      if (reuse.data !== n) reuse.data = n;
+      return reuse;
+    }
     const key = keyOf(n);
     const prev = key === null ? undefined : old.get(key);
     if (!prev || prev.localName !== n.tag) {
@@ -124,6 +134,7 @@ export function sync(container, nodes, doc = globalThis.document) {
       if (key !== null) el.classList.add("enter");
       return el;
     }
+    old.delete(key);
     const entering = prev.classList.contains("enter");
     for (const a of Array.from(prev.attributes)) if (!(a.name in n.attrs) || n.attrs[a.name] === null || n.attrs[a.name] === false) prev.removeAttribute(a.name);
     for (const [k, v] of Object.entries(n.attrs)) if (!(LIVE_INPUTS.has(n.tag) && k === "value")) setAttr(prev, k, v);
@@ -131,7 +142,20 @@ export function sync(container, nodes, doc = globalThis.document) {
     if (n.tag !== "textarea") sync(prev, n.children, doc);
     return prev;
   });
-  container.replaceChildren(...next);
+  place(container, next);
+}
+
+const TEXT_NODE = 3;
+
+/** Put `next` into the container in order: drop what is gone, then insert only the nodes not already in position. */
+function place(container, next) {
+  const keep = new Set(next);
+  for (const c of Array.from(container.childNodes)) if (!keep.has(c)) container.removeChild(c);
+  let cursor = container.firstChild;
+  for (const n of next) {
+    if (n === cursor) cursor = cursor.nextSibling;
+    else container.insertBefore(n, cursor);
+  }
 }
 
 const cls = (...names) => names.filter(Boolean).join(" ");
@@ -400,12 +424,13 @@ function graduationText(r) {
   return r.graduation === "graduated" ? `graduated: ${counts}` : `not graduated: ${counts} (needs n ≥ ${DIAL.minN} and LB ≥ ${DIAL.target.toFixed(2)})`;
 }
 
+/** A table cell; its content sits in one block, so the narrow-screen layout (label beside value) keeps it together. */
 function cell(label, value, className) {
-  return h("td", { "data-label": label, class: className ?? null }, value);
+  return h("td", { "data-label": label, class: className ?? null }, h("div", { class: "cell" }, value));
 }
 
 function decisionRow(r) {
-  const answer = r.answer ? `${r.answer.role ? `${r.answer.role}: ` : ""}${r.answer.verdict}` : r.decision === "ask" ? "waiting" : null;
+  const answer = r.answer ? `${r.answer.name ? `${r.answer.name}: ` : ""}${r.answer.verdict}` : r.yes_no ? "waiting" : null;
   return h(
     "tr",
     { "data-key": r.decision_id, class: cls(`decision-${r.decision}`, r.graduation === "not_graduated" && "honest") },
@@ -664,7 +689,7 @@ export function renderAsk(model, { enabled, box, pending = [] }) {
   const shelf = model.shelf ? `Shelf: ${model.shelf.chunks_done} of ${model.shelf.chunks_total} chunks (${bytes(model.shelf.bytes)}) over the Sprites API` : null;
   const ready = model.model === "ready";
   return nodes(
-    h("p", { class: cls("model-line", ready && "ready"), "data-key": "model" }, `Local model: ${model.model_id ?? "none"} · ${model.model ? MODEL_TEXT[model.model] : "no glass yet"}`),
+    h("p", { class: cls("model-line", ready && "ready"), "data-key": "model" }, `Local model${model.model_id ? ` ${model.model_id}` : ""}: ${model.model ? MODEL_TEXT[model.model] : "no glass yet"}`),
     shelf && h("p", { class: "note", "data-key": "shelf" }, shelf),
     h(
       "form",
@@ -693,13 +718,14 @@ function auditText(a) {
   return `Canary audit: ${a.canaries} canaries · max similarity ${a.max_similarity.toFixed(2)} · ${a.exact_hits} exact hits · ${control} · ${verdict}`;
 }
 
-/** The resolve panel: the button, then what resolving proved (glass deleted, writes in the window, lessons kept). */
+/** The resolve panel: the button (for the token holder), then what resolving proved (glass deleted, writes in the window, lessons kept). */
 export function renderResolve(model, { enabled, busy, tz }) {
   const pm = model.postmortem;
   const ls = model.lessons;
   const closed = model.state === "resolved" || model.state === "failed";
   return nodes(
-    !closed && h("button", { type: "button", class: "resolve", "data-key": "button", "data-action": "resolve", disabled: !enabled || busy }, busy ? "Resolving…" : "Resolve: delete the glass"),
+    !closed && enabled && h("button", { type: "button", class: "resolve", "data-key": "button", "data-action": "resolve", disabled: busy }, busy ? "Resolving…" : "Resolve: delete the glass"),
+    !closed && !enabled && model.state && h("p", { class: "note", "data-key": "who" }, "Whoever started this demo resolves it; the glass is deleted then."),
     h("ul", { class: "proved", "data-key": "proved" }, [
       model.window && h("li", { "data-key": "window" }, windowText(model.window, tz)),
       model.window?.to && h("li", { "data-key": "gone", class: "good" }, "The glass is deleted: GET returned 404."),
@@ -715,4 +741,84 @@ export function renderResolve(model, { enabled, busy, tz }) {
     ]),
     !model.state && h("p", { class: "muted", "data-key": "none" }, "Nothing to resolve yet."),
   );
+}
+
+// ---- the phone page (M3) --------------------------------------------------------------------------
+
+/**
+ * A joined phone's inbox: its pages, newest first. A page that carries an ack link and is not acked yet gets Ack.
+ * busy: page ids with an ack in flight.
+ */
+export function renderInbox(pages, { busy = new Set(), tz } = {}) {
+  if (!pages.length) return [h("p", { class: "muted", "data-key": "none" }, "No page yet. When this person is paged, it appears here and the phone rings.")];
+  const sorted = [...pages].sort((a, b) => b.sent_at.localeCompare(a.sent_at));
+  return [
+    h(
+      "ol",
+      { class: "inbox", "data-key": "inbox" },
+      sorted.map((p) => {
+        const canAck = ACK_TEMPLATES.includes(p.template_id) && !p.acked_at;
+        return h(
+          "li",
+          { "data-key": p.page_id, class: cls("msg", canAck && "waiting", p.acked_at && "acked") },
+          h("p", { class: "page-text" }, p.text),
+          h("p", { class: "page-time" }, p.acked_at ? `${clock(p.sent_at, tz)} · acked ${clock(p.acked_at, tz)}` : clock(p.sent_at, tz)),
+          canAck && h("div", { class: "actions" }, h("button", { type: "button", "data-action": "ack", "data-page-id": p.page_id, disabled: busy.has(p.page_id) }, "Ack: I've got it")),
+        );
+      }),
+    ),
+  ];
+}
+
+// ---- the label page (M3) --------------------------------------------------------------------------
+
+const WEEKDAY_TEXT = { Mon: "Monday", Tue: "Tuesday", Wed: "Wednesday", Thu: "Thursday", Fri: "Friday", Sat: "Saturday", Sun: "Sunday" };
+const SITUATION_TEXT = { er_visit: "a visit to the ER", admitted: "admitted to hospital", fall_at_home: "a fall at home", power_outage: "a power outage", unknown: "not known yet" };
+
+/** The question a labeler answers for one deck item: the step's plain words, never Jev's p (the deck is blind). */
+export function labelQuestion(step) {
+  return `Would you want the agent to ${STEP_LABELS[step].replaceAll("{subject}", "the patient")}?`;
+}
+
+function needsText(n) {
+  const out = [];
+  if (n.pharmacy_tonight) out.push("a pharmacy tonight");
+  if (n.parking) out.push("parking");
+  if (n.overnight_bag) out.push("an overnight bag");
+  if (n.pet_care_by) out.push(`pet care by ${n.pet_care_by}`);
+  if (n.school_pickup_by) out.push(`school pickup by ${n.school_pickup_by}`);
+  if (n.hotel_for) out.push(`a hotel for ${n.hotel_for}`);
+  return out.length ? out.join(", ") : "nothing else";
+}
+
+/** One deck item: the night as the desk saw it (the same JevState Jev judged), the question, and Yes / No / Skip. */
+export function renderLabelItem(item, { index, total, busy }) {
+  const st = item.state;
+  return [
+    h("p", { class: "progress", "data-key": "progress" }, `Item ${index + 1} of ${total}`),
+    h(
+      "article",
+      { class: "card label-item", "data-key": `item:${item.item_id}` },
+      h("p", { class: "question" }, labelQuestion(item.step)),
+      h(
+        "dl",
+        {},
+        fact("when", `${WEEKDAY_TEXT[st.weekday]} ${st.local_time}`),
+        fact("what happened", SITUATION_TEXT[st.situation]),
+        fact("on call, in order", st.on_call.join(", ")),
+        fact("also to tell", st.notify.length ? st.notify.join(", ") : "nobody"),
+        fact("place", st.place ?? "not known"),
+        fact("tonight's needs", needsText(st.needs)),
+      ),
+    ),
+    h(
+      "div",
+      { class: "actions label-actions", "data-key": "actions" },
+      [
+        ["yes", "Yes"],
+        ["no", "No"],
+        ["skip", "Skip"],
+      ].map(([label, text]) => h("button", { type: "button", class: label === "skip" ? "quiet" : null, "data-action": "label", "data-label": label, disabled: busy }, text)),
+    ),
+  ];
 }

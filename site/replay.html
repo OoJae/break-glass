@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <meta name="color-scheme" content="light dark">
+  <title>Break Glass · replay</title>
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="css/drill.css">
+  <script type="module" src="js/replay.js"></script>
+</head>
+<body class="replay">
+  <section class="strip" data-testid="access" aria-label="Who could open the binder">
+    <h2>Who can open the binder right now</h2>
+    <div data-body aria-live="polite"></div>
+  </section>
+
+  <header class="top">
+    <div class="title">
+      <h1>Break Glass</h1>
+      <p id="status" class="status">Loading the replay…</p>
+    </div>
+    <p id="label" class="replay-label" role="status"></p>
+    <div class="replay-controls">
+      <button type="button" data-speed="1">Play</button>
+      <button type="button" data-speed="4" class="quiet">4×</button>
+      <button type="button" data-speed="16" class="quiet">16×</button>
+      <button type="button" data-speed="end" class="quiet">Skip to the end</button>
+    </div>
+    <p id="banner" class="banner" role="status" hidden></p>
+  </header>
+
+  <main class="grid">
+    <section class="panel area-computers" data-testid="computers"><h2>Computers</h2><div data-body class="cards"></div></section>
+    <section class="panel area-phones" data-testid="phones"><h2>Phones</h2><div data-body class="cards"></div></section>
+    <section class="panel area-resolve" data-testid="resolve"><h2>Resolve</h2><div data-body></div></section>
+    <section class="panel area-timeline" data-testid="timeline"><h2>Timeline</h2><div data-body></div></section>
+    <section class="panel area-decisions" data-testid="decisions"><h2>Decisions</h2><div data-body></div></section>
+    <section class="panel area-proof" data-testid="proof"><h2>Proof terminal</h2><div data-body></div></section>
+    <section class="panel area-airlock" data-testid="airlock"><h2>Airlock</h2><div data-body></div></section>
+    <section class="panel area-ask" data-testid="ask"><h2>Ask the binder</h2><div data-body></div></section>
+    <section class="panel area-logistics" data-testid="logistics"><h2>Logistics</h2><div data-body></div></section>
+    <section class="panel area-bill" data-testid="bill"><h2>Bill</h2><div data-body></div></section>
+  </main>
+</body>
+</html>

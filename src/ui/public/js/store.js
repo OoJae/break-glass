@@ -254,6 +254,8 @@ const probesOf = (state, c) => state.access.filter((a) => a.caller === c.role &&
  * (struck through when its delete is confirmed). The window runs from the newest glass's birth (its name carries the
  * grant from creation) to its confirmed 404.
  */
+const ROLE_ORDER = { door: 0, desk: 1, glass: 2 };
+
 export function accessModel(state, incidentId, nowMs) {
   const rows = [];
   let windowGlass = null;
@@ -276,10 +278,8 @@ export function accessModel(state, incidentId, nowMs) {
   const from = windowGlass?.born_at ?? null;
   const to = windowGlass?.state === "gone" ? windowGlass.gone_at : null;
   const window = from ? { from, to, seconds: Math.max(0, Math.round(((to ? Date.parse(to) : nowMs) - Date.parse(from)) / 1000)) } : null;
-  return { rows, window };
+  return { rows: rows.sort((a, b) => ROLE_ORDER[a.role] - ROLE_ORDER[b.role]), window };
 }
-
-const ROLE_ORDER = { door: 0, desk: 1, glass: 2 };
 
 /** The computers panel: the door, the desk, then the glasses this viewer can see (the incident's own first). */
 export function computersModel(state, incidentId) {
@@ -393,6 +393,11 @@ export function graduated(stats) {
  */
 export function decisionsModel(state, incidentId) {
   const steps = answeredSteps(state, incidentId);
+  const names = new Map([...state.phones.values()].filter((p) => p.joined === "drill_page").map((p) => [p.role, p.display_name]));
+  const answerOf = (d) => {
+    const a = steps.get(d.step) ?? (state.answered.has(d.decision_id) ? { role: null, verdict: state.answered.get(d.decision_id) } : null);
+    return a && { ...a, name: a.role ? (names.get(a.role) ?? a.role) : null };
+  };
   return [...state.decisions.values()]
     .filter((d) => d.incident_id === incidentId)
     .map(({ decision: d }) => ({
@@ -409,7 +414,8 @@ export function decisionsModel(state, incidentId) {
       decision: d.decision,
       reason: d.reason,
       graduation: d.stats ? (graduated(d.stats) ? "graduated" : "not_graduated") : null,
-      answer: d.decision === "ask" ? (steps.get(d.step) ?? (state.answered.has(d.decision_id) ? { role: null, verdict: state.answered.get(d.decision_id) } : null)) : null,
+      yes_no: d.template_id === "ask_yes_no",
+      answer: d.template_id === "ask_yes_no" ? answerOf(d) : null,
     }))
     .sort((a, b) => a.decision_id.localeCompare(b.decision_id));
 }

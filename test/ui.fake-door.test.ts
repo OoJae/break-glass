@@ -379,7 +379,9 @@ describe("pass 2: preemption, late viewers, incident-less queries, postmortem an
       const links = (await (await fetch(`${fake.url}/dev/links?token=${demo.token}`)).json()) as { label: string; pages: Array<{ page_id: string; ack: string | null; yes: string | null }>; info: string[] };
       const ackLink = links.pages.find((p) => p.ack)!.ack!;
       const pagePath = new URL(ackLink).pathname;
-      await fetch(`${fake.url}${pagePath}`);
+      const html = await fetch(`${fake.url}${pagePath}`);
+      expect(html.headers.get("content-type")).toContain("text/html");
+      expect(await html.text()).toContain("confirm.js");
       await Bun.sleep(30);
       expect(ofType(pub, "ack")).toHaveLength(0);
       const acked = await fetch(`${fake.url}${pagePath}`, { method: "POST" });

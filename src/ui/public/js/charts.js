@@ -44,9 +44,12 @@ function chartCard(key, title, records, body, note) {
   );
 }
 
-/** Timings with p50 and p95 on one scale per unit. */
+/** Seconds, whatever the record's unit, so timings in s and ms share one scale. */
+const seconds = (v, unit) => (v === null ? null : unit === "ms" ? v / 1000 : v);
+
+/** Timings with p50 and p95 on one scale (seconds). */
 function timingChart(records) {
-  const max = Math.max(...records.map((r) => r.p95 ?? r.p50 ?? r.value ?? 0));
+  const max = Math.max(...records.map((r) => seconds(r.p95 ?? r.p50 ?? r.value ?? 0, r.unit)));
   return chartCard(
     "timings",
     "How long things took",
@@ -59,8 +62,8 @@ function timingChart(records) {
           "li",
           { "data-key": r.key, class: r.synthetic ? "synthetic" : null },
           h("span", { class: "label" }, r.label),
-          bar(r.p50 ?? r.value, max, "p50"),
-          r.p95 !== null && bar(r.p95, max, "p95"),
+          bar(seconds(r.p50 ?? r.value, r.unit), max, "p50"),
+          r.p95 !== null && bar(seconds(r.p95, r.unit), max, "p95"),
           h("span", { class: "value" }, `p50 ${unitValue(r.p50 ?? r.value, r.unit)}${r.p95 !== null ? ` · p95 ${unitValue(r.p95, r.unit)}` : ""}${r.n !== null ? ` · n ${r.n}` : ""}`),
         ),
       ),

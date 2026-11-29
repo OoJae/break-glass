@@ -1,0 +1,46 @@
+/* The small pages: phone, label, ack and verdict confirm, info, and the scan page. One column, thumb-sized buttons. */
+@import url("base.css");
+
+.page { max-width: 34rem; margin: 0 auto; padding: 1.4rem 1rem 3rem; }
+.page .lede { color: var(--muted); margin: .5rem 0 1rem; }
+.what { font-family: var(--mono); font-size: .85rem; color: var(--muted); }
+.actions.big button { flex: 1 1 8rem; min-height: 3.2rem; font-size: 1.05rem; }
+
+.inbox { list-style: none; margin: 1rem 0 0; padding: 0; display: grid; gap: .6rem; }
+.inbox .msg { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: .7rem .8rem; }
+.inbox .msg.waiting { border-color: var(--wait); box-shadow: 0 0 0 3px var(--wait-soft); }
+.inbox .msg.acked .page-text { color: var(--muted); }
+.page-text { margin: 0; }
+.page-time { margin: .2rem 0 0; font-family: var(--mono); font-size: .78rem; color: var(--muted); }
+
+.progress { font-family: var(--mono); color: var(--muted); font-size: .85rem; margin: 0 0 .4rem; }
+.label-item .question { font-size: 1.15rem; font-weight: 650; margin: 0; }
+.label-actions button { flex: 1 1 6rem; min-height: 3rem; }
+
+.answer-card, .sommelier { margin-top: .8rem; }
+.candidates { list-style: none; padding: 0; margin: .5rem 0 0; display: grid; gap: .4rem; }
+.candidates li { display: grid; grid-template-columns: 1fr auto; gap: 0 .6rem; font-size: .85rem; border-top: 1px solid var(--line); padding-top: .4rem; }
+.candidates .actor { font-family: var(--mono); }
+.candidates .fit, .candidates .note { grid-column: 1 / -1; color: var(--muted); }
+.candidates .over-cap .fit { color: var(--bad); }
+.candidates .feasible .fit { color: var(--good); }
+
+/* The scan page: 911 first, the binder, then the PIN pad. */
+.call911 {
+  display: block;
+  text-align: center;
+  font-size: 1.35rem;
+  font-weight: 750;
+  padding: 1rem;
+  border-radius: var(--radius);
+  background: var(--bad);
+  color: #fff;
+  text-decoration: none;
+  margin: 1rem 0;
+}
+.binder-link { display: block; text-align: center; padding: .8rem; border: 1px solid var(--line); border-radius: var(--radius); background: var(--card); margin-bottom: 1.2rem; }
+.pin-form { display: grid; gap: .7rem; }
+.pin-form input[name="pin"] { font-size: 1.6rem; letter-spacing: .4em; text-align: center; font-family: var(--mono); width: 100%; }
+.pin-form .drill { display: flex; gap: .5rem; align-items: center; font-size: .95rem; color: var(--ink); }
+.pin-form button { min-height: 3.2rem; font-size: 1.1rem; }
+.tree { margin-top: 1.2rem; padding: .8rem .9rem; border-left: 4px solid var(--wait); background: var(--wait-soft); border-radius: 6px; }

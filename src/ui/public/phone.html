@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <meta name="color-scheme" content="light dark">
+  <title>Break Glass · phone</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/css/page.css">
+  <script type="module" src="/js/phone.js"></script>
+</head>
+<body>
+  <main class="page">
+    <h1 id="who">This phone</h1>
+    <p class="lede">This page is a pager for one demo. Tap Arm so it can ring, then keep this page open with the screen on.</p>
+    <button id="arm" type="button" class="primary">Arm</button>
+    <p id="armed" class="note good" hidden>Armed: it will ring here. Keep this page open.</p>
+    <p id="status" class="status" role="status">Connecting to the door…</p>
+    <section aria-label="Pages" aria-live="assertive">
+      <div id="inbox"></div>
+    </section>
+  </main>
+</body>
+</html>

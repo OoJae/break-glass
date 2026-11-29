@@ -195,3 +195,23 @@ describe("the M1 panels", () => {
     expect(allElements(root).filter((e) => e.localName === "li").map((li) => li.textContent)).toEqual(["02:07:16 · Demo drill opened from the fridge card.", "02:07:16 · Paged Ben."]);
   });
 });
+
+describe("sync keeps what stays in place attached", () => {
+  test("re-rendering the same view moves nothing, so no slide-in replays; only a new or moved child is inserted", () => {
+    const root = fakeDocument.createElement("div");
+    const view = (texts: string[]) => texts.map((t, i) => h("li", { "data-key": `k${i}` }, t));
+    sync(root as unknown as Element, view(["a", "b", "c"]), doc);
+    const first = root.inserts;
+    const kept = [...root.children];
+    sync(root as unknown as Element, view(["a", "b2", "c"]), doc);
+    expect(root.inserts).toBe(first);
+    expect(root.children).toEqual(kept);
+    expect(root.textContent).toBe("ab2c");
+    const textNode = kept[1]!.childNodes[0];
+    sync(root as unknown as Element, view(["a", "b3", "c"]), doc);
+    expect(kept[1]!.childNodes[0]).toBe(textNode!);
+    sync(root as unknown as Element, [h("li", { "data-key": "k2" }, "c"), h("li", { "data-key": "k0" }, "a")], doc);
+    expect(root.children.map((c) => c.getAttribute("data-key"))).toEqual(["k2", "k0"]);
+    expect(root.children[0]).toBe(kept[2]!);
+  });
+});

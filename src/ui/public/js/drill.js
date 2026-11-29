@@ -5,6 +5,7 @@
 import { encode } from "../vendor/uqr.mjs";
 import { renderCharts } from "./charts.js";
 import { DEMO_PLACES, TOKEN_RE, UI_EVENT_TYPES, tokenClaims } from "./contract.js";
+import { api } from "./net.js";
 import { errorText, statusText, sync } from "./render.js";
 import { PANELS, applyEvent, focusIncident, isOpen, loadSnapshot, markAnswered, phonesNeedRefetch, createState } from "./store.js";
 import { panelNodes } from "./view.js";
@@ -45,16 +46,6 @@ const withToken = (path) => (ui.token ? `${path}${path.includes("?") ? "&" : "?"
 /** The token acts only on the incident it was issued for. */
 const actToken = () => (ui.token && ui.claims?.i === ui.focus ? ui.token : null);
 const focused = () => (ui.focus ? (state.incidents.get(ui.focus) ?? null) : null);
-
-async function api(method, path, payload) {
-  const init = method === "GET" ? {} : { method, headers: { "content-type": "application/json" }, body: JSON.stringify(payload) };
-  try {
-    const res = await fetch(path, init);
-    return { ok: res.ok, status: res.status, body: await res.json().catch(() => null) };
-  } catch {
-    return { ok: false, status: 0, body: null };
-  }
-}
 
 function renderControls() {
   const inc = focused();

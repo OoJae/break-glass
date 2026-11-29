@@ -1,0 +1,2174 @@
+{
+ "v": 1,
+ "incident_id": "800620",
+ "recorded_at": "2026-11-29T10:20:39.629Z",
+ "label": "Demo 800620 (fake door, synthetic)",
+ "events": [
+  {
+   "type": "banner",
+   "t": 1795947606621,
+   "text": "Fake door: a scripted demo with synthetic data. Nothing on this page is measured.",
+   "level": "info"
+  },
+  {
+   "type": "incident",
+   "t": 1795947606621,
+   "incident": {
+    "incident_id": "800620",
+    "mode": "demo",
+    "situation": "er_visit",
+    "state": "opening",
+    "opened_at": "2026-11-29T10:20:06.620Z",
+    "resolved_at": null,
+    "glass": null,
+    "t_er_sheet_ms": null,
+    "tz": "America/Chicago"
+   }
+  },
+  {
+   "type": "timeline",
+   "t": 1795947606623,
+   "incident_id": "800620",
+   "event": {
+    "n": 1,
+    "type": "incident_opened",
+    "at": "2026-11-29T10:20:06.621Z"
+   },
+   "text": "04:20:06 · Demo drill opened from the fridge card."
+  },
+  {
+   "type": "incident",
+   "t": 1795947606724,
+   "incident": {
+    "incident_id": "800620",
+    "mode": "demo",
+    "situation": "er_visit",
+    "state": "paging",
+    "opened_at": "2026-11-29T10:20:06.620Z",
+    "resolved_at": null,
+    "glass": null,
+    "t_er_sheet_ms": null,
+    "tz": "America/Chicago"
+   }
+  },
+  {
+   "type": "page",
+   "t": 1795947606725,
+   "page": {
+    "page_id": "p-800620-001",
+    "incident_id": "800620",
+    "role": "child_b",
+    "template_id": "incident_open",
+    "text": "DRILL · Dad → Northwestern Memorial ER. You're #1 on call (04:20). Ack: [link] · Incident: [link]",
+    "backend": "webphones",
+    "priority": 0,
+    "drill": true,
+    "sent_at": "2026-11-29T10:20:06.725Z",
+    "acked_at": "2026-11-29T10:20:30.626Z",
+    "escalated": true,
+    "decision_id": null
+   }
+  },
+  {
+   "type": "phone",
+   "t": 1795947606725,
+   "row": {
+    "phone_id": "ph-ben001",
+    "role": "child_b",
+    "display_name": "Ben",
+    "state": "ringing",
+    "page_id": "p-800620-001",
+    "rang_at": "2026-11-29T10:20:06.725Z",
+    "acked_at": null,
+    "joined": "drill_page",
+    "rank": 1
+   }
+  },
+  {
+   "type": "timeline",
+   "t": 1795947606725,
+   "incident_id": "800620",
+   "event": {
+    "n": 2,
+    "type": "page_sent",
+    "at": "2026-11-29T10:20:06.725Z",
+    "role": "child_b"
+   },
+   "text": "04:20:06 · Paged Ben."
+  },
+  {
+   "type": "page",
+   "t": 1795947606725,
+   "page": {
+    "page_id": "p-800620-002",
+    "incident_id": "800620",
+    "role": "child_a",
+    "template_id": "incident_open",
+    "text": "DRILL · Dad → Northwestern Memorial ER. You're #2 on call (04:20). Ack: [link] · Incident: [link]",
+    "backend": "webphones",
+    "priority": 0,
+    "drill": true,
+    "sent_at": "2026-11-29T10:20:06.725Z",
+    "acked_at": "2026-11-29T10:20:09.225Z",
+    "escalated": false,
+    "decision_id": null
+   }
+  },
+  {
+   "type": "phone",
+   "t": 1795947606725,
+   "row": {
+    "phone_id": "ph-ada001",
+    "role": "child_a",
+    "display_name": "Ada",
+    "state": "ringing",
+    "page_id": "p-800620-002",
+    "rang_at": "2026-11-29T10:20:06.725Z",
+    "acked_at": null,
+    "joined": "drill_page",
+    "rank": 2
+   }
+  },
+  {
+   "type": "timeline",
+   "t": 1795947606725,
+   "incident_id": "800620",
+   "event": {
+    "n": 3,
+    "type": "page_sent",
+    "at": "2026-11-29T10:20:06.725Z",
+    "role": "child_a"
+   },
+   "text": "04:20:06 · Paged Ada."
+  },
+  {
+   "type": "page",
+   "t": 1795947606725,
+   "page": {
+    "page_id": "p-800620-003",
+    "incident_id": "800620",
+    "role": "spouse",
+    "template_id": "incident_open",
+    "text": "DRILL · Dad → Northwestern Memorial ER. You're #3 on call (04:20). Ack: [link] · Incident: [link]",
+    "backend": "webphones",
+    "priority": 0,
+    "drill": true,
+    "sent_at": "2026-11-29T10:20:06.725Z",
+    "acked_at": "2026-11-29T10:20:22.624Z",
+    "escalated": false,
+    "decision_id": null
+   }
+  },
+  {
+   "type": "phone",
+   "t": 1795947606725,
+   "row": {
+    "phone_id": "ph-mom001",
+    "role": "spouse",
+    "display_name": "Mom",
+    "state": "ringing",
+    "page_id": "p-800620-003",
+    "rang_at": "2026-11-29T10:20:06.725Z",
+    "acked_at": null,
+    "joined": "drill_page",
+    "rank": 3
+   }
+  },
+  {
+   "type": "timeline",
+   "t": 1795947606725,
+   "incident_id": "800620",
+   "event": {
+    "n": 4,
+    "type": "page_sent",
+    "at": "2026-11-29T10:20:06.725Z",
+    "role": "spouse"
+   },
+   "text": "04:20:06 · Paged Mom."
+  },
+  {
+   "type": "access",
+   "t": 1795947606725,
+   "row": {
+    "incident_id": "800620",
+    "caller": "desk",
+    "sprite": "hg-dev",
+    "phase": "before",
+    "status": 403,
+    "body": "sprite name must start with 'bgx-glass-'",
+    "at": "2026-11-29T10:20:06.725Z"
+   }
+  },
+  {
+   "type": "computer",
+   "t": 1795947606725,
+   "row": {
+    "name": "hg-dev",
+    "role": "desk",
+    "host": "sprite",
+    "state": "awake",
+    "incident_id": null,
+    "born_at": null,
+    "gone_at": null,
+    "lived_s": null,
+    "can_read": "nothing",
+    "box_status": 403,
+    "egress": "unrestricted",
+    "cost_usd": null
+   }
+  },
+  {
+   "type": "access",
+   "t": 1795947606725,
+   "row": {
+    "incident_id": "800620",
+    "caller": "door",
+    "sprite": null,
+    "phase": "before",
+    "status": 0,
+    "body": "laptop: not a Sprite",
+    "at": "2026-11-29T10:20:06.725Z"
+   }
+  },
+  {
+   "type": "computer",
+   "t": 1795947606725,
+   "row": {
+    "name": "laptop",
+    "role": "door",
+    "host": "laptop",
+    "state": "awake",
+    "incident_id": null,
+    "born_at": null,
+    "gone_at": null,
+    "lived_s": null,
+    "can_read": "nothing",
+    "box_status": 0,
+    "egress": "unrestricted",
+    "cost_usd": null
+   }
+  },
+  {
+   "type": "incident",
+   "t": 1795947607226,
+   "incident": {
+    "incident_id": "800620",
+    "mode": "demo",
+    "situation": "er_visit",
+    "state": "birthing",
+    "opened_at": "2026-11-29T10:20:06.620Z",
+    "resolved_at": null,
+    "glass": "bgx-glass-d-800620",
+    "t_er_sheet_ms": null,
+    "tz": "America/Chicago"
+   }
+  },
+  {
+   "type": "computer",
+   "t": 1795947607226,
+   "row": {
+    "name": "bgx-glass-d-800620",
+    "role": "glass",
+    "host": "sprite",
+    "state": "born",
+    "incident_id": "800620",
+    "born_at": "2026-11-29T10:20:07.226Z",
+    "gone_at": null,
+    "lived_s": null,
+    "can_read": "nothing",
+    "box_status": null,
+    "egress": "unrestricted",
+    "cost_usd": null
+   }
+  },
+  {
+   "type": "timeline",
+   "t": 1795947607226,
+   "incident_id": "800620",
+   "event": {
+    "n": 5,
+    "type": "glass_born",
+    "at": "2026-11-29T10:20:07.226Z"
+   },
+   "text": "04:20:07 · The glass computer was created. It can read the binder and reach nothing else."
+  },
+  {
+   "type": "computer",
+   "t": 1795947608024,
+   "row": {
+    "name": "bgx-glass-d-800620",
+    "role": "glass",
+    "host": "sprite",
+    "state": "locked",
+    "incident_id": "800620",
+    "born_at": "2026-11-29T10:20:07.226Z",
+    "gone_at": null,
+    "lived_s": null,
+    "can_read": "nothing",
+    "box_status": null,
+    "egress": "gateway_only",
+    "cost_usd": null
+   }
+  },
+  {
+   "type": "timeline",
+   "t": 1795947608025,
+   "incident_id": "800620",
+   "event": {
+    "n": 6,
+    "type": "egress_locked",
+    "at": "2026-11-29T10:20:08.024Z"
+   },
+   "text": "04:20:08 · Its internet access was locked from outside and read back."
+  },
+  {
+   "type": "glass_status",
+   "t": 1795947608025,
+   "incident_id": "800620",
+   "status": {
+    "phase": "self_check",
+    "egress_ok": null,
+    "binder": {
+     "files": 0,
+     "bytes": 0,
+     "skipped": 0
+    },
+    "box": {
+     "reads": 0,
+     "writes": 0,
+     "bytes_out": 0,
+     "er_sheet_file_id": null
+    },
+    "provider_bytes_out": 0,
+    "model": "off",
+    "model_id": null,
+    "timings_ms": {
+     "self_check": null,
+     "mount": null,
+     "er_sheet": null,
+     "model_ready": null
+    },
+    "error": null
+   }
+  },
+  {
+   "type": "glass_status",
+   "t": 1795947608624,
+   "incident_id": "800620",
+   "status": {
+    "phase": "locked",
+    "egress_ok": true,
+    "binder": {
+     "files": 0,
+     "bytes": 0,
+     "skipped": 0
+    },
+    "box": {
+     "reads": 0,
+     "writes": 0,
+     "bytes_out": 0,
+     "er_sheet_file_id": null
+    },
+    "provider_bytes_out": 0,
+    "model": "off",
+    "model_id": null,
+    "timings_ms": {
+     "self_check": 180,
+     "mount": null,
+     "er_sheet": null,
+     "model_ready": null
+    },
+    "error": null
+   }
+  },
+  {
+   "type": "page",
+   "t": 1795947609225,
+   "page": {
+    "page_id": "p-800620-002",
+    "incident_id": "800620",
+    "role": "child_a",
+    "template_id": "incident_open",
+    "text": "DRILL · Dad → Northwestern Memorial ER. You're #2 on call (04:20). Ack: [link] · Incident: [link]",
+    "backend": "webphones",
+    "priority": 0,
+    "drill": true,
+    "sent_at": "2026-11-29T10:20:06.725Z",
+    "acked_at": "2026-11-29T10:20:09.225Z",
+    "escalated": false,
+    "decision_id": null
+   }
+  },
+  {
+   "type": "ack",
+   "t": 1795947609225,
+   "incident_id": "800620",
+   "page_id": "p-800620-002",
+   "role": "child_a",
+   "latency_s": 3
+  },
+  {
+   "type": "phone",
+   "t": 1795947609225,
+   "row": {
+    "phone_id": "ph-ada001",
+    "role": "child_a",
+    "display_name": "Ada",
+    "state": "acked",
+    "page_id": "p-800620-002",
+    "rang_at": "2026-11-29T10:20:06.725Z",
+    "acked_at": "2026-11-29T10:20:09.225Z",
+    "joined": "drill_page",
+    "rank": 2
+   }
+  },
+  {
+   "type": "timeline",
+   "t": 1795947609226,
+   "incident_id": "800620",
+   "event": {
+    "n": 7,
+    "type": "page_acked",
+    "at": "2026-11-29T10:20:09.225Z",
+    "role": "child_a",
+    "latency_s": 3
+   },
+   "text": "04:20:09 · Ada acknowledged after 3 s."
+  },
+  {
+   "type": "glass_status",
+   "t": 1795947609626,
+   "incident_id": "800620",
+   "status": {
+    "phase": "mounted",
+    "egress_ok": true,
+    "binder": {
+     "files": 12,
+     "bytes": 48213,
+     "skipped": 0
+    },
+    "box": {
+     "reads": 13,
+     "writes": 0,
+     "bytes_out": 0,
+     "er_sheet_file_id": null
+    },
+    "provider_bytes_out": 0,
+    "model": "off",
+    "model_id": null,
+    "timings_ms": {
+     "self_check": 180,
+     "mount": 1100,
+     "er_sheet": null,
+     "model_ready": null
+    },
+    "error": null
+   }
+  },
+  {
+   "type": "glass_status",
+   "t": 1795947612426,
+   "incident_id": "800620",
+   "status": {
+    "phase": "er_sheet",
+    "egress_ok": true,
+    "binder": {
+     "files": 12,
+     "bytes": 48213,
+     "skipped": 0
+    },
+    "box": {
+     "reads": 13,
+     "writes": 4,
+     "bytes_out": 6144,
+     "er_sheet_file_id": null
+    },
+    "provider_bytes_out": 0,
+    "model": "off",
+    "model_id": null,
+    "timings_ms": {
+     "self_check": 180,
+     "mount": 1100,
+     "er_sheet": 3900,
+     "model_ready": null
+    },
+    "error": null
+   }
+  },
+  {
+   "type": "computer",
+   "t": 1795947612426,
+   "row": {
+    "name": "bgx-glass-d-800620",
+    "role": "glass",
+    "host": "sprite",
+    "state": "ready",
+    "incident_id": "800620",
+    "born_at": "2026-11-29T10:20:07.226Z",
+    "gone_at": null,
+    "lived_s": null,
+    "can_read": "nothing",
+    "box_status": null,
+    "egress": "gateway_only",
+    "cost_usd": null
+   }
+  },
+  {
+   "type": "incident",
+   "t": 1795947612426,
+   "incident": {
+    "incident_id": "800620",
+    "mode": "demo",
+    "situation": "er_visit",
+    "state": "live",
+    "opened_at": "2026-11-29T10:20:06.620Z",
+    "resolved_at": null,
+    "glass": "bgx-glass-d-800620",
+    "t_er_sheet_ms": 5806,
+    "tz": "America/Chicago"
+   }
+  },
+  {
+   "type": "timeline",
+   "t": 1795947612427,
+   "incident_id": "800620",
+   "event": {
+    "n": 8,
+    "type": "er_sheet_written",
+    "at": "2026-11-29T10:20:12.426Z",
+    "latency_s": 6
+   },
+   "text": "04:20:12 · ER sheet written by code from verified records, 6 s after the scan."
+  },
+  {
+   "type": "page",
+   "t": 1795947612427,
+   "page": {
+    "page_id": "p-800620-004",
+    "incident_id": "800620",
+    "role": "child_b",
+    "template_id": "er_sheet_ready",
+    "text": "DRILL · The ER sheet for Dad is in Box: [link]",
+    "backend": "webphones",
+    "priority": 0,
+    "drill": true,
+    "sent_at": "2026-11-29T10:20:12.427Z",
+    "acked_at": null,
+    "escalated": false,
+    "decision_id": null
+   }
+  },
+  {
+   "type": "page",
+   "t": 1795947612427,
+   "page": {
+    "page_id": "p-800620-005",
+    "incident_id": "800620",
+    "role": "child_a",
+    "template_id": "er_sheet_ready",
+    "text": "DRILL · The ER sheet for Dad is in Box: [link]",
+    "backend": "webphones",
+    "priority": 0,
+    "drill": true,
+    "sent_at": "2026-11-29T10:20:12.427Z",
+    "acked_at": null,
+    "escalated": false,
+    "decision_id": null
+   }
+  },
+  {
+   "type": "page",
+   "t": 1795947612427,
+   "page": {
+    "page_id": "p-800620-006",
+    "incident_id": "800620",
+    "role": "spouse",
+    "template_id": "er_sheet_ready",
+    "text": "DRILL · The ER sheet for Dad is in Box: [link]",
+    "backend": "webphones",
+    "priority": 0,
+    "drill": true,
+    "sent_at": "2026-11-29T10:20:12.427Z",
+    "acked_at": null,
+    "escalated": false,
+    "decision_id": null
+   }
+  },
+  {
+   "type": "access",
+   "t": 1795947612427,
+   "row": {
+    "incident_id": "800620",
+    "caller": "glass",
+    "sprite": "bgx-glass-d-800620",
+    "phase": "during",
+    "status": 200,
+    "body": "Break Glass (agent)",
+    "at": "2026-11-29T10:20:12.427Z"
+   }
+  },
+  {
+   "type": "computer",
+   "t": 1795947612428,
+   "row": {
+    "name": "bgx-glass-d-800620",
+    "role": "glass",
+    "host": "sprite",
+    "state": "ready",
+    "incident_id": "800620",
+    "born_at": "2026-11-29T10:20:07.226Z",
+    "gone_at": null,
+    "lived_s": null,
+    "can_read": "Demo Family",
+    "box_status": 200,
+    "egress": "gateway_only",
+    "cost_usd": null
+   }
+  },
+  {
+   "type": "airlock",
+   "t": 1795947613126,
+   "crossing": {
+    "at": "2026-11-29T10:20:13.125Z",
+    "incident_id": "800620",
+    "from": "glass",
+    "to": "door",
+    "kind": "needs",
+    "seq": 1,
+    "bytes": 405,
+    "fields": [
+     "playbook_hint",
+     "local_time",
+     "weekday",
+     "on_call",
+     "notify",
+     "place",
+     "needs",
+     "allow_auto",
+     "plan_version"
+    ],
+    "sha256": "5a27983daab8f8478d19d2deab43d023e9e414f76df04abbaf14d7b3e90fd57c",
+    "verdict": "pass",
+    "issues": []
+   }
+  },
+  {
+   "type": "airlock",
+   "t": 1795947613126,
+   "crossing": {
+    "at": "2026-11-29T10:20:13.126Z",
+    "incident_id": "800620",
+    "from": "glass",
+    "to": "door",
+    "kind": "roster",
+    "seq": 2,
+    "bytes": 279,
+    "fields": [
+     "on_call",
+     "plan_version",
+     "changed_by",
+     "source",
+     "edited_by"
+    ],
+    "sha256": "678a771ed29b331c0cfc3f7eb312458c76a985bd2c48ac4c8669897d8eca4ff2",
+    "verdict": "pass",
+    "issues": []
+   }
+  },
+  {
+   "type": "airlock",
+   "t": 1795947613126,
+   "crossing": {
+    "at": "2026-11-29T10:20:13.126Z",
+    "incident_id": "800620",
+    "from": "door",
+    "to": "desk",
+    "kind": "needs",
+    "seq": 3,
+    "bytes": 405,
+    "fields": [
+     "playbook_hint",
+     "local_time",
+     "weekday",
+     "on_call",
+     "notify",
+     "place",
+     "needs",
+     "allow_auto",
+     "plan_version"
+    ],
+    "sha256": "982c57059d9725414bca23702dee2441ece45e202da32589523fa351edecb1fe",
+    "verdict": "pass",
+    "issues": []
+   }
+  },
+  {
+   "type": "glass_status",
+   "t": 1795947613126,
+   "incident_id": "800620",
+   "status": {
+    "phase": "steady",
+    "egress_ok": true,
+    "binder": {
+     "files": 12,
+     "bytes": 48213,
+     "skipped": 0
+    },
+    "box": {
+     "reads": 13,
+     "writes": 4,
+     "bytes_out": 6144,
+     "er_sheet_file_id": null
+    },
+    "provider_bytes_out": 0,
+    "model": "off",
+    "model_id": null,
+    "timings_ms": {
+     "self_check": 180,
+     "mount": 1100,
+     "er_sheet": 3900,
+     "model_ready": null
+    },
+    "error": null
+   }
+  },
+  {
+   "type": "airlock",
+   "t": 1795947614624,
+   "crossing": {
+    "at": "2026-11-29T10:20:14.624Z",
+    "incident_id": "800620",
+    "from": "desk",
+    "to": "door",
+    "kind": "decisions",
+    "seq": 4,
+    "bytes": 147,
+    "fields": [
+     "decisions"
+    ],
+    "sha256": "b4d91e6e25838e38e5f40c08ab7d0c2ddb8c9d1b7b980f51476569cc6b712b18",
+    "verdict": "pass",
+    "issues": []
+   }
+  },
+  {
+   "type": "decision",
+   "t": 1795947614624,
+   "incident_id": "800620",
+   "decision": {
+    "on_yes": null,
+    "stats": {
+     "n": 70,
+     "k": 68,
+     "lb95": 0.902,
+     "tau": 0.85,
+     "drill_n": 0,
+     "drill_k": 0
+    },
+    "judgment": {
+     "state_hash": "40376fcb46b76e2d7df130ba0a9b61b59c943e6bf7fdbe8904ee96b347b7f52e",
+     "spec_hash": "439099b34bcfab0d41a036eb0e583958cc00c83c9498a6efd2e17c7315c166bb",
+     "model": "fixtures"
+    },
+    "query_id": null,
+    "lesson_ids": [],
+    "decision_id": "d-800620-001",
+    "step": "notify_relative",
+    "tier": "T1",
+    "p": 0.93,
+    "decision": "auto",
+    "reason": "graduated",
+    "template_id": "notify_relative",
+    "slots": {
+     "place": "hosp_02",
+     "with_role": "child_a"
+    },
+    "to": [
+     "aunt"
+    ]
+   }
+  },
+  {
+   "type": "page",
+   "t": 1795947614624,
+   "page": {
+    "page_id": "p-800620-007",
+    "incident_id": "800620",
+    "role": "aunt",
+    "template_id": "notify_relative",
+    "text": "DRILL · Dad is at Northwestern Memorial ER. Ada is with them. Nothing is needed from you tonight.",
+    "backend": "webphones",
+    "priority": 0,
+    "drill": true,
+    "sent_at": "2026-11-29T10:20:14.624Z",
+    "acked_at": null,
+    "escalated": false,
+    "decision_id": null
+   }
+  },
+  {
+   "type": "timeline",
+   "t": 1795947614625,
+   "incident_id": "800620",
+   "event": {
+    "n": 9,
+    "type": "decision_auto",
+    "at": "2026-11-29T10:20:14.624Z",
+    "step": "notify_relative"
+   },
+   "text": "04:20:14 · Done automatically: tell the rest of the family tonight."
+  },
+  {
+   "type": "decision",
+   "t": 1795947614625,
+   "incident_id": "800620",
+   "decision": {
+    "on_yes": null,
+    "stats": null,
+    "judgment": null,
+    "query_id": "l-800620-001",
+    "lesson_ids": [],
+    "decision_id": "d-800620-002",
+    "step": "pharmacy_lookup",
+    "tier": "T1",
+    "p": null,
+    "decision": "auto",
+    "reason": "plan_fact",
+    "template_id": "logistics_ready",
+    "slots": {
+     "need": "pharmacy_24h",
+     "place": "hosp_02"
+    },
+    "to": [
+     "child_a"
+    ]
+   }
+  },
+  {
+   "type": "page",
+   "t": 1795947614625,
+   "page": {
+    "page_id": "p-800620-008",
+    "incident_id": "800620",
+    "role": "child_a",
+    "template_id": "logistics_ready",
+    "text": "DRILL · A 24-hour pharmacy near Northwestern Memorial ER: [link]",
+    "backend": "webphones",
+    "priority": 0,
+    "drill": true,
+    "sent_at": "2026-11-29T10:20:14.625Z",
+    "acked_at": null,
+    "escalated": false,
+    "decision_id": null
+   }
+  },
+  {
+   "type": "timeline",
+   "t": 1795947614625,
+   "incident_id": "800620",
+   "event": {
+    "n": 10,
+    "type": "decision_auto",
+    "at": "2026-11-29T10:20:14.625Z",
+    "step": "pharmacy_lookup"
+   },
+   "text": "04:20:14 · Done automatically: find a 24-hour pharmacy near the hospital."
+  },
+  {
+   "type": "decision",
+   "t": 1795947614625,
+   "incident_id": "800620",
+   "decision": {
+    "on_yes": {
+     "template_id": "pet_care",
+     "slots": {
+      "time": "07:30"
+     },
+     "to": [
+      "spouse"
+     ]
+    },
+    "stats": {
+     "n": 4,
+     "k": 3,
+     "lb95": 0.301,
+     "tau": 0.85,
+     "drill_n": 1,
+     "drill_k": 1
+    },
+    "judgment": {
+     "state_hash": "40376fcb46b76e2d7df130ba0a9b61b59c943e6bf7fdbe8904ee96b347b7f52e",
+     "spec_hash": "93f261b6c7f762d3fc7c0527bff37eb258f59b33a7548b0e80d0b5fb3481c07b",
+     "model": "fixtures"
+    },
+    "query_id": null,
+    "lesson_ids": [],
+    "decision_id": "d-800620-003",
+    "step": "pet_care",
+    "tier": "T2",
+    "p": 0.55,
+    "decision": "ask",
+    "reason": "unsure_band",
+    "template_id": "ask_yes_no",
+    "slots": {
+     "step": "pet_care"
+    },
+    "to": [
+     "child_b"
+    ]
+   }
+  },
+  {
+   "type": "page",
+   "t": 1795947614625,
+   "page": {
+    "page_id": "p-800620-009",
+    "incident_id": "800620",
+    "role": "child_b",
+    "template_id": "ask_yes_no",
+    "text": "DRILL · May I ask someone to look after the pets? Yes: [link] · No: [link]",
+    "backend": "webphones",
+    "priority": 0,
+    "drill": true,
+    "sent_at": "2026-11-29T10:20:14.625Z",
+    "acked_at": null,
+    "escalated": false,
+    "decision_id": "d-800620-003"
+   }
+  },
+  {
+   "type": "timeline",
+   "t": 1795947614625,
+   "incident_id": "800620",
+   "event": {
+    "n": 11,
+    "type": "ask_sent",
+    "at": "2026-11-29T10:20:14.625Z",
+    "role": "child_b",
+    "step": "pet_care"
+   },
+   "text": "04:20:14 · Asked Ben: may I ask someone to look after the pets?"
+  },
+  {
+   "type": "decision",
+   "t": 1795947614625,
+   "incident_id": "800620",
+   "decision": {
+    "on_yes": {
+     "template_id": "overnight_bag",
+     "slots": {
+      "place": "hosp_02"
+     },
+     "to": [
+      "spouse"
+     ]
+    },
+    "stats": {
+     "n": 12,
+     "k": 12,
+     "lb95": 0.757,
+     "tau": 0.85,
+     "drill_n": 0,
+     "drill_k": 0
+    },
+    "judgment": {
+     "state_hash": "40376fcb46b76e2d7df130ba0a9b61b59c943e6bf7fdbe8904ee96b347b7f52e",
+     "spec_hash": "5be11162120b598859c161ef6fb4f0b0436857f8805b8496d3bb7a93ac6786a9",
+     "model": "fixtures"
+    },
+    "query_id": null,
+    "lesson_ids": [],
+    "decision_id": "d-800620-004",
+    "step": "overnight_bag",
+    "tier": "T2",
+    "p": 0.91,
+    "decision": "ask",
+    "reason": "not_graduated",
+    "template_id": "ask_yes_no",
+    "slots": {
+     "step": "overnight_bag"
+    },
+    "to": [
+     "child_b"
+    ]
+   }
+  },
+  {
+   "type": "page",
+   "t": 1795947614625,
+   "page": {
+    "page_id": "p-800620-010",
+    "incident_id": "800620",
+    "role": "child_b",
+    "template_id": "ask_yes_no",
+    "text": "DRILL · May I ask someone to bring an overnight bag? Yes: [link] · No: [link]",
+    "backend": "webphones",
+    "priority": 0,
+    "drill": true,
+    "sent_at": "2026-11-29T10:20:14.625Z",
+    "acked_at": null,
+    "escalated": false,
+    "decision_id": "d-800620-004"
+   }
+  },
+  {
+   "type": "timeline",
+   "t": 1795947614625,
+   "incident_id": "800620",
+   "event": {
+    "n": 12,
+    "type": "ask_sent",
+    "at": "2026-11-29T10:20:14.625Z",
+    "role": "child_b",
+    "step": "overnight_bag"
+   },
+   "text": "04:20:14 · Asked Ben: may I ask someone to bring an overnight bag?"
+  },
+  {
+   "type": "decision",
+   "t": 1795947614625,
+   "incident_id": "800620",
+   "decision": {
+    "on_yes": {
+     "template_id": "reminder",
+     "slots": {
+      "step": "tell_employer"
+     },
+     "to": [
+      "child_b"
+     ]
+    },
+    "stats": null,
+    "judgment": null,
+    "query_id": null,
+    "lesson_ids": [],
+    "decision_id": "d-800620-005",
+    "step": "tell_employer",
+    "tier": "T3",
+    "p": null,
+    "decision": "ask",
+    "reason": "always_ask",
+    "template_id": "ask_yes_no",
+    "slots": {
+     "step": "tell_employer"
+    },
+    "to": [
+     "child_b"
+    ]
+   }
+  },
+  {
+   "type": "page",
+   "t": 1795947614625,
+   "page": {
+    "page_id": "p-800620-011",
+    "incident_id": "800620",
+    "role": "child_b",
+    "template_id": "ask_yes_no",
+    "text": "DRILL · May I remind you to tell Dad's employer? Yes: [link] · No: [link]",
+    "backend": "webphones",
+    "priority": 0,
+    "drill": true,
+    "sent_at": "2026-11-29T10:20:14.625Z",
+    "acked_at": null,
+    "escalated": false,
+    "decision_id": "d-800620-005"
+   }
+  },
+  {
+   "type": "timeline",
+   "t": 1795947614625,
+   "incident_id": "800620",
+   "event": {
+    "n": 13,
+    "type": "ask_sent",
+    "at": "2026-11-29T10:20:14.625Z",
+    "role": "child_b",
+    "step": "tell_employer"
+   },
+   "text": "04:20:14 · Asked Ben: may I remind you to tell Dad's employer?"
+  },
+  {
+   "type": "decision",
+   "t": 1795947614625,
+   "incident_id": "800620",
+   "decision": {
+    "on_yes": null,
+    "stats": null,
+    "judgment": {
+     "state_hash": "40376fcb46b76e2d7df130ba0a9b61b59c943e6bf7fdbe8904ee96b347b7f52e",
+     "spec_hash": "83d7d5136159b90b913497dee3902a29cc4fbdeda27cd7259cc845deca530010",
+     "model": "fixtures"
+    },
+    "query_id": null,
+    "lesson_ids": [],
+    "decision_id": "d-800620-006",
+    "step": "hotel_for_relative",
+    "tier": "TM",
+    "p": 0.62,
+    "decision": "ask",
+    "reason": "money",
+    "template_id": "money_ask",
+    "slots": {
+     "role": "aunt",
+     "amount_usd": 180
+    },
+    "to": [
+     "child_b"
+    ]
+   }
+  },
+  {
+   "type": "page",
+   "t": 1795947614625,
+   "page": {
+    "page_id": "p-800620-012",
+    "incident_id": "800620",
+    "role": "child_b",
+    "template_id": "money_ask",
+    "text": "DRILL · A hotel for Aunt Rosa (up to $180) may help tonight. Link isn't connected, so nothing was requested or paid.",
+    "backend": "webphones",
+    "priority": 0,
+    "drill": true,
+    "sent_at": "2026-11-29T10:20:14.625Z",
+    "acked_at": null,
+    "escalated": false,
+    "decision_id": null
+   }
+  },
+  {
+   "type": "decision",
+   "t": 1795947614626,
+   "incident_id": "800620",
+   "decision": {
+    "on_yes": null,
+    "stats": null,
+    "judgment": null,
+    "query_id": null,
+    "lesson_ids": [],
+    "decision_id": "d-800620-007",
+    "step": "school_pickup",
+    "tier": "T2",
+    "p": null,
+    "decision": "skip",
+    "reason": "not_needed",
+    "template_id": null,
+    "slots": {},
+    "to": []
+   }
+  },
+  {
+   "type": "logistics",
+   "t": 1795947615119,
+   "answer": {
+    "query_id": "l-800620-001",
+    "need": "pharmacy_24h",
+    "place": "hosp_02",
+    "kind": "places",
+    "source": "memory",
+    "latency_ms": 490,
+    "cost_usd": 0,
+    "answer": {
+     "name": "Lakeshore 24-hour pharmacy (synthetic)",
+     "address": "100 Example Ave, Chicago (synthetic)",
+     "open_now": true,
+     "hours_today": "Open 24 hours",
+     "distance_km": 0.6,
+     "source_url": "https://example.org/synthetic/pharmacy",
+     "run_id": null,
+     "dataset_id": null,
+     "fetched_at": "2026-11-26T10:20:15.118Z",
+     "valid_to": "2026-12-26T10:20:15.118Z"
+    },
+    "actor": "scraperlink/google-maps-scraper",
+    "recipe": {
+     "successes": 3,
+     "tries": 3,
+     "usd_per_answer": 0.004
+    },
+    "candidates": [
+     {
+      "actor": "scraperlink/google-maps-scraper",
+      "score": 0.91,
+      "feasible": true,
+      "note": "Maps places with hours; fits the $0.10 cap"
+     },
+     {
+      "actor": "compass/crawler-google-places",
+      "score": 0.88,
+      "feasible": false,
+      "note": "Minimum charge is above our cap"
+     }
+    ]
+   }
+  },
+  {
+   "type": "timeline",
+   "t": 1795947615119,
+   "incident_id": "800620",
+   "event": {
+    "n": 14,
+    "type": "logistics_found",
+    "at": "2026-11-29T10:20:15.119Z",
+    "need": "pharmacy_24h",
+    "place": "hosp_02"
+   },
+   "text": "04:20:15 · Found: A 24-hour pharmacy near Northwestern Memorial ER."
+  },
+  {
+   "type": "bill",
+   "t": 1795947615625,
+   "bill": {
+    "since": "2026-11-29T10:20:06.620Z",
+    "providers": [
+     {
+      "provider": "sprites",
+      "calls": 22,
+      "cost_usd": 0,
+      "bytes_out": 8192
+     }
+    ],
+    "sprites": {
+     "source": "estimate",
+     "compute_usd": 0,
+     "storage_usd": null,
+     "as_of": "2026-11-29T10:20:15.625Z"
+    },
+    "glass_to_providers_bytes": 0
+   }
+  },
+  {
+   "type": "page",
+   "t": 1795947617625,
+   "page": {
+    "page_id": "p-800620-013",
+    "incident_id": "800620",
+    "role": "spouse",
+    "template_id": "incident_open",
+    "text": "DRILL · Dad → Northwestern Memorial ER. You're #3 on call (04:20). Ack: [link] · Incident: [link]",
+    "backend": "webphones",
+    "priority": 0,
+    "drill": true,
+    "sent_at": "2026-11-29T10:20:17.625Z",
+    "acked_at": "2026-11-29T10:20:22.624Z",
+    "escalated": false,
+    "decision_id": null
+   }
+  },
+  {
+   "type": "phone",
+   "t": 1795947617625,
+   "row": {
+    "phone_id": "ph-mom001",
+    "role": "spouse",
+    "display_name": "Mom",
+    "state": "ringing",
+    "page_id": "p-800620-013",
+    "rang_at": "2026-11-29T10:20:17.625Z",
+    "acked_at": null,
+    "joined": "drill_page",
+    "rank": 3
+   }
+  },
+  {
+   "type": "page",
+   "t": 1795947620626,
+   "page": {
+    "page_id": "p-800620-001",
+    "incident_id": "800620",
+    "role": "child_b",
+    "template_id": "incident_open",
+    "text": "DRILL · Dad → Northwestern Memorial ER. You're #1 on call (04:20). Ack: [link] · Incident: [link]",
+    "backend": "webphones",
+    "priority": 0,
+    "drill": true,
+    "sent_at": "2026-11-29T10:20:06.725Z",
+    "acked_at": null,
+    "escalated": true,
+    "decision_id": null
+   }
+  },
+  {
+   "type": "phone",
+   "t": 1795947620626,
+   "row": {
+    "phone_id": "ph-ben001",
+    "role": "child_b",
+    "display_name": "Ben",
+    "state": "escalated",
+    "page_id": "p-800620-001",
+    "rang_at": "2026-11-29T10:20:06.725Z",
+    "acked_at": null,
+    "joined": "drill_page",
+    "rank": 1
+   }
+  },
+  {
+   "type": "timeline",
+   "t": 1795947620627,
+   "incident_id": "800620",
+   "event": {
+    "n": 15,
+    "type": "page_escalated",
+    "at": "2026-11-29T10:20:20.626Z",
+    "role": "child_b"
+   },
+   "text": "04:20:20 · Ben hadn't answered, so the next person was paged."
+  },
+  {
+   "type": "page",
+   "t": 1795947620627,
+   "page": {
+    "page_id": "p-800620-014",
+    "incident_id": "800620",
+    "role": "child_a",
+    "template_id": "escalation",
+    "text": "DRILL · Ben hasn't answered for 3 min, so you're next. Ack: [link]",
+    "backend": "webphones",
+    "priority": 0,
+    "drill": true,
+    "sent_at": "2026-11-29T10:20:20.627Z",
+    "acked_at": "2026-11-29T10:20:26.625Z",
+    "escalated": false,
+    "decision_id": null
+   }
+  },
+  {
+   "type": "phone",
+   "t": 1795947620627,
+   "row": {
+    "phone_id": "ph-ada001",
+    "role": "child_a",
+    "display_name": "Ada",
+    "state": "ringing",
+    "page_id": "p-800620-014",
+    "rang_at": "2026-11-29T10:20:20.627Z",
+    "acked_at": null,
+    "joined": "drill_page",
+    "rank": 2
+   }
+  },
+  {
+   "type": "page",
+   "t": 1795947622625,
+   "page": {
+    "page_id": "p-800620-003",
+    "incident_id": "800620",
+    "role": "spouse",
+    "template_id": "incident_open",
+    "text": "DRILL · Dad → Northwestern Memorial ER. You're #3 on call (04:20). Ack: [link] · Incident: [link]",
+    "backend": "webphones",
+    "priority": 0,
+    "drill": true,
+    "sent_at": "2026-11-29T10:20:06.725Z",
+    "acked_at": "2026-11-29T10:20:22.624Z",
+    "escalated": false,
+    "decision_id": null
+   }
+  },
+  {
+   "type": "page",
+   "t": 1795947622625,
+   "page": {
+    "page_id": "p-800620-013",
+    "incident_id": "800620",
+    "role": "spouse",
+    "template_id": "incident_open",
+    "text": "DRILL · Dad → Northwestern Memorial ER. You're #3 on call (04:20). Ack: [link] · Incident: [link]",
+    "backend": "webphones",
+    "priority": 0,
+    "drill": true,
+    "sent_at": "2026-11-29T10:20:17.625Z",
+    "acked_at": "2026-11-29T10:20:22.624Z",
+    "escalated": false,
+    "decision_id": null
+   }
+  },
+  {
+   "type": "ack",
+   "t": 1795947622625,
+   "incident_id": "800620",
+   "page_id": "p-800620-013",
+   "role": "spouse",
+   "latency_s": 5
+  },
+  {
+   "type": "phone",
+   "t": 1795947622625,
+   "row": {
+    "phone_id": "ph-mom001",
+    "role": "spouse",
+    "display_name": "Mom",
+    "state": "acked",
+    "page_id": "p-800620-013",
+    "rang_at": "2026-11-29T10:20:17.625Z",
+    "acked_at": "2026-11-29T10:20:22.624Z",
+    "joined": "drill_page",
+    "rank": 3
+   }
+  },
+  {
+   "type": "timeline",
+   "t": 1795947622626,
+   "incident_id": "800620",
+   "event": {
+    "n": 16,
+    "type": "page_acked",
+    "at": "2026-11-29T10:20:22.625Z",
+    "role": "spouse",
+    "latency_s": 5
+   },
+   "text": "04:20:22 · Mom acknowledged after 5 s."
+  },
+  {
+   "type": "timeline",
+   "t": 1795947624627,
+   "incident_id": "800620",
+   "event": {
+    "n": 17,
+    "type": "plan_changed",
+    "at": "2026-11-29T10:20:24.626Z",
+    "role": "child_a"
+   },
+   "text": "04:20:24 · Ada edited plan.md."
+  },
+  {
+   "type": "timeline",
+   "t": 1795947624627,
+   "incident_id": "800620",
+   "event": {
+    "n": 18,
+    "type": "roster_updated",
+    "at": "2026-11-29T10:20:24.627Z"
+   },
+   "text": "04:20:24 · The on-call order was updated from plan.md."
+  },
+  {
+   "type": "phone",
+   "t": 1795947624627,
+   "row": {
+    "phone_id": "ph-ada001",
+    "role": "child_a",
+    "display_name": "Ada",
+    "state": "ringing",
+    "page_id": "p-800620-014",
+    "rang_at": "2026-11-29T10:20:20.627Z",
+    "acked_at": null,
+    "joined": "drill_page",
+    "rank": 1
+   }
+  },
+  {
+   "type": "phone",
+   "t": 1795947624627,
+   "row": {
+    "phone_id": "ph-ben001",
+    "role": "child_b",
+    "display_name": "Ben",
+    "state": "escalated",
+    "page_id": "p-800620-001",
+    "rang_at": "2026-11-29T10:20:06.725Z",
+    "acked_at": null,
+    "joined": "drill_page",
+    "rank": 2
+   }
+  },
+  {
+   "type": "phone",
+   "t": 1795947624627,
+   "row": {
+    "phone_id": "ph-mom001",
+    "role": "spouse",
+    "display_name": "Mom",
+    "state": "acked",
+    "page_id": "p-800620-013",
+    "rang_at": "2026-11-29T10:20:17.625Z",
+    "acked_at": "2026-11-29T10:20:22.624Z",
+    "joined": "drill_page",
+    "rank": 3
+   }
+  },
+  {
+   "type": "page",
+   "t": 1795947624628,
+   "page": {
+    "page_id": "p-800620-015",
+    "incident_id": "800620",
+    "role": "child_a",
+    "template_id": "on_call_changed",
+    "text": "DRILL · plan.md changed: you're now #1 on call for Dad (Northwestern Memorial ER). Ack: [link]",
+    "backend": "webphones",
+    "priority": 0,
+    "drill": true,
+    "sent_at": "2026-11-29T10:20:24.627Z",
+    "acked_at": "2026-11-29T10:20:26.625Z",
+    "escalated": false,
+    "decision_id": null
+   }
+  },
+  {
+   "type": "phone",
+   "t": 1795947624628,
+   "row": {
+    "phone_id": "ph-ada001",
+    "role": "child_a",
+    "display_name": "Ada",
+    "state": "ringing",
+    "page_id": "p-800620-015",
+    "rang_at": "2026-11-29T10:20:24.627Z",
+    "acked_at": null,
+    "joined": "drill_page",
+    "rank": 1
+   }
+  },
+  {
+   "type": "page",
+   "t": 1795947624628,
+   "page": {
+    "page_id": "p-800620-016",
+    "incident_id": "800620",
+    "role": "child_a",
+    "template_id": "ask_yes_no",
+    "text": "DRILL · May I ask someone to look after the pets? Yes: [link] · No: [link]",
+    "backend": "webphones",
+    "priority": 0,
+    "drill": true,
+    "sent_at": "2026-11-29T10:20:24.628Z",
+    "acked_at": null,
+    "escalated": false,
+    "decision_id": "d-800620-003"
+   }
+  },
+  {
+   "type": "page",
+   "t": 1795947624628,
+   "page": {
+    "page_id": "p-800620-017",
+    "incident_id": "800620",
+    "role": "child_a",
+    "template_id": "ask_yes_no",
+    "text": "DRILL · May I ask someone to bring an overnight bag? Yes: [link] · No: [link]",
+    "backend": "webphones",
+    "priority": 0,
+    "drill": true,
+    "sent_at": "2026-11-29T10:20:24.628Z",
+    "acked_at": null,
+    "escalated": false,
+    "decision_id": "d-800620-004"
+   }
+  },
+  {
+   "type": "page",
+   "t": 1795947624628,
+   "page": {
+    "page_id": "p-800620-018",
+    "incident_id": "800620",
+    "role": "child_a",
+    "template_id": "ask_yes_no",
+    "text": "DRILL · May I remind you to tell Dad's employer? Yes: [link] · No: [link]",
+    "backend": "webphones",
+    "priority": 0,
+    "drill": true,
+    "sent_at": "2026-11-29T10:20:24.628Z",
+    "acked_at": null,
+    "escalated": false,
+    "decision_id": "d-800620-005"
+   }
+  },
+  {
+   "type": "page",
+   "t": 1795947626625,
+   "page": {
+    "page_id": "p-800620-014",
+    "incident_id": "800620",
+    "role": "child_a",
+    "template_id": "escalation",
+    "text": "DRILL · Ben hasn't answered for 3 min, so you're next. Ack: [link]",
+    "backend": "webphones",
+    "priority": 0,
+    "drill": true,
+    "sent_at": "2026-11-29T10:20:20.627Z",
+    "acked_at": "2026-11-29T10:20:26.625Z",
+    "escalated": false,
+    "decision_id": null
+   }
+  },
+  {
+   "type": "page",
+   "t": 1795947626625,
+   "page": {
+    "page_id": "p-800620-015",
+    "incident_id": "800620",
+    "role": "child_a",
+    "template_id": "on_call_changed",
+    "text": "DRILL · plan.md changed: you're now #1 on call for Dad (Northwestern Memorial ER). Ack: [link]",
+    "backend": "webphones",
+    "priority": 0,
+    "drill": true,
+    "sent_at": "2026-11-29T10:20:24.627Z",
+    "acked_at": "2026-11-29T10:20:26.625Z",
+    "escalated": false,
+    "decision_id": null
+   }
+  },
+  {
+   "type": "ack",
+   "t": 1795947626626,
+   "incident_id": "800620",
+   "page_id": "p-800620-015",
+   "role": "child_a",
+   "latency_s": 2
+  },
+  {
+   "type": "phone",
+   "t": 1795947626626,
+   "row": {
+    "phone_id": "ph-ada001",
+    "role": "child_a",
+    "display_name": "Ada",
+    "state": "acked",
+    "page_id": "p-800620-015",
+    "rang_at": "2026-11-29T10:20:24.627Z",
+    "acked_at": "2026-11-29T10:20:26.625Z",
+    "joined": "drill_page",
+    "rank": 1
+   }
+  },
+  {
+   "type": "timeline",
+   "t": 1795947626626,
+   "incident_id": "800620",
+   "event": {
+    "n": 19,
+    "type": "page_acked",
+    "at": "2026-11-29T10:20:26.626Z",
+    "role": "child_a",
+    "latency_s": 2
+   },
+   "text": "04:20:26 · Ada acknowledged after 2 s."
+  },
+  {
+   "type": "timeline",
+   "t": 1795947628625,
+   "incident_id": "800620",
+   "event": {
+    "n": 20,
+    "type": "ask_answered",
+    "at": "2026-11-29T10:20:28.624Z",
+    "role": "child_a",
+    "step": "pet_care",
+    "verdict": "yes"
+   },
+   "text": "04:20:28 · Ada answered yes: ask someone to look after the pets."
+  },
+  {
+   "type": "page",
+   "t": 1795947628625,
+   "page": {
+    "page_id": "p-800620-019",
+    "incident_id": "800620",
+    "role": "spouse",
+    "template_id": "pet_care",
+    "text": "DRILL · Can you look after the pets by 07:30? Yes: [link] · No: [link]",
+    "backend": "webphones",
+    "priority": 0,
+    "drill": true,
+    "sent_at": "2026-11-29T10:20:28.625Z",
+    "acked_at": null,
+    "escalated": false,
+    "decision_id": "d-800620-901"
+   }
+  },
+  {
+   "type": "page",
+   "t": 1795947630626,
+   "page": {
+    "page_id": "p-800620-001",
+    "incident_id": "800620",
+    "role": "child_b",
+    "template_id": "incident_open",
+    "text": "DRILL · Dad → Northwestern Memorial ER. You're #1 on call (04:20). Ack: [link] · Incident: [link]",
+    "backend": "webphones",
+    "priority": 0,
+    "drill": true,
+    "sent_at": "2026-11-29T10:20:06.725Z",
+    "acked_at": "2026-11-29T10:20:30.626Z",
+    "escalated": true,
+    "decision_id": null
+   }
+  },
+  {
+   "type": "ack",
+   "t": 1795947630626,
+   "incident_id": "800620",
+   "page_id": "p-800620-001",
+   "role": "child_b",
+   "latency_s": 24
+  },
+  {
+   "type": "phone",
+   "t": 1795947630626,
+   "row": {
+    "phone_id": "ph-ben001",
+    "role": "child_b",
+    "display_name": "Ben",
+    "state": "acked",
+    "page_id": "p-800620-001",
+    "rang_at": "2026-11-29T10:20:06.725Z",
+    "acked_at": "2026-11-29T10:20:30.626Z",
+    "joined": "drill_page",
+    "rank": 2
+   }
+  },
+  {
+   "type": "timeline",
+   "t": 1795947630626,
+   "incident_id": "800620",
+   "event": {
+    "n": 21,
+    "type": "page_acked",
+    "at": "2026-11-29T10:20:30.626Z",
+    "role": "child_b",
+    "latency_s": 24
+   },
+   "text": "04:20:30 · Ben acknowledged after 24 s."
+  },
+  {
+   "type": "incident",
+   "t": 1795947636626,
+   "incident": {
+    "incident_id": "800620",
+    "mode": "demo",
+    "situation": "er_visit",
+    "state": "resolving",
+    "opened_at": "2026-11-29T10:20:06.620Z",
+    "resolved_at": null,
+    "glass": "bgx-glass-d-800620",
+    "t_er_sheet_ms": 5806,
+    "tz": "America/Chicago"
+   }
+  },
+  {
+   "type": "timeline",
+   "t": 1795947636626,
+   "incident_id": "800620",
+   "event": {
+    "n": 22,
+    "type": "resolve_requested",
+    "at": "2026-11-29T10:20:36.626Z"
+   },
+   "text": "04:20:36 · The emergency was marked resolved."
+  },
+  {
+   "type": "glass_status",
+   "t": 1795947636626,
+   "incident_id": "800620",
+   "status": {
+    "phase": "resolving",
+    "egress_ok": true,
+    "binder": {
+     "files": 12,
+     "bytes": 48213,
+     "skipped": 0
+    },
+    "box": {
+     "reads": 13,
+     "writes": 4,
+     "bytes_out": 6144,
+     "er_sheet_file_id": null
+    },
+    "provider_bytes_out": 0,
+    "model": "off",
+    "model_id": null,
+    "timings_ms": {
+     "self_check": 180,
+     "mount": 1100,
+     "er_sheet": 3900,
+     "model_ready": null
+    },
+    "error": null
+   }
+  },
+  {
+   "type": "airlock",
+   "t": 1795947638129,
+   "crossing": {
+    "at": "2026-11-29T10:20:38.129Z",
+    "incident_id": "800620",
+    "from": "glass",
+    "to": "door",
+    "kind": "postmortem_ready",
+    "seq": 5,
+    "bytes": 336,
+    "fields": [
+     "ok",
+     "files",
+     "box_writes_total",
+     "box_writes_outside_window",
+     "error"
+    ],
+    "sha256": "c862a9154d2ec4794da4c8a0308ea543c4128e1cd4781ed286dbc349e60f1801",
+    "verdict": "pass",
+    "issues": []
+   }
+  },
+  {
+   "type": "glass_status",
+   "t": 1795947638129,
+   "incident_id": "800620",
+   "status": {
+    "phase": "resolved",
+    "egress_ok": true,
+    "binder": {
+     "files": 12,
+     "bytes": 48213,
+     "skipped": 0
+    },
+    "box": {
+     "reads": 13,
+     "writes": 4,
+     "bytes_out": 6144,
+     "er_sheet_file_id": null
+    },
+    "provider_bytes_out": 0,
+    "model": "off",
+    "model_id": null,
+    "timings_ms": {
+     "self_check": 180,
+     "mount": 1100,
+     "er_sheet": 3900,
+     "model_ready": null
+    },
+    "error": null
+   }
+  },
+  {
+   "type": "postmortem",
+   "t": 1795947638129,
+   "incident_id": "800620",
+   "result": {
+    "ok": true,
+    "files": [
+     "postmortem",
+     "review"
+    ],
+    "box_writes_total": 26,
+    "box_writes_outside_window": 0,
+    "error": null
+   }
+  },
+  {
+   "type": "timeline",
+   "t": 1795947638130,
+   "incident_id": "800620",
+   "event": {
+    "n": 23,
+    "type": "postmortem_written",
+    "at": "2026-11-29T10:20:38.129Z"
+   },
+   "text": "04:20:38 · Postmortem written."
+  },
+  {
+   "type": "airlock",
+   "t": 1795947638428,
+   "crossing": {
+    "at": "2026-11-29T10:20:38.428Z",
+    "incident_id": "800620",
+    "from": "desk",
+    "to": "door",
+    "kind": "lessons_stored",
+    "seq": 6,
+    "bytes": 279,
+    "fields": [
+     "kept",
+     "superseded",
+     "rejected",
+     "namespace",
+     "audit"
+    ],
+    "sha256": "22fd7fc995d0bf0e6fadbebdffa44c4a11f80372568e614fe48325801051587e",
+    "verdict": "pass",
+    "issues": []
+   }
+  },
+  {
+   "type": "lessons",
+   "t": 1795947638429,
+   "incident_id": "800620",
+   "stored": {
+    "kept": 4,
+    "superseded": 0,
+    "rejected": 0,
+    "namespace": "demo",
+    "audit": {
+     "canaries": 30,
+     "max_similarity": 0.41,
+     "exact_hits": 0,
+     "positive_min": 0.83,
+     "baseline_max": 0.44
+    }
+   }
+  },
+  {
+   "type": "timeline",
+   "t": 1795947638429,
+   "incident_id": "800620",
+   "event": {
+    "n": 24,
+    "type": "lessons_kept",
+    "at": "2026-11-29T10:20:38.429Z",
+    "count": 4
+   },
+   "text": "04:20:38 · 4 lessons kept for next time."
+  },
+  {
+   "type": "computer",
+   "t": 1795947638626,
+   "row": {
+    "name": "bgx-glass-d-800620",
+    "role": "glass",
+    "host": "sprite",
+    "state": "dying",
+    "incident_id": "800620",
+    "born_at": "2026-11-29T10:20:07.226Z",
+    "gone_at": null,
+    "lived_s": null,
+    "can_read": "Demo Family",
+    "box_status": 200,
+    "egress": "gateway_only",
+    "cost_usd": null
+   }
+  },
+  {
+   "type": "computer",
+   "t": 1795947639228,
+   "row": {
+    "name": "bgx-glass-d-800620",
+    "role": "glass",
+    "host": "sprite",
+    "state": "gone",
+    "incident_id": "800620",
+    "born_at": "2026-11-29T10:20:07.226Z",
+    "gone_at": "2026-11-29T10:20:39.228Z",
+    "lived_s": 32,
+    "can_read": "Demo Family",
+    "box_status": 200,
+    "egress": "gateway_only",
+    "cost_usd": 0.0021
+   }
+  },
+  {
+   "type": "access",
+   "t": 1795947639228,
+   "row": {
+    "incident_id": "800620",
+    "caller": "desk",
+    "sprite": "hg-dev",
+    "phase": "after",
+    "status": 403,
+    "body": "sprite name must start with 'bgx-glass-'",
+    "at": "2026-11-29T10:20:39.228Z"
+   }
+  },
+  {
+   "type": "computer",
+   "t": 1795947639228,
+   "row": {
+    "name": "hg-dev",
+    "role": "desk",
+    "host": "sprite",
+    "state": "awake",
+    "incident_id": null,
+    "born_at": null,
+    "gone_at": null,
+    "lived_s": null,
+    "can_read": "nothing",
+    "box_status": 403,
+    "egress": "unrestricted",
+    "cost_usd": null
+   }
+  },
+  {
+   "type": "access",
+   "t": 1795947639228,
+   "row": {
+    "incident_id": "800620",
+    "caller": "door",
+    "sprite": null,
+    "phase": "after",
+    "status": 0,
+    "body": "laptop: not a Sprite",
+    "at": "2026-11-29T10:20:39.228Z"
+   }
+  },
+  {
+   "type": "computer",
+   "t": 1795947639228,
+   "row": {
+    "name": "laptop",
+    "role": "door",
+    "host": "laptop",
+    "state": "awake",
+    "incident_id": null,
+    "born_at": null,
+    "gone_at": null,
+    "lived_s": null,
+    "can_read": "nothing",
+    "box_status": 0,
+    "egress": "unrestricted",
+    "cost_usd": null
+   }
+  },
+  {
+   "type": "page",
+   "t": 1795947639629,
+   "page": {
+    "page_id": "p-800620-020",
+    "incident_id": "800620",
+    "role": "child_a",
+    "template_id": "resolved",
+    "text": "DRILL · Resolved. The glass computer for Dad was deleted after 1 min. The postmortem is in Box.",
+    "backend": "webphones",
+    "priority": 0,
+    "drill": true,
+    "sent_at": "2026-11-29T10:20:39.629Z",
+    "acked_at": null,
+    "escalated": false,
+    "decision_id": null
+   }
+  },
+  {
+   "type": "page",
+   "t": 1795947639629,
+   "page": {
+    "page_id": "p-800620-021",
+    "incident_id": "800620",
+    "role": "child_b",
+    "template_id": "resolved",
+    "text": "DRILL · Resolved. The glass computer for Dad was deleted after 1 min. The postmortem is in Box.",
+    "backend": "webphones",
+    "priority": 0,
+    "drill": true,
+    "sent_at": "2026-11-29T10:20:39.629Z",
+    "acked_at": null,
+    "escalated": false,
+    "decision_id": null
+   }
+  },
+  {
+   "type": "page",
+   "t": 1795947639629,
+   "page": {
+    "page_id": "p-800620-022",
+    "incident_id": "800620",
+    "role": "spouse",
+    "template_id": "resolved",
+    "text": "DRILL · Resolved. The glass computer for Dad was deleted after 1 min. The postmortem is in Box.",
+    "backend": "webphones",
+    "priority": 0,
+    "drill": true,
+    "sent_at": "2026-11-29T10:20:39.629Z",
+    "acked_at": null,
+    "escalated": false,
+    "decision_id": null
+   }
+  },
+  {
+   "type": "phone",
+   "t": 1795947639629,
+   "row": {
+    "phone_id": "ph-ben001",
+    "role": "child_b",
+    "display_name": "Ben",
+    "state": "idle",
+    "page_id": "p-800620-001",
+    "rang_at": "2026-11-29T10:20:06.725Z",
+    "acked_at": "2026-11-29T10:20:30.626Z",
+    "joined": "drill_page",
+    "rank": 2
+   }
+  },
+  {
+   "type": "phone",
+   "t": 1795947639629,
+   "row": {
+    "phone_id": "ph-ada001",
+    "role": "child_a",
+    "display_name": "Ada",
+    "state": "idle",
+    "page_id": "p-800620-015",
+    "rang_at": "2026-11-29T10:20:24.627Z",
+    "acked_at": "2026-11-29T10:20:26.625Z",
+    "joined": "drill_page",
+    "rank": 1
+   }
+  },
+  {
+   "type": "phone",
+   "t": 1795947639629,
+   "row": {
+    "phone_id": "ph-mom001",
+    "role": "spouse",
+    "display_name": "Mom",
+    "state": "idle",
+    "page_id": "p-800620-013",
+    "rang_at": "2026-11-29T10:20:17.625Z",
+    "acked_at": "2026-11-29T10:20:22.624Z",
+    "joined": "drill_page",
+    "rank": 3
+   }
+  },
+  {
+   "type": "phone",
+   "t": 1795947639629,
+   "row": {
+    "phone_id": "ph-aunt01",
+    "role": "aunt",
+    "display_name": "Aunt Rosa",
+    "state": "idle",
+    "page_id": null,
+    "rang_at": null,
+    "acked_at": null,
+    "joined": "drill_page",
+    "rank": null
+   }
+  },
+  {
+   "type": "bill",
+   "t": 1795947639629,
+   "bill": {
+    "since": "2026-11-29T10:20:06.620Z",
+    "providers": [
+     {
+      "provider": "sprites",
+      "calls": 30,
+      "cost_usd": 0,
+      "bytes_out": 12288
+     }
+    ],
+    "sprites": {
+     "source": "estimate",
+     "compute_usd": 0.001,
+     "storage_usd": null,
+     "as_of": "2026-11-29T10:20:39.629Z"
+    },
+    "glass_to_providers_bytes": 0
+   }
+  },
+  {
+   "type": "incident",
+   "t": 1795947639629,
+   "incident": {
+    "incident_id": "800620",
+    "mode": "demo",
+    "situation": "er_visit",
+    "state": "resolved",
+    "opened_at": "2026-11-29T10:20:06.620Z",
+    "resolved_at": "2026-11-29T10:20:39.629Z",
+    "glass": "bgx-glass-d-800620",
+    "t_er_sheet_ms": 5806,
+    "tz": "America/Chicago"
+   }
+  }
+ ]
+}

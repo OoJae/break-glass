@@ -193,10 +193,11 @@ describe("routes", () => {
     expect(pageFor("/drill/x")).toBeNull();
   });
 
-  test("/ redirects to /drill until the scan page exists", async () => {
+  test("/ is the scan page the fridge card opens (/#c=…)", async () => {
     const res = await fetch(`${base}/`, { redirect: "manual" });
-    expect(res.status).toBe(302);
-    expect(res.headers.get("location")).toBe("/drill");
+    expect(res.status).toBe(200);
+    expect(res.headers.get("cache-control")).toBe("no-store");
+    expect(await res.text()).toContain('href="tel:911"');
   });
 
   test("the static directory is a filesystem path, even with a space in the checkout path (D4)", () => {

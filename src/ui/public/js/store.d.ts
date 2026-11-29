@@ -105,7 +105,10 @@ export interface DecisionRow {
   decision: DecisionRecord["decision"];
   reason: DecisionRecord["reason"];
   graduation: "graduated" | "not_graduated" | null;
-  answer: { role: RoleId | null; verdict: string } | null;
+  /** An ASK with Yes/No links (ask_yes_no); a money ask only informs. */
+  yes_no: boolean;
+  /** Who answered (their on-page phone's name when known) and what. */
+  answer: { role: RoleId | null; name: string | null; verdict: string } | null;
 }
 export interface AirlockModel {
   rows: AirlockCrossing[];

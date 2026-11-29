@@ -167,8 +167,15 @@ describe("decisions", () => {
   test("an ASK shows who answered, from the timeline", () => {
     const s = liveDemo();
     applyEvent(s, ev({ type: "timeline", incident_id: ID, event: { n: 30, type: "ask_answered", at: "2026-11-29T08:09:00Z", role: "child_a", step: "pet_care", verdict: "yes" }, text: "02:09:00 · Ada answered yes." }));
-    expect(decisionsModel(s, ID).find((r) => r.step === "pet_care")!.answer).toEqual({ role: "child_a", verdict: "yes" });
+    expect(decisionsModel(s, ID).find((r) => r.step === "pet_care")!.answer).toEqual({ role: "child_a", name: "child_a", verdict: "yes" });
+    applyEvent(s, ev({ type: "phone", row: phone({ phone_id: "ph-ada001", role: "child_a", display_name: "Ada", state: "idle", rank: 2 }) }));
+    expect(decisionsModel(s, ID).find((r) => r.step === "pet_care")!.answer).toMatchObject({ name: "Ada", verdict: "yes" });
     expect(decisionsModel(s, ID).find((r) => r.step === "overnight_bag")!.answer).toBeNull();
+    const money = decisionsModel(s, ID).find((r) => r.step === "hotel_for_relative")!;
+    expect(money).toMatchObject({ yes_no: false, answer: null });
+    const text = mountAll(renderDecisions(decisionsModel(s, ID))).textContent;
+    expect(text).toContain("answer: Ada: yes");
+    expect(text.match(/answer: waiting/g)?.length).toBe(2);
   });
 });
 
@@ -254,7 +261,7 @@ describe("airlock, proof, bill, logistics, ask", () => {
     const m = askModel(s, ID);
     expect(m).toMatchObject({ model: "ready", model_id: "qwen3:4b-instruct", answers: [{ q_id: "q01" }] });
     const fake = mountAll(renderAsk(m, { enabled: true, box: "fake", pending: ["q02"] })).textContent;
-    expect(fake).toContain("Local model: qwen3:4b-instruct · ready on this glass");
+    expect(fake).toContain("Local model qwen3:4b-instruct: ready on this glass");
     expect(fake).toContain("Shelf: 149 of 149 chunks (2.58 GB) over the Sprites API");
     expect(fake).toContain("The answer stays in the glass (fake Box)");
     expect(fake).toContain("q02 · the model is thinking…");
@@ -295,6 +302,9 @@ describe("charts", () => {
     expect(root.textContent).toContain("p50 6.20 s · p95 9.80 s · n 12");
     const fills = allElements(figures[1]!).filter((e) => e.getAttribute("class") === "fill").map((e) => e.getAttribute("width"));
     expect(fills).toEqual(["96.70", "71.80"]);
+    const mixed = mountAll(renderCharts({ ...report, records: [rec("m1.pin_to_er_sheet_s", "s", 6, false, 6, 10), rec("m1.delete_to_404_ms", "ms", 500, false, 500, 1000)] }));
+    const widths = allElements(mixed).filter((e) => e.getAttribute("class") === "fill").map((e) => e.getAttribute("width"));
+    expect(widths).toEqual(["60.00", "100.00", "5.00", "10.00"]);
     expect(mountAll(renderCharts(null)).textContent).toContain("No metrics report yet.");
   });
 });
