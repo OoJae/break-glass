@@ -1,5 +1,5 @@
 /**
- * The incident flow (src/door/main.ts createRuntime, src/door/resolve.ts) over a fake Fleet and W6's webphones pager:
+ * The incident flow (src/door/runtime.ts createRuntime, src/door/resolve.ts) over a fake Fleet and W6's webphones pager:
  * a real scan preempts this door's demo glass (I-20), the glass's er_sheet status makes the incident live and pages
  * er_sheet_ready, a desk ASK becomes a page with yes/no links, and resolve writes in/resolve, waits for the
  * postmortem, reads cpu_stat, deletes the glass and confirms the 404.
@@ -16,7 +16,7 @@ import { createPinGate } from "../src/door/auth.ts";
 import { familyFor, type DoorConfig } from "../src/door/config.ts";
 import { createCourier } from "../src/door/courier.ts";
 import { openIncident, transition } from "../src/door/incidents.ts";
-import { attachRuntime, createRuntime, type Runtime } from "../src/door/main.ts";
+import { attachRuntime, createRuntime, type Runtime } from "../src/door/runtime.ts";
 import { openOps } from "../src/door/opslog.ts";
 import { createPager } from "../src/door/pager/index.ts";
 import { usageUsec } from "../src/door/resolve.ts";

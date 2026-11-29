@@ -107,5 +107,20 @@ describe("label-links", () => {
     const tokens = createTokens(loadOrCreateKey(join(dir, "home", "secrets", "hmac.key")));
     const token = links[0]!.split(" ")[2]!.replace("http://door.test/label/", "");
     expect(tokens.check(token, ["label"])).toMatchObject({ ok: true, payload: { k: "deck-01", r: "child_a" } });
+    expect(labelLinks({ env, deck: "deck-02", roles: ["child_a"] })).toEqual([]);
+  });
+
+  test("the CLI takes W5's flags: label-links --deck deck-01 --role child_a prints one line", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "bg-labels-cli-"));
+    writeFileSync(join(dir, "family.demo.json"), JSON.stringify(demoFamily()));
+    const env = { ...process.env, BG_MODE: "dev", BG_DOOR_HOME: join(dir, "home"), BG_DEMO_FAMILY: join(dir, "family.demo.json"), BG_DOOR_URL: "http://door.test" };
+    const ops = openOps(join(dir, "home", "state", "ops.db"));
+    ops.putDeck({ deck_id: "deck-01", purpose: "graduation", items: [{ item_id: "i-01-001", step: "notify_relative", p: 0.91, source: "tabletop", state: { situation: "er_visit", local_time: "02:07", weekday: "Sun", on_call: ["child_b"], notify: ["aunt"], place: "hosp_02", needs: { pet_care_by: null, school_pickup_by: null, overnight_bag: false, pharmacy_tonight: false, parking: false, hotel_for: null } } }] });
+    ops.close();
+    const p = Bun.spawn([process.execPath, "run", new URL("../src/door/main.ts", import.meta.url).pathname, "label-links", "--deck", "deck-01", "--role", "child_a"], { env, stdout: "pipe", stderr: "pipe" });
+    const [out, code] = await Promise.all([new Response(p.stdout).text(), p.exited]);
+    expect(code).toBe(0);
+    expect(out.trim().split("\n")).toHaveLength(1);
+    expect(out).toMatch(/^deck-01 child_a http:\/\/door\.test\/label\/[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\n$/);
   });
 });
