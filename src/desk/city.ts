@@ -170,7 +170,7 @@ function distanceKmOf(f: Readonly<Record<string, MetadataValue>>, place: Place):
   return typeof f.distance_m === "number" && f.distance_m >= 0 ? Math.round(f.distance_m / 10) / 100 : null;
 }
 
-export function haversineM(aLat: number, aLng: number, bLat: number, bLng: number): number {
+function haversineM(aLat: number, aLng: number, bLat: number, bLng: number): number {
   const rad = (d: number) => (d * Math.PI) / 180;
   const s = Math.sin(rad(bLat - aLat) / 2) ** 2 + Math.cos(rad(aLat)) * Math.cos(rad(bLat)) * Math.sin(rad(bLng - aLng) / 2) ** 2;
   return 2 * 6_371_000 * Math.asin(Math.sqrt(s));
