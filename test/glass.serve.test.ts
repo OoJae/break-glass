@@ -14,6 +14,7 @@ import { erSheetInputFrom, renderErSheet } from "../src/glass/ersheet.ts";
 import { providerBytesOut, startGlass, type GlassHandle, type GlassOptions } from "../src/glass/main.ts";
 import type { Shelf } from "../src/glass/shelf.ts";
 import { awaitEgressLock } from "../src/glass/selfcheck.ts";
+import { createOutbox, nodeFs } from "../src/shared/airlock-io.ts";
 import { parseEnvelope, PATHS, STATUS_MIN_INTERVAL_MS, type AnyEnvelope, type FakeBoxSeed, type GlassStatus, type IncidentFile } from "../src/shared/contracts.ts";
 import { loadIncident, loadSeed, withVersion } from "./fixtures/glass/fixtures.ts";
 import { memoryBox, type MemoryBox } from "./fixtures/glass/memory-box.ts";
@@ -196,12 +197,56 @@ describe("incident.json", () => {
     }
   });
 
-  test("an incident.json with no usable id: nothing can be reported, the glass stops", async () => {
+  test("an incident.json with no usable id: nothing can be reported, the glass stops, and it never held the Sprite awake", async () => {
     const r = await rig({ incident: "{ not json" });
     await r.glass.done;
     expect(outbox(r.shm)).toEqual([]);
     expect(r.box.calls).toEqual([]);
-    expect(r.hold.released).toBe(1);
+    expect(r.hold.released).toBe(0);
+  });
+});
+
+describe("a glass the service manager starts again (V2P2-07, V2P2S-08): no hold, no binder", () => {
+  /** A second `serve` on the same RAM root, as the service manager starts it after the glass exited. */
+  const restart = async (shm: string, box: MemoryBox, opts: { incidentWaitMs?: number } = {}) => {
+    const holds = { taken: 0 };
+    const calls = box.calls.length;
+    const files = existsSync(join(shm, "out")) ? readdirSync(join(shm, "out")).sort() : [];
+    const t0 = performance.now();
+    const glass = await startGlass({ shm, root: mkdtempSync(join(tmpdir(), "glass-root-")), box, resolves: async () => false, now: () => new Date(OPENED + 5_000), pollMs: 20, restartIdleMs: 100, ...opts, hold: () => (holds.taken++, { release: async () => {} }), ledger: freshLedger() });
+    handles.push(glass);
+    await glass.done;
+    return { holds: holds.taken, newCalls: box.calls.slice(calls), sameOut: JSON.stringify(existsSync(join(shm, "out")) ? readdirSync(join(shm, "out")).sort() : []) === JSON.stringify(files), ms: performance.now() - t0, phase: glass.phase };
+  };
+
+  test("after failed (I-3) or expired: the incident is over, so nothing is held, read or written", async () => {
+    const failed = await rig({ resolves: async () => true });
+    await failed.glass.done;
+    mkdirSync(join(failed.shm, "in"), { recursive: true });
+    writeFileSync(join(failed.shm, "in", "incident.json"), JSON.stringify(loadIncident())); // even if incident.json were back
+    expect(await restart(failed.shm, failed.box)).toMatchObject({ holds: 0, newCalls: [], sameOut: true, phase: "failed" });
+    const expired = await rig({ clockMs: OPENED + loadIncident().limits.max_age_s * 1000 + 1 });
+    await expired.glass.done;
+    expect(await restart(expired.shm, expired.box)).toMatchObject({ holds: 0, newCalls: [], sameOut: true, phase: "expired" });
+  });
+
+  test("after resolve and its wipe (the restart W2 measured on bgx-glass-d-920002): no hold, and it ends after the idle pause", async () => {
+    const r = await rig();
+    await until(() => outbox(r.shm).length >= 3);
+    const inbox = await createOutbox({ fs: nodeFs(), dir: join(r.shm, "in"), direction: "glass_in", now: () => new Date(r.clock.ms) });
+    await inbox.write("resolve", "920001", { by: "child_b", reason: "resolved" });
+    await r.glass.done;
+    expect([r.glass.phase, readdirSync(r.shm), r.hold.released]).toEqual(["resolved", ["out"], 1]);
+    const again = await restart(r.shm, r.box);
+    expect(again).toMatchObject({ holds: 0, newCalls: [], sameOut: true, phase: "resolved" });
+    expect(again.ms).toBeLessThan(2_000);
+  }, 20_000);
+
+  test("on a wiped RAM root (no out/, no incident.json) it waits for incident.json without holding the Sprite awake", async () => {
+    const shm = mkdtempSync(join(tmpdir(), "glass-shm-"));
+    const again = await restart(shm, memoryBox(loadSeed()), { incidentWaitMs: 200 });
+    expect(again).toMatchObject({ holds: 0, newCalls: [], phase: "booting" });
+    expect(again.ms).toBeGreaterThanOrEqual(200);
   });
 });
 

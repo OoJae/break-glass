@@ -12,7 +12,7 @@
  */
 import { join } from "node:path";
 import { createOutbox } from "../shared/airlock-io.ts";
-import { GLASS_OUT_CAPS, STATUS_MIN_INTERVAL_MS, parseEnvelopeFileName, type GlassOutBodies, type GlassPhase, type GlassStatus, type KindOf, type SpriteFs } from "../shared/contracts.ts";
+import { GLASS_OUT_CAPS, STATUS_MIN_INTERVAL_MS, parseEnvelope, parseEnvelopeFileName, type GlassOutBodies, type GlassPhase, type GlassStatus, type KindOf, type SpriteFs } from "../shared/contracts.ts";
 
 export type GlassOutKind = KindOf<"glass_out">;
 
@@ -49,6 +49,22 @@ export interface GlassOutboxOptions {
   onError?: (err: unknown) => void;
   /** Milliseconds between statuses (default STATUS_SPACING_MS; tests may pass more, never less than the courier's minimum). */
   spacingMs?: number;
+}
+
+/**
+ * The terminal phase (failed, expired, resolved) an earlier process of this glass already wrote to out/, or null. A
+ * glass Sprite serves one incident, so a status like that means the incident is over: a process the service manager
+ * starts again after the glass exited must not hold the Sprite awake or touch the binder.
+ */
+export async function endedPhase(fs: SpriteFs, shm: string): Promise<GlassPhase | null> {
+  const dir = join(shm, OUT_DIR);
+  for (const e of await fs.list(dir).catch(() => [])) {
+    if (e.isDir || parseEnvelopeFileName(e.name)?.kind !== "status") continue;
+    const data = await fs.read(join(dir, e.name)).catch(() => null);
+    const r = data ? parseEnvelope("glass_out", data, e.name) : null;
+    if (r?.ok && r.value.kind === "status" && TERMINAL.has(r.value.body.phase)) return r.value.body.phase;
+  }
+  return null;
 }
 
 export async function createGlassOutbox(opts: GlassOutboxOptions): Promise<GlassOutbox> {

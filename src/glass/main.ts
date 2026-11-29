@@ -6,7 +6,8 @@
  *   bun run glass.js render --seed <seed.json> --incident <incident.json> [--now <iso>]
  *                                                                       print the ER sheet a fake-Box seed gives
  *
- * serve, in order: hold the Sprite awake; check incident.json; start the expiry timer (I-31); the binder gate (I-3);
+ * serve, in order: check incident.json (a process the service manager restarts after the incident ended finds its
+ * terminal status in out/ and stops there, holding nothing); hold the Sprite awake; start the expiry timer (I-31); the binder gate (I-3);
  * mount the include-list into RAM (I-16); render the ER sheet with no model (I-18) and upload it through the write
  * guard (I-17); report status er_sheet; write needs and roster; then the loop (loop.ts) until resolve or expiry. Every
  * out/ file goes through airlock-io within the covert-channel caps. Family text stays under /dev/shm/bg; the ledger too
@@ -48,7 +49,7 @@ import { guardedWriter, meteredBox, type BoxMeter } from "./guard.ts";
 import { spriteHold, type Hold } from "./hold.ts";
 import { parseIncident, readIncident } from "./inbox.ts";
 import { BOX_DEADLINE_MS, runLoop } from "./loop.ts";
-import { createGlassOutbox, OUT_DIR, type GlassOutbox } from "./outbox.ts";
+import { createGlassOutbox, endedPhase, OUT_DIR, type GlassOutbox } from "./outbox.ts";
 import { createShelf, type Shelf, type ShelfOptions } from "./shelf.ts";
 import { proofBoxDelete } from "./proof.ts";
 import { compileNeeds, compilePlan, compileRoster, knownBoxUserId } from "./plan.ts";
@@ -81,6 +82,10 @@ export interface GlassOptions {
   binderPollMs?: number;
   /** How long a binder re-poll, or the count of writes outside the window, may take before it is dropped (ms). */
   boxDeadlineMs?: number;
+  /** How long to wait for incident.json (default 30 s: it only covers a slow fs/write). No hold is taken meanwhile. */
+  incidentWaitMs?: number;
+  /** A process restarted after its incident ended sleeps this long, with no hold, before it exits (default 30 s). */
+  restartIdleMs?: number;
 }
 
 export interface GlassHandle {
@@ -93,6 +98,12 @@ export interface GlassHandle {
 const DEFAULT_POLL_MS = 250;
 /** incident.json is written before the service starts; this only covers a slow fs/write. */
 const INCIDENT_WAIT_MS = 30_000;
+/**
+ * The service manager starts `glass.js serve` again after the glass exits (MEASURED on bgx-glass-d-920002). That
+ * process finds its incident over and does nothing, holding nothing; it sleeps before exiting so that a manager which
+ * restarts at once cannot spin it (a sleeping service does not keep a Sprite awake: spike-fleet, cold with services up).
+ */
+const RESTART_IDLE_MS = 30_000;
 const EXPIRY_TICK_MAX_MS = 1_000;
 const AT_MOST_MS = 86_400_000;
 
@@ -101,7 +112,8 @@ export async function startGlass(opts: GlassOptions = {}): Promise<GlassHandle> 
   process.env.AGENT_HOME ??= join(shm, "agent"); // the ledger is family-adjacent: RAM too (I-16)
   const now = opts.now ?? (() => new Date());
   const pollMs = opts.pollMs ?? DEFAULT_POLL_MS;
-  const hold = (opts.hold ?? spriteHold)();
+  /** Taken only once the glass has a valid incident to serve (V2P2-07, V2P2S-08: a restart holds nothing). */
+  let hold: Hold | null = null;
   const abort = new AbortController();
   const state = {
     phase: "booting" as GlassPhase,
@@ -146,7 +158,7 @@ export async function startGlass(opts: GlassOptions = {}): Promise<GlassHandle> 
     if (finalStatus) await outbox?.flush();
     await outbox?.close(); // nothing reaches out/ after this, even from a step still in flight
     if (wipe) await wipeShm(shm);
-    await hold.release().catch((err: unknown) => console.error(`glass: releasing the hold: ${(err as Error).message}`));
+    await hold?.release().catch((err: unknown) => console.error(`glass: releasing the hold: ${(err as Error).message}`));
     markDone();
   };
   const fail = async (code: GlassError, detail?: string) => {
@@ -164,7 +176,15 @@ export async function startGlass(opts: GlassOptions = {}): Promise<GlassHandle> 
   };
 
   const run = async (): Promise<void> => {
-    const read = await readIncident(join(shm, "in", "incident.json"), { waitMs: INCIDENT_WAIT_MS, pollMs, stopped: () => abort.signal.aborted });
+    const over = await endedPhase(nodeFs(), shm);
+    if (over) {
+      // An earlier process of this glass already ended its incident: no hold, no binder, nothing written.
+      state.phase = over;
+      console.error(`glass: this glass's incident is already ${over}; nothing to do`);
+      await Bun.sleep(opts.restartIdleMs ?? RESTART_IDLE_MS);
+      return end(false, false);
+    }
+    const read = await readIncident(join(shm, "in", "incident.json"), { waitMs: opts.incidentWaitMs ?? INCIDENT_WAIT_MS, pollMs, stopped: () => abort.signal.aborted });
     if (!read?.id) {
       console.error(`glass: no usable incident.json in ${join(shm, "in")}${read ? `: ${read.issues.slice(0, 3).join("; ")}` : ""}`);
       return end(false, false);
@@ -174,6 +194,7 @@ export async function startGlass(opts: GlassOptions = {}): Promise<GlassHandle> 
     if (!incident) return fail("incident_invalid", read.issues.slice(0, 3).join("; "));
     const bundleIssue = opts.bundlePath ? await bundleMismatch(opts.bundlePath, incident.bundle_sha256) : null;
     if (bundleIssue) return fail("incident_invalid", bundleIssue);
+    hold = (opts.hold ?? spriteHold)(); // from here to the end of the incident
     if (incident.shelf.backend !== "off") state.modelId = incident.shelf.model_id;
     shelf = (opts.shelf ?? createShelf)({
       backend: incident.shelf.backend,
