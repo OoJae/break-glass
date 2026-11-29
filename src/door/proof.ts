@@ -71,12 +71,13 @@ function judgeGatewayList(r: ExecResult): Judged {
   return { observed: listed, ok: providers.every((p) => p === "box") };
 }
 
-/** W2's `glass.js proof box-delete` prints one JSON line: {status, refused, simulated?}. */
+/** W2's `glass.js proof box-delete` prints one JSON line: {refused, status, simulated?}, or {refused: null, error} if it could not try. */
 function judgeBoxDelete(r: ExecResult): Judged {
   const last = r.stdout.trim().split("\n").pop() ?? "";
   try {
-    const j = JSON.parse(last) as { status?: unknown; refused?: unknown; simulated?: unknown };
-    const refused = j.refused === true;
+    const j = JSON.parse(last) as { status?: unknown; refused?: unknown; simulated?: unknown; error?: unknown };
+    if (typeof j.refused !== "boolean") return { observed: `not tried: ${typeof j.error === "string" ? j.error : "no result"}`, ok: false };
+    const refused = j.refused;
     const simulated = j.simulated === true ? " · simulated (fake Box)" : "";
     return { observed: `{"refused":${refused}} status ${String(j.status ?? "?")}${simulated}`, ok: refused };
   } catch {

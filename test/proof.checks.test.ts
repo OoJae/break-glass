@@ -101,6 +101,12 @@ describe("runProof on the glass and the desk", () => {
     }
   });
 
+  test("box_delete_refused: a delete the glass could not try is 'not tried', never a refusal or a success", async () => {
+    const fleet = fakeFleet({ exec: () => execOk('{"refused":null,"status":null,"error":"no_er_sheet"}\n', 2) });
+    const r = await runProof(fleet, { incident_id: "950001", sprite: GLASS, check: "box_delete_refused", boxConnection: null, doorIsSprite: false });
+    expect(r).toMatchObject({ ok: false, observed: "not tried: no_er_sheet", rc: 2 });
+  });
+
   test("gateway_list: an empty list passes, a curl error does not", async () => {
     const curlFailed = fakeFleet({ exec: () => ({ stdout: "", stderr: "curl: (28) Connection timed out after 5001 milliseconds\n", exitCode: 0, ms: 5001 }) });
     const r = await runProof(curlFailed, { incident_id: "950001", sprite: GLASS, check: "gateway_list", boxConnection: null, doorIsSprite: false });
