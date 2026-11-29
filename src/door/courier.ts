@@ -14,13 +14,28 @@
  *               (roster rules, pages, UI). desk_out decisions are split one by one with splitDecisions(): each bad
  *               decision is dropped and logged on its own, and the rest are forwarded.
  * Gaps get reject rows too. Cursors are kept in ops.db after each item, so a restarted door resumes where it stopped.
- * One item that fails in its handler is reported (onError and a banner) and the rest of the poll goes on.
+ * One item that fails in its handler is reported (onError and a banner) and the rest of the poll goes on. A poll whose
+ * read fails drops its reader, so the next poll reads again from the ops.db cursor and nothing read before the
+ * failure is lost.
  * The door's own writes (desk_in, glass_in) get pass rows as well; their sha256 is of the body, since the outbox
  * builds the file. The question is the exception: free family text leaves no row and no hash (I-8).
  *
  * desk_in writes go through one queue, in order. A write that fails stays at the head and is retried on the next poll,
  * so a desk that is briefly unreachable loses nothing. With no desk (no lease, or none configured) nothing is queued:
- * the door works without one and says so once.
+ * the door works without one and says so once. writeDesk() returns once the record is queued: nothing the door does
+ * for a glass or a person waits on a desk write (MEASURED live: a 13.4 s rename into hg-dev held the glass's roster).
+ *
+ * glass_in writes go through one lane per glass, one write at a time (each is a write and a rename on the glass).
+ *   fake_edit, question, shelf_ready  go before any timeline event still waiting, so a plan edit never waits behind
+ *                                     the timeline (MEASURED live: 24.6 s behind it, docs/facts/w7-beats.md). The glass
+ *                                     names Box files by event n, so these may pass events.
+ *   event, resolve                    in the order they were queued. The glass writes its postmortem from the events it
+ *                                     read before in/resolve and then reads nothing more, so the resolve goes last:
+ *                                     after it the lane takes no event (dropped: the glass would never read it) and no
+ *                                     other record (refused).
+ * A lane whose outbox could not open (its first list of the glass's in/ failed) opens it again, in a new epoch, for
+ * the next record. Records still waiting when the glass goes are not written: events quietly (one log line), the
+ * others are refused, so their callers know.
  */
 import { createHash } from "node:crypto";
 import { ledger } from "../core/ledger.ts";
@@ -70,6 +85,8 @@ export interface CourierHandlers {
   onGlass(incident: IncidentRow, env: AnyEnvelope<"glass_out">): Promise<void>;
   /** A desk_out envelope that passed. For decisions, `decisions` holds only the ones that passed splitDecisions. */
   onDesk(env: AnyEnvelope<"desk_out">, incident: IncidentRow | null, decisions: DecisionRecord[]): Promise<void>;
+  /** After each poll of an incident's glass, read or not (the runtime checks the first-status deadline there). */
+  onPolled?(incident: IncidentRow): void;
 }
 
 export interface CourierDeps {
@@ -96,17 +113,30 @@ export interface Courier {
   /** One pass over the desk outbox (after retrying any queued desk_in writes). */
   pollDesk(): Promise<void>;
   /**
-   * Queue a desk_in envelope and write the queue in order (desk polling then stays on for DESK_AFTER_WRITE_MS).
-   * Never throws: a failed write is retried on the next poll; with no desk the record is not sent (logged once).
+   * Queue a desk_in envelope and start writing the queue in order (desk polling then stays on for DESK_AFTER_WRITE_MS).
+   * Resolves once queued, never waiting on the desk. Never throws: a failed write is retried on the next poll; with no
+   * desk the record is not sent (logged once).
    */
   writeDesk<K extends KindOf<"desk_in">>(kind: K, incidentId: string | null, body: BodiesByDirection["desk_in"][K]): Promise<void>;
+  /** Resolves when the desk writes started so far are done (written, or kept for the next poll). */
+  deskIdle(): Promise<void>;
   /** desk_in records waiting for the desk. */
   deskBacklog(): number;
-  /** The incident's glass is up: open its glass_in outbox (it continues after the highest seq already there). */
+  /**
+   * The incident's glass is up: open its glass_in outbox in a new epoch (its files sort after any earlier door's, so a
+   * restarted door attaches again).
+   */
   attachGlass(incidentId: string, sprite: string): void;
-  /** The glass is gone: later glass_in writes are refused. */
+  /**
+   * The glass is gone: later glass_in writes are refused. Records still waiting are not written (logged once): waiting
+   * events resolve, the others reject.
+   */
   detachGlass(incidentId: string): void;
   glassAttached(incidentId: string): boolean;
+  /**
+   * Queue a glass_in record (see the lanes in the header); resolves once it is written. After a resolve, an event
+   * resolves without being written and any other record but another resolve rejects.
+   */
   writeGlass<K extends KindOf<"glass_in">>(incidentId: string, kind: K, body: BodiesByDirection["glass_in"][K]): Promise<void>;
   deskPolling(): boolean;
   /**
@@ -122,13 +152,31 @@ function domainsOf(families: readonly (FamilyConfig | null)[]): Partial<Record<D
   return { role: new Set(fams.flatMap((f) => f.roster.map((m) => m.role))), place: new Set(fams.flatMap((f) => f.places.map((p) => p.id))) };
 }
 
+interface GlassJob {
+  kind: KindOf<"glass_in">;
+  body: unknown;
+  done(err?: unknown): void;
+}
+/** One glass's glass_in writes, one at a time (see the header). */
+interface GlassLane {
+  sprite: string;
+  outbox: Promise<Outbox<"glass_in">>;
+  /** fake_edit, question, shelf_ready: written before any waiting event. */
+  first: GlassJob[];
+  /** Timeline events and the resolve, in order. */
+  inOrder: GlassJob[];
+  draining: boolean;
+  /** A resolve is queued: the glass reads nothing after it. */
+  resolving: boolean;
+}
+
 export function createCourier(deps: CourierDeps): Courier {
   const { ops } = deps;
   const now = deps.now ?? (() => new Date());
   const nowMs = deps.nowMs ?? (() => now().getTime());
   const deskRoot = deps.deskRoot ?? PATHS.desk.root;
   const glassInboxes = new Map<string, Inbox<"glass_out">>();
-  const glassOutboxes = new Map<string, Promise<Outbox<"glass_in">>>();
+  const glassLanes = new Map<string, GlassLane>();
   let deskInbox: Inbox<"desk_out"> | null = null;
   let deskOutbox: Promise<Outbox<"desk_in">> | null = null;
   let lastDeskWriteMs = Number.NEGATIVE_INFINITY;
@@ -259,6 +307,36 @@ export function createCourier(deps: CourierDeps): Courier {
 
   const deskOn = () => deps.deskFs !== null && (deps.deskActive?.() ?? true);
 
+  /** A glass_in outbox (it lists the glass's in/ first); a failure surfaces on the next write. */
+  function openGlassOutbox(sprite: string): Promise<Outbox<"glass_in">> {
+    const outbox = createOutbox({ fs: deps.glassFs(sprite), dir: PATHS.glass.in, direction: "glass_in", now });
+    outbox.catch(() => undefined);
+    return outbox;
+  }
+
+  async function writeGlassJob(incidentId: string, lane: GlassLane, job: GlassJob): Promise<void> {
+    // An outbox that could not open is opened again for this record, in a new epoch (it sorts after the old one).
+    const outbox = await lane.outbox.catch(() => (lane.outbox = openGlassOutbox(lane.sprite)));
+    const w = await outbox.write(job.kind, incidentId, job.body as never);
+    // The question is free family text: it is written to the glass's RAM and leaves no trace on the door (I-8).
+    if (job.kind !== "question") record("glass_in", { kind: job.kind, seq: w.seq, bytes: w.bytes, sha256: bodySha(job.body), body: job.body }, "pass", [], ops.incident(incidentId));
+  }
+
+  /** Write a lane's records one at a time until it is empty or detached. */
+  async function drainGlass(incidentId: string, lane: GlassLane): Promise<void> {
+    if (lane.draining) return;
+    lane.draining = true;
+    try {
+      while (glassLanes.get(incidentId) === lane) {
+        const job = lane.first.shift() ?? lane.inOrder.shift();
+        if (!job) return;
+        await writeGlassJob(incidentId, lane, job).then(() => job.done(), (err: unknown) => job.done(err ?? new Error("glass_in write failed")));
+      }
+    } finally {
+      lane.draining = false;
+    }
+  }
+
   /**
    * Write the queue in order. A failed write stops the flush and stays at the head for the next poll (the desk was
    * unreachable); a record the airlock refuses (AirlockWriteError: it fails its schema or size) can never pass, so it
@@ -291,20 +369,31 @@ export function createCourier(deps: CourierDeps): Courier {
         inbox = createInbox({ fs: deps.glassFs(incident.glass), dir: PATHS.glass.out, direction: "glass_out", cursor: ops.cursor(key) ?? undefined, nowMs });
         glassInboxes.set(incident.glass, inbox);
       }
-      const { items, gaps } = await inbox.poll();
-      recordGaps("glass_out", gaps, incident);
-      await handleEach(items, key, (item) => onGlassItem(incident, item), incident);
-      ops.setCursor(key, inbox.cursor());
+      try {
+        const { items, gaps } = await inbox.poll().catch((err: unknown) => {
+          // The reader's cursor may have moved past files it read before the failure: read again from ops.db's.
+          glassInboxes.delete(incident.glass!);
+          throw err;
+        });
+        recordGaps("glass_out", gaps, incident);
+        await handleEach(items, key, (item) => onGlassItem(incident, item), incident);
+        ops.setCursor(key, inbox.cursor());
+      } finally {
+        deps.handlers.onPolled?.(incident);
+      }
     },
 
     async pollDesk() {
       if (!deps.deskFs || !deskOn()) return;
       if (deskQueue.length) await flushDesk();
-      deskInbox ??= createInbox({ fs: deps.deskFs, dir: `${deskRoot}/out`, direction: "desk_out", cursor: ops.cursor("desk") ?? undefined, nowMs });
-      const { items, gaps } = await deskInbox.poll();
+      const inbox = (deskInbox ??= createInbox({ fs: deps.deskFs, dir: `${deskRoot}/out`, direction: "desk_out", cursor: ops.cursor("desk") ?? undefined, nowMs }));
+      const { items, gaps } = await inbox.poll().catch((err: unknown) => {
+        deskInbox = null; // as for a glass: read again from ops.db's cursor
+        throw err;
+      });
       recordGaps("desk_out", gaps, null);
       await handleEach(items, "desk", onDeskItem, null);
-      ops.setCursor("desk", deskInbox.cursor());
+      ops.setCursor("desk", inbox.cursor());
     },
 
     async writeDesk(kind, incidentId, body) {
@@ -315,29 +404,38 @@ export function createCourier(deps: CourierDeps): Courier {
       }
       deskQueue.push({ kind, incidentId, body } as DeskWrite);
       lastDeskWriteMs = nowMs();
-      await flushDesk();
+      void flushDesk();
     },
+
+    deskIdle: () => deskChain,
 
     deskBacklog: () => deskQueue.length,
 
     attachGlass(incidentId, sprite) {
-      const outbox = createOutbox({ fs: deps.glassFs(sprite), dir: PATHS.glass.in, direction: "glass_in", now });
-      outbox.catch(() => undefined); // a failure surfaces on the first writeGlass
-      glassOutboxes.set(incidentId, outbox);
+      glassLanes.set(incidentId, { sprite, outbox: openGlassOutbox(sprite), first: [], inOrder: [], draining: false, resolving: false });
     },
 
     detachGlass(incidentId) {
-      glassOutboxes.delete(incidentId);
+      const lane = glassLanes.get(incidentId);
+      if (!lane) return;
+      glassLanes.delete(incidentId);
+      const waiting = [...lane.first.splice(0), ...lane.inOrder.splice(0)];
+      if (waiting.length) deps.onError?.(`glass_in ${incidentId}`, new Error(`${waiting.length} record(s) not written: the glass is gone`));
+      for (const job of waiting) job.done(job.kind === "event" ? undefined : new Error(`${job.kind} not written: the glass of ${incidentId} is gone`));
     },
 
-    glassAttached: (incidentId) => glassOutboxes.has(incidentId),
+    glassAttached: (incidentId) => glassLanes.has(incidentId),
 
     async writeGlass(incidentId, kind, body) {
-      const outbox = glassOutboxes.get(incidentId);
-      if (!outbox) throw new Error(`incident ${incidentId} has no glass outbox`);
-      const w = await (await outbox).write(kind, incidentId, body);
-      // The question is free family text: it is written to the glass's RAM and leaves no trace on the door (I-8).
-      if (kind !== "question") record("glass_in", { kind, seq: w.seq, bytes: w.bytes, sha256: bodySha(body), body }, "pass", [], ops.incident(incidentId));
+      const lane = glassLanes.get(incidentId);
+      if (!lane) throw new Error(`incident ${incidentId} has no glass outbox`);
+      if (lane.resolving && kind === "event") return; // the glass reads nothing after its resolve
+      if (lane.resolving && kind !== "resolve") throw new Error(`${kind} not written: the glass of ${incidentId} is resolving`);
+      if (kind === "resolve") lane.resolving = true;
+      await new Promise<void>((resolve, reject) => {
+        (kind === "event" || kind === "resolve" ? lane.inOrder : lane.first).push({ kind, body, done: (err) => (err === undefined ? resolve() : reject(err)) });
+        void drainGlass(incidentId, lane);
+      });
     },
 
     deskPolling() {

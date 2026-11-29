@@ -1,9 +1,11 @@
 /**
  * The resolve flow (BUILD_SPEC §6 steps 15–16).
  *
- *   resolving       a person's resolve or abort: timeline resolve_requested, glass_in.resolve, then wait for the
- *                   glass's postmortem_ready (at most POSTMORTEM_WAIT_MS). A preempted incident's glass only has to go,
- *                   and a glass at its max age has expired itself (I-31) or been reaped, so neither waits.
+ *   resolving       a person's resolve or abort: timeline resolve_requested, glass_in.resolve (after every event
+ *                   queued before it; tried RESOLVE_WRITE_ATTEMPTS times), then wait for the glass's postmortem_ready
+ *                   (at most POSTMORTEM_WAIT_MS, and not at all if in/resolve could not be written). A preempted
+ *                   incident's glass only has to go, and a glass at its max age has expired itself (I-31) or been
+ *                   reaped, so neither waits.
  *   lessons         desk_in.ops_lessons from the door's own log (lessons.ts); the desk answers lessons_stored later.
  *   cost            the fixed cpu_stat command before the delete: usage_usec × $0.0385 per CPU-hour, an estimate
  *                   (/v1/usage reads 0 tonight and 404 after a delete, D15).
@@ -38,6 +40,8 @@ import type { IncidentRow, Ops } from "./opslog.ts";
 import type { PageSender } from "./roster.ts";
 
 export const POSTMORTEM_WAIT_MS = 60_000;
+/** in/resolve is sent at most this often: a write lost to a stall must not cost the postmortem. */
+export const RESOLVE_WRITE_ATTEMPTS = 2;
 /** $ per CPU-hour (BUILD_SPEC §6 step 16). */
 export const CPU_USD_PER_HOUR = 0.0385;
 
@@ -104,6 +108,20 @@ export async function deleteGlass(incident: IncidentRow, deps: Pick<ResolveDeps,
   return { confirmed404, cpu, cost };
 }
 
+/** in/resolve, up to RESOLVE_WRITE_ATTEMPTS times; false when no attempt was written (then no postmortem can come). */
+async function sendResolve(courier: Courier, id: string, body: ResolveBody): Promise<boolean> {
+  for (let attempt = 1; attempt <= RESOLVE_WRITE_ATTEMPTS; attempt++) {
+    try {
+      await courier.writeGlass(id, "resolve", body);
+      return true;
+    } catch (err) {
+      console.error(`door: in/resolve of ${id}, attempt ${attempt} of ${RESOLVE_WRITE_ATTEMPTS}: ${(err as Error).message}`);
+      if (!courier.glassAttached(id)) return false;
+    }
+  }
+  return false;
+}
+
 export async function resolveIncident(incident: IncidentRow, reason: ResolveBody["reason"], by: ResolveBody["by"], deps: ResolveDeps): Promise<ResolveResult> {
   const id = incident.incident_id;
   const audience = audienceFor(incident.mode, id);
@@ -112,8 +130,7 @@ export async function resolveIncident(incident: IncidentRow, reason: ResolveBody
   let postmortem = false;
   const asked = reason === "resolved" || reason === "aborted";
   if (asked) deps.timeline(resolving, "resolve_requested");
-  if (resolving.glass && asked && deps.courier.glassAttached(id)) {
-    await deps.courier.writeGlass(id, "resolve", { by, reason }).catch(() => undefined);
+  if (resolving.glass && asked && deps.courier.glassAttached(id) && (await sendResolve(deps.courier, id, { by, reason }))) {
     postmortem = await deps.postmortem(id, POSTMORTEM_WAIT_MS);
   }
   if (reason !== "preempted") await deps.courier.writeDesk("ops_lessons", id, { lessons: deps.lessons(resolving) });

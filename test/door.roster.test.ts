@@ -107,6 +107,7 @@ describe("plan_edit", () => {
     await out.write("roster", s.row.incident_id, planEdit(["child_a", "child_b", "spouse"]));
     await courier.pollGlass(s.live());
     expect(s.sent.map((p) => [p.to, p.template])).toEqual([["child_a", "on_call_changed"]]);
+    await courier.deskIdle();
     const { items } = await createInbox({ fs: deskFs, dir: PATHS.desk.in, direction: "desk_in" }).poll();
     expect(items.map((i) => i.kind)).toEqual(["roster"]);
   });

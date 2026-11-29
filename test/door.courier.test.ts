@@ -91,15 +91,16 @@ function autoNotify(id: string, n: number): DecisionRecord {
   };
 }
 
-function setup(mode: IncidentMode = "demo", o: { deskFs?: SpriteFs | null; onGlass?: CourierHandlers["onGlass"] } = {}) {
+function setup(mode: IncidentMode = "demo", o: { deskFs?: SpriteFs | null; onGlass?: CourierHandlers["onGlass"]; wrapGlass?: (fs: SpriteFs) => SpriteFs } = {}) {
   const ops = openOps(join(mkdtempSync(join(tmpdir(), "bg-courier-")), "ops.db"));
   const glassFs = memFs(() => T0);
+  const doorGlassFs = o.wrapGlass ? o.wrapGlass(glassFs) : glassFs;
   const deskFs = o.deskFs === undefined ? memFs(() => T0) : o.deskFs;
   const family = mode === "demo" ? demoFamily() : testFamily();
   const row = openIncident(ops, { mode, familyId: family.family_id, situation: "er_visit", kind: "dev", now: T0 });
   const glass = `bgx-glass-${mode === "demo" ? "d" : "r"}-${row.incident_id}`;
   for (const s of ["paging", "birthing", "live"] as const) transition(ops, row.incident_id, s, { glass });
-  const seen = { glass: [] as AnyEnvelope<"glass_out">[], desk: [] as Array<{ kind: string; decisions: string[] }> };
+  const seen = { glass: [] as AnyEnvelope<"glass_out">[], desk: [] as Array<{ kind: string; decisions: string[] }>, polled: [] as string[] };
   const events: Array<{ type: string; payload: Record<string, unknown>; audience: UiAudience }> = [];
   const handlers: CourierHandlers = {
     async onGlass(i, env) {
@@ -109,6 +110,7 @@ function setup(mode: IncidentMode = "demo", o: { deskFs?: SpriteFs | null; onGla
     async onDesk(env, _i, decisions) {
       seen.desk.push({ kind: env.kind, decisions: decisions.map((d) => d.decision_id) });
     },
+    onPolled: (i) => void seen.polled.push(i.incident_id),
   };
   let nowMs = T0.getTime();
   const errors: string[] = [];
@@ -117,7 +119,7 @@ function setup(mode: IncidentMode = "demo", o: { deskFs?: SpriteFs | null; onGla
     onError: (where, err) => void errors.push(`${where}: ${(err as Error).message}`),
     families: { real: testFamily(), demo: demoFamily() },
     link: "off",
-    glassFs: () => glassFs,
+    glassFs: () => doorGlassFs,
     deskFs,
     emit: (type, payload, audience = "public") => void events.push({ type, payload, audience }),
     handlers,
@@ -126,8 +128,15 @@ function setup(mode: IncidentMode = "demo", o: { deskFs?: SpriteFs | null; onGla
   });
   const live = () => ops.incident(row.incident_id) as IncidentRow;
   const glassOut = () => createOutbox({ fs: glassFs, dir: OUT, direction: "glass_out", epoch: newEpoch(T0.getTime(), () => 0.1), now: () => new Date(nowMs) });
-  return { ops, row, live, courier, glassFs, deskFs: deskFs ?? memFs(() => T0), seen, events, errors, glassOut, tick: (ms: number) => (nowMs += ms), setNow: (ms: number) => (nowMs = ms) };
+  const glassIn = async () =>
+    (await createInbox({ fs: glassFs, dir: PATHS.glass.in, direction: "glass_in" }).poll()).items.map((i) => {
+      const env = i.result.ok ? (i.result.value as { kind: string; body: { n?: number } }) : null;
+      return env?.kind === "event" ? `event#${env.body.n}` : (env?.kind ?? "bad");
+    });
+  return { ops, row, live, courier, glassFs, deskFs: deskFs ?? memFs(() => T0), seen, events, errors, glassOut, glassIn, tick: (ms: number) => (nowMs += ms), setNow: (ms: number) => (nowMs = ms) };
 }
+
+const event = (n: number): BodiesByDirection["glass_in"]["event"] => ({ n, type: n === 1 ? "glass_born" : "egress_locked", at: T0.toISOString() });
 
 const verdicts = (events: Array<{ type: string; payload: Record<string, unknown> }>) =>
   events.filter((e) => e.type === "airlock").map((e) => {
@@ -144,6 +153,7 @@ describe("glass_out", () => {
     await s.courier.pollGlass(s.live());
     expect(s.seen.glass.map((e) => e.kind)).toEqual(["status", "needs"]);
     expect(s.ops.needs(s.row.incident_id)).toEqual(needs);
+    await s.courier.deskIdle();
     const { items } = await createInbox({ fs: s.deskFs, dir: PATHS.desk.in, direction: "desk_in" }).poll();
     expect(items.map((i) => [i.kind, i.result.ok, i.result.ok ? i.result.value.body : null])).toEqual([["needs", true, needs]]);
     expect(verdicts(s.events)).toEqual(["status:pass", "needs:pass", "needs:pass"]);
@@ -219,6 +229,7 @@ describe("glass_out", () => {
     const s = setup("demo", { deskFs: flaky });
     await s.courier.writeDesk("needs", s.row.incident_id, needs);
     await s.courier.writeDesk("roster", s.row.incident_id, roster(["child_a", "child_b"]));
+    await s.courier.deskIdle();
     expect(s.courier.deskBacklog()).toBe(2);
     down = false;
     await s.courier.pollDesk();
@@ -246,6 +257,7 @@ describe("glass_out", () => {
     const s = setup();
     await s.courier.writeDesk("verdict", s.row.incident_id, { decision_id: "not-a-decision-id", step: "pet_care", verdict: "yes", by: null, latency_s: 3 });
     await s.courier.writeDesk("roster", s.row.incident_id, roster(["child_a", "child_b"]));
+    await s.courier.deskIdle();
     expect(s.courier.deskBacklog()).toBe(0);
     const { items } = await createInbox({ fs: s.deskFs, dir: PATHS.desk.in, direction: "desk_in" }).poll();
     expect(items.map((i) => i.kind)).toEqual(["roster"]);
@@ -296,6 +308,103 @@ describe("glass_out", () => {
   });
 });
 
+describe("glass_in lanes and desk writes", () => {
+  test("V2R-01: a plan edit passes waiting events; events and the resolve keep their order; after the resolve nothing else is written", async () => {
+    const s = setup();
+    const id = s.row.incident_id;
+    s.courier.attachGlass(id, `bgx-glass-d-${id}`);
+    const writes = [1, 2, 3].map((n) => s.courier.writeGlass(id, "event", event(n)));
+    const edit = s.courier.writeGlass(id, "fake_edit", { edit_id: "ada_first_tonight" });
+    const resolve = s.courier.writeGlass(id, "resolve", { by: "child_b", reason: "resolved" });
+    const late = s.courier.writeGlass(id, "event", event(4));
+    const question = s.courier.writeGlass(id, "question", { q_id: "q01", text: "Is the dog fed?", asked_by: "child_b" });
+    await expect(question).rejects.toThrow(/resolving/);
+    await Promise.all([...writes, edit, resolve, late]);
+    // Event 1 was already being written; the edit goes next, the events keep their order and the resolve is last.
+    expect(await s.glassIn()).toEqual(["event#1", "fake_edit", "event#2", "event#3", "resolve"]);
+    // A resolve that has to be sent again (its first write was lost) still goes.
+    await s.courier.writeGlass(id, "resolve", { by: "child_b", reason: "resolved" });
+    expect((await s.glassIn()).slice(-2)).toEqual(["resolve", "resolve"]);
+  });
+
+  test("V2R-03: an outbox that could not open (its list of in/ failed) opens again; only a record written while it was down fails", async () => {
+    let failures = 2;
+    const s = setup("demo", {
+      wrapGlass: (fs) => ({
+        ...fs,
+        list: async (dir) => {
+          if (dir === PATHS.glass.in && failures > 0) {
+            failures--;
+            throw new Error("GET /v1/sprites/x/fs/list: no answer within 5000 ms");
+          }
+          return fs.list(dir);
+        },
+      }),
+    });
+    const id = s.row.incident_id;
+    s.courier.attachGlass(id, `bgx-glass-d-${id}`);
+    await expect(s.courier.writeGlass(id, "event", event(1))).rejects.toThrow(/no answer/);
+    await s.courier.writeGlass(id, "event", event(2));
+    await s.courier.writeGlass(id, "fake_edit", { edit_id: "ada_first_tonight" });
+    await s.courier.writeGlass(id, "resolve", { by: null, reason: "resolved" });
+    expect(await s.glassIn()).toEqual(["event#2", "fake_edit", "resolve"]);
+  });
+
+  test("V2R-08: when the glass goes, waiting events are dropped quietly and waiting control records are refused", async () => {
+    const s = setup();
+    const id = s.row.incident_id;
+    s.courier.attachGlass(id, `bgx-glass-d-${id}`);
+    const first = s.courier.writeGlass(id, "event", event(1));
+    const waitingEvent = s.courier.writeGlass(id, "event", event(2));
+    const waitingEdit = s.courier.writeGlass(id, "fake_edit", { edit_id: "ada_first_tonight" }).then(() => "written", (err: unknown) => (err as Error).message);
+    s.courier.detachGlass(id);
+    await expect(waitingEvent).resolves.toBeUndefined();
+    expect(await waitingEdit).toBe(`fake_edit not written: the glass of ${id} is gone`);
+    await first;
+    expect(s.errors).toContain(`glass_in ${id}: 2 record(s) not written: the glass is gone`);
+    expect(s.courier.glassAttached(id)).toBe(false);
+    await expect(s.courier.writeGlass(id, "event", event(3))).rejects.toThrow(/no glass outbox/);
+    expect(await s.glassIn()).toEqual(["event#1"]);
+  });
+
+  test("a glass item never waits on a desk write: a stalled desk rename leaves the glass's needs and roster handled", async () => {
+    const desk = memFs(() => T0);
+    let release = () => undefined as void;
+    const stalled = new Promise<void>((r) => (release = r));
+    const s = setup("demo", { deskFs: { ...desk, where: "stalled-desk", rename: async (a, b) => (await stalled, desk.rename(a, b)) } });
+    const out = await s.glassOut();
+    await out.write("needs", s.row.incident_id, needs);
+    s.tick(2_100);
+    await out.write("roster", s.row.incident_id, roster(["child_a", "child_b", "spouse"]));
+    const polled = await Promise.race([s.courier.pollGlass(s.live()).then(() => "polled"), Bun.sleep(1_000).then(() => "stuck behind the desk")]);
+    expect(polled).toBe("polled");
+    expect(s.seen.glass.map((e) => e.kind)).toEqual(["needs", "roster"]);
+    expect(s.courier.deskBacklog()).toBe(1);
+    release();
+    await s.courier.deskIdle();
+    expect(s.courier.deskBacklog()).toBe(0);
+    const { items } = await createInbox({ fs: desk, dir: PATHS.desk.in, direction: "desk_in" }).poll();
+    expect(items.map((i) => i.kind)).toEqual(["needs"]);
+  });
+
+  test("V2S-02: a read that fails mid-poll loses nothing: the next poll reads again from the ops.db cursor", async () => {
+    let failRead = 0;
+    const s = setup("demo", { wrapGlass: (fs) => ({ ...fs, read: async (p) => (failRead > 0 && p.includes("-000002-") ? (failRead--, Promise.reject(new Error("GET fs/read: no answer within 5000 ms"))) : fs.read(p)) }) });
+    const out = await s.glassOut();
+    await out.write("status", s.row.incident_id, status());
+    s.tick(2_100);
+    await out.write("needs", s.row.incident_id, needs);
+    failRead = 1;
+    await expect(s.courier.pollGlass(s.live())).rejects.toThrow(/no answer/);
+    expect(s.seen.glass).toEqual([]);
+    await s.courier.pollGlass(s.live());
+    expect(s.seen.glass.map((e) => e.kind)).toEqual(["status", "needs"]);
+    expect(s.ops.cursor(`glass:${s.row.incident_id}`)).toMatchObject({ seq: 2 });
+    // Both polls told the runtime (its first-status deadline is checked there), the failed one too.
+    expect(s.seen.polled).toEqual([s.row.incident_id, s.row.incident_id]);
+  });
+});
+
 describe("desk_out decisions", () => {
   test("splitDecisions drops only the bad decision (a recipient outside the family), and an AUTO outside allow_auto ∩ needs", async () => {
     const s = setup();
@@ -330,6 +439,7 @@ describe("desk_out decisions", () => {
     expect(s.courier.deskPolling()).toBe(false);
     await s.courier.writeDesk("labels", null, { deck_id: "deck-01", by: "child_a", labels: [{ item_id: "i-01-001", label: "yes" }] });
     expect(s.courier.deskPolling()).toBe(true);
+    await s.courier.deskIdle();
     s.tick(DESK_AFTER_WRITE_MS + 1);
     expect(s.courier.deskPolling()).toBe(false);
   });
