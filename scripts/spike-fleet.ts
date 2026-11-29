@@ -481,14 +481,17 @@ async function shelf() {
     const t0 = performance.now();
     const per = await mapLimit(files, par, async (f, i) => {
       const path = `${dest}/c.${String(i).padStart(3, "0")}`;
-      let r = await api("PUT", `/v1/sprites/${name}/fs/write?path=${encodeURIComponent(path)}&workingDir=${HOME}&mkdir=true`, { file: f, timeoutS: 900 });
-      let retries = 0;
-      while (r.status !== 200 && retries < 3) {
-        retries++;
-        r = await api("PUT", `/v1/sprites/${name}/fs/write?path=${encodeURIComponent(path)}&workingDir=${HOME}&mkdir=true`, { file: f, timeoutS: 900 });
+      const put = () =>
+        api("PUT", `/v1/sprites/${name}/fs/write?path=${encodeURIComponent(path)}&workingDir=${HOME}&mkdir=true`, { file: f, timeoutS: 900 });
+      let r = await put();
+      const failed: Array<{ status: number; curlExit: number; s: number; body: string }> = [];
+      while (r.status !== 200 && failed.length < 3) {
+        failed.push({ status: r.status, curlExit: r.curl.exit, s: r.curl.total / 1000, body: (r.text || r.err).slice(0, 160) });
+        process.stdout.write(`  p${par} chunk ${i} attempt failed: http=${r.status} curl_exit=${r.curl.exit} after ${(r.curl.total / 1000).toFixed(1)}s ${(r.text || r.err).slice(0, 120)}\n`);
+        r = await put();
       }
       process.stdout.write(`  p${par} chunk ${i} ${r.status} ${(r.curl.total / 1000).toFixed(1)}s ${(r.curl.speedUp / 1e6).toFixed(2)}MB/s\n`);
-      return { i, status: r.status, wallMs: r.wallMs, totalMs: r.curl.total, speedUp: r.curl.speedUp, retries };
+      return { i, status: r.status, wallMs: r.wallMs, totalMs: r.curl.total, speedUp: r.curl.speedUp, retries: failed.length, failed };
     });
     const ms = performance.now() - t0;
     const v = await exec(name, ["bash", "-c", `cat ${dest}/c.* | sha256sum | cut -c1-64; du -sb ${dest} | cut -f1`], 120);
@@ -502,6 +505,7 @@ async function shelf() {
       remoteBytes: Number(remoteBytes),
       failedChunks: per.filter((p) => p.status !== 200).length,
       retries: per.reduce((n, p) => n + p.retries, 0),
+      failedAttempts: per.flatMap((p) => p.failed.map((x) => ({ chunk: p.i, ...x }))),
       perChunkS: summ(per.map((p) => p.totalMs / 1000)),
       perChunkMBps: summ(per.map((p) => p.speedUp / 1e6)),
     };
