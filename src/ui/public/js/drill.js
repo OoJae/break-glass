@@ -14,6 +14,8 @@ import { panelNodes } from "./view.js";
 const HELLO_WAIT_MS = 3000;
 /** A proof whose result has not arrived by then frees its button. */
 const PROOF_WAIT_MS = 30_000;
+/** A stream the door refused is tried again this much later (it says retry_after_s 30). */
+const REOPEN_MS = 30_000;
 
 const state = createState();
 const busy = new Set();
@@ -139,32 +141,42 @@ async function loadDoor() {
   ui.metrics = metrics.ok ? metrics.body : null;
 }
 
-/** Follow /events; events that arrive before the snapshot is loaded are applied after it. */
+/**
+ * Follow /events; events that arrive before the snapshot is loaded are applied after it. EventSource gives up on a
+ * stream the door refused (429 or 503 while it has as many streams open as it allows), so the page opens a new one
+ * REOPEN_MS later.
+ */
 function follow() {
   let buffer = [];
   let stale = false;
-  const es = new EventSource(withToken("/events"));
+  let heard = (_hello) => {};
   const hello = new Promise((resolve) => {
-    es.addEventListener("hello", (e) => resolve(JSON.parse(e.data)), { once: true });
+    heard = resolve;
     setTimeout(() => resolve(null), HELLO_WAIT_MS);
   });
-  for (const type of UI_EVENT_TYPES) {
-    es.addEventListener(type, (e) => {
-      const ev = JSON.parse(e.data);
-      if (buffer) buffer.push(ev);
-      else onEvent(ev);
+  const connect = () => {
+    const es = new EventSource(withToken("/events"));
+    es.addEventListener("hello", (e) => heard(JSON.parse(e.data)), { once: true });
+    for (const type of UI_EVENT_TYPES) {
+      es.addEventListener(type, (e) => {
+        const ev = JSON.parse(e.data);
+        if (buffer) buffer.push(ev);
+        else onEvent(ev);
+      });
+    }
+    es.addEventListener("error", () => {
+      stale = true;
+      $("#status").textContent = "Reconnecting to the door…";
+      if (es.readyState === EventSource.CLOSED) setTimeout(connect, REOPEN_MS);
     });
-  }
-  es.addEventListener("error", () => {
-    stale = true;
-    $("#status").textContent = "Reconnecting to the door…";
-  });
-  es.addEventListener("open", async () => {
-    if (!stale) return;
-    stale = false;
-    await loadAll();
-    render(ALL);
-  });
+    es.addEventListener("open", async () => {
+      if (!stale) return;
+      stale = false;
+      await loadAll();
+      render(ALL);
+    });
+  };
+  connect();
   return {
     hello,
     flush() {

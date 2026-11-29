@@ -4,12 +4,14 @@
  */
 import { afterAll, beforeAll, describe, expect, setSystemTime, spyOn, test } from "bun:test";
 import { mkdtempSync } from "node:fs";
+import { createConnection } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { callUrl } from "../src/core/gateway.ts";
 import { ledger, type LedgerRow } from "../src/core/ledger.ts";
+import { clientOf } from "../src/door/api.ts";
 import { ledgerData, type AccessRow, type LedgerPublicPayloads, type PageView, type UiAudience } from "../src/shared/contracts.ts";
-import { VERIFY_EVERY_MS, emit, isFamilyRow, isPublicRow, pageFor, publicDir, startServer } from "../src/ui/server.ts";
+import { IDLE_TIMEOUT_S, SSE_LIMITS, SSE_MAX_QUEUED_BYTES, VERIFY_EVERY_MS, emit, isFamilyRow, isPublicRow, openStreams, pageFor, publicDir, startServer, streamClient } from "../src/ui/server.ts";
 import { openStream, waitFor, type Stream } from "./ui.helpers.test.ts";
 
 process.env.AGENT_HOME ??= mkdtempSync(join(tmpdir(), "bg-ui-server-"));
@@ -393,3 +395,156 @@ describe("routes", () => {
     }
   });
 });
+
+/** A client that sends one stream request and then never reads a byte. */
+function stalledClient(port: number, path: string, headers: Record<string, string> = {}) {
+  const extra = Object.entries(headers).map(([k, v]) => `${k}: ${v}\r\n`).join("");
+  const sock = createConnection(port, "127.0.0.1", () => {
+    sock.write(`GET ${path} HTTP/1.1\r\nHost: localhost\r\n${extra}\r\n`);
+    sock.pause();
+  });
+  return sock;
+}
+
+describe("streams cannot fill the door's memory or take every slot (SEC-07)", () => {
+  const from = (ip: string) => ({ "x-forwarded-for": `198.51.100.250, ${ip}` });
+
+  test("the limits: 200 streams per server, 8 from one client, 256 KiB waiting per stream; 60 s idle for a request, 255 s for a stream", () => {
+    expect(SSE_LIMITS).toEqual({ total: 200, perClient: 8 });
+    expect(SSE_MAX_QUEUED_BYTES).toBe(256 * 1024);
+    expect(IDLE_TIMEOUT_S).toEqual({ request: 60, stream: 255 });
+  });
+
+  test("a stream counts against the client the door's demo limit counts (clientOf); no X-Forwarded-For is 'direct'", () => {
+    const cases: Array<Record<string, string>> = [{}, from("203.0.113.5"), { "x-forwarded-for": "203.0.113.9" }, { "x-forwarded-for": " 10.0.0.1 ,  203.0.113.7 " }, { "x-forwarded-for": "203.0.113.9, " }, { "x-forwarded-for": "" }];
+    for (const headers of cases) {
+      const req = new Request("http://localhost/events", { headers });
+      expect({ headers, key: streamClient(req) }).toEqual({ headers, key: clientOf(req) });
+    }
+    expect(streamClient(new Request("http://localhost/events"))).toBe("direct");
+  });
+
+  test("an event or a public ledger row is serialized once, however many streams it goes to", async () => {
+    const open8 = await Promise.all(Array.from({ length: 8 }, () => open("/events")));
+    const stringify = spyOn(JSON, "stringify");
+    try {
+      expect(emit("banner", { text: "serialized once", level: "info" })).toBe(true);
+      ledger().record({ kind: "system", actor: "door", summary: "row serialized once", data: { public: {} } });
+      await waitFor(() => open8.every((s) => s.raw().includes("serialized once") && s.raw().includes("row serialized once")));
+      const calls = (key: string, value: string) => stringify.mock.calls.filter(([v]) => v !== null && typeof v === "object" && (v as Record<string, unknown>)[key] === value).length;
+      expect(calls("text", "serialized once")).toBe(1);
+      expect(calls("summary", "row serialized once")).toBe(1);
+    } finally {
+      stringify.mockRestore();
+    }
+  });
+
+  test(
+    "a client that stops reading is dropped once more than SSE_MAX_QUEUED_BYTES waits for it; a client that reads goes on",
+    async () => {
+      const s = startServer({ port: 0, viewer: (_req, url) => (url.pathname.startsWith("/phone/") ? { phone_id: "ph-slow01" } : null) });
+      const url = `http://127.0.0.1:${s.port}`;
+      const reader = await openStream(`${url}/phone/${PHONE_TOKEN}/events`);
+      const before = openStreams();
+      const stalled = stalledClient(s.port!, `/phone/${PHONE_TOKEN}/events`);
+      try {
+        await waitFor(() => openStreams() === before + 1, 3000, "the stalled stream");
+        // Events to the phone (about 330 B each) until the kernel's buffers are full and the stream's own queue passes
+        // the bound, or 32 MiB have gone out.
+        let sent = 0;
+        for (let i = 0; openStreams() > before && sent < 32 * 1024 * 1024; i++) {
+          for (let j = 0; j < 200; j++) sent += emit("access", { row: accessRow(null, `flood ${i}.${j} ${"x".repeat(120)}`) }, "phone:ph-slow01") ? 330 : 0;
+          await Bun.sleep(2);
+        }
+        expect(openStreams()).toBe(before);
+        emit("access", { row: accessRow(null, "after the drop") }, "phone:ph-slow01");
+        await waitFor(() => accessBodies(reader).includes("after the drop"), 3000, "the reading client's event");
+      } finally {
+        stalled.destroy();
+        reader.close();
+        s.stop(true);
+      }
+    },
+    30_000,
+  );
+
+  test("over the per-client limit a stream is 429 rate_limited, phone streams included; another client and a direct connection still get one", async () => {
+    const s = startServer({ port: 0, streamLimits: { total: 10, perClient: 2 }, viewer: (_req, url) => (url.pathname.startsWith("/phone/") ? { phone_id: "ph-aunt01" } : url.searchParams.get("token") === INCIDENT_TOKEN ? { incident_id: "1207" } : null) });
+    const url = `http://127.0.0.1:${s.port}`;
+    const held: AbortController[] = [];
+    const stream = async (path: string, headers: Record<string, string> = {}) => {
+      const ctrl = new AbortController();
+      held.push(ctrl);
+      return fetch(url + path, { headers, signal: ctrl.signal });
+    };
+    try {
+      expect((await stream("/events", from("203.0.113.5"))).status).toBe(200);
+      expect((await stream(`/events?token=${INCIDENT_TOKEN}`, from("203.0.113.5"))).status).toBe(200);
+      for (const path of ["/events", `/phone/${PHONE_TOKEN}/events`, `/events?token=${INCIDENT_TOKEN}`]) {
+        const refused = await stream(path, from("203.0.113.5"));
+        expect({ path, status: refused.status }).toEqual({ path, status: 429 });
+        expect(await refused.json()).toEqual({ error: "rate_limited", retry_after_s: 30 });
+      }
+      expect((await stream("/events", from("203.0.113.6"))).status).toBe(200);
+      expect((await stream("/events")).status).toBe(200);
+      expect((await stream("/events")).status).toBe(200);
+      expect((await stream("/events")).status).toBe(200);
+    } finally {
+      for (const c of held) c.abort();
+      s.stop(true);
+    }
+  });
+
+  test("over the total a stream is 503 not_available for anyone; a closed stream frees its slot", async () => {
+    const s = startServer({ port: 0, streamLimits: { total: 3, perClient: 2 } });
+    const url = `http://127.0.0.1:${s.port}`;
+    const held: Stream[] = [];
+    try {
+      for (const ip of ["203.0.113.1", "203.0.113.2", "203.0.113.3"]) {
+        const r = await openStream(`${url}/events`);
+        held.push(r);
+        expect(r.status).toBe(200);
+        void ip;
+      }
+      const refused = await fetch(`${url}/events`, { headers: from("203.0.113.4") });
+      expect(refused.status).toBe(503);
+      expect(await refused.json()).toEqual({ error: "not_available", retry_after_s: 30 });
+      const before = openStreams();
+      held.shift()!.close();
+      await waitFor(() => openStreams() === before - 1, 3000, "the closed stream to free its slot");
+      const again = await openStream(`${url}/events`);
+      held.push(again);
+      expect(again.status).toBe(200);
+    } finally {
+      for (const h of held) h.close();
+      s.stop(true);
+    }
+  });
+
+  test(
+    "a request that is not a stream gets the short idle limit; a stream keeps the long one",
+    async () => {
+      const s = startServer({ port: 0, idleTimeoutS: 1 });
+      const pub = await openStream(`http://127.0.0.1:${s.port}/events`);
+      let closedAt = 0;
+      const t0 = Date.now();
+      // One request on a kept-alive connection, then nothing.
+      const idle = createConnection(s.port!, "127.0.0.1", () => idle.write("GET /favicon.svg HTTP/1.1\r\nHost: localhost\r\n\r\n"));
+      idle.on("data", () => {});
+      idle.on("close", () => (closedAt = Date.now()));
+      try {
+        await waitFor(() => closedAt > 0, 12_000, "the idle connection to close");
+        expect(closedAt - t0).toBeLessThan(12_000);
+        await Bun.sleep(1500);
+        emit("access", { row: accessRow(null, "still streaming") });
+        await waitFor(() => accessBodies(pub).includes("still streaming"), 3000, "the stream's event");
+      } finally {
+        idle.destroy();
+        pub.close();
+        s.stop(true);
+      }
+    },
+    30_000,
+  );
+});
+

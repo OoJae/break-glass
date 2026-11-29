@@ -22,10 +22,21 @@
  * emit(type, payload, audience = "public") validates the event (validateUiEvent) and delivers it only to the streams
  * where audienceReaches(audience, viewer). An invalid event is dropped, so a page copy that carries a link (PageView.text
  * rejects "://", I-26) never reaches a stream.
+ *
+ * An anonymous client can neither fill the door's memory with streams nor take every stream (SEC-07):
+ *   - an event, or a public ledger row, is serialized and encoded once, however many streams it goes to;
+ *   - a stream with more than SSE_MAX_QUEUED_BYTES its client has not taken yet is dropped instead of queueing more
+ *     (EventSource reconnects after `retry`, and the drill page then reloads its snapshot);
+ *   - SSE_LIMITS: at most `total` open streams per server, and `perClient` from one client, keyed the way the door keys
+ *     its demo limit (streamClient: the last X-Forwarded-For entry, the nearest proxy's). Over the client's limit a
+ *     stream is 429 rate_limited, over the total 503 not_available. A request with no X-Forwarded-For ("direct": the
+ *     laptop door, where every client is the same key) counts toward the total only;
+ *   - a request that is not a stream gets the short idle limit (IDLE_TIMEOUT_S.request); a stream keeps the long one.
  */
+import type { Server } from "bun";
 import { fileURLToPath } from "node:url";
 import { ledger, type Ledger, type LedgerRow } from "../core/ledger.ts";
-import { audienceReaches, validateUiEvent, type UiAudience, type UiEventType, type UiViewer } from "../shared/contracts.ts";
+import { audienceReaches, validateUiEvent, type ApiErrorCode, type UiAudience, type UiEventType, type UiViewer } from "../shared/contracts.ts";
 
 type Handler = (req: Request, url: URL) => Response | undefined | Promise<Response | undefined>;
 /** Resolves who is asking from the request (the door verifies ?token= or the phone token in the path). null = the public. */
@@ -34,6 +45,16 @@ export interface ServerOptions {
   port?: number;
   extraRoutes?: Handler[];
   viewer?: ViewerHook;
+  /** Stream limits (default SSE_LIMITS). */
+  streamLimits?: Partial<StreamLimits>;
+  /** Seconds a request that is not a stream may sit idle (default IDLE_TIMEOUT_S.request). */
+  idleTimeoutS?: number;
+}
+export interface StreamLimits {
+  /** Open streams per server. */
+  total: number;
+  /** Open streams per client (streamClient), when the request names one. */
+  perClient: number;
 }
 
 /** The static files' directory as a filesystem path: a URL pathname would keep %20 for a space in the checkout path. */
@@ -44,6 +65,20 @@ const PUBLIC_DIR = publicDir(import.meta.url);
 const SSE_PING_MS = 15_000;
 /** /api/verify re-derives the hash chain at most this often (see the header). */
 export const VERIFY_EVERY_MS = 60_000;
+/**
+ * Open streams (see the header). A judge's drill page and a phone or two, with a reconnect still closing, fit in
+ * perClient; 200 streams that each hold at most SSE_MAX_QUEUED_BYTES (plus one event) is about 50 MiB at worst.
+ */
+export const SSE_LIMITS: Readonly<StreamLimits> = { total: 200, perClient: 8 };
+/** A stream whose client has not taken more than this many bytes yet is dropped. */
+export const SSE_MAX_QUEUED_BYTES = 256 * 1024;
+/**
+ * Idle limits, in seconds. Bun counts a request whose answer is still being worked out as idle, so the short one sits
+ * above the door's slowest answer (a scan waits for its Pushover pages, each at most 15 s). A stream keeps the long one.
+ */
+export const IDLE_TIMEOUT_S = { request: 60, stream: 255 } as const;
+/** What a refused stream is told: try again in this many seconds. */
+const STREAM_RETRY_S = 30;
 const AUDIENCE_RE = /^(public|incident:[0-9]{4,6}|phone:ph-[0-9a-z]{4,12})$/;
 
 /** Static pages served by the door (API_ROUTES owner W4). The token stays in the path; the page reads it from location. */
@@ -70,11 +105,47 @@ export function pageFor(pathname: string): string | null {
   return PAGES.find((p) => p.re.test(pathname))?.file ?? null;
 }
 
-interface Delivery {
-  audience: UiAudience;
-  event: { type: UiEventType; t: number } & Record<string, unknown>;
+/** One open stream. */
+interface Stream {
+  who: UiViewer;
+  /** The client it counts against (streamClient). */
+  client: string;
+  /** Queue one encoded frame, or drop the stream when its client is too far behind. */
+  push(frame: Uint8Array): void;
 }
-const subscribers = new Set<(d: Delivery) => void>();
+/** Every open stream in this process, whichever server it belongs to: emit() is one per process, like the ledger. */
+const streams = new Set<Stream>();
+
+const enc = new TextEncoder();
+/** One SSE frame, serialized and encoded once for every stream it goes to. */
+function frameOf(name: string, data: unknown): Uint8Array {
+  return enc.encode(`event: ${name}\ndata: ${JSON.stringify(data)}\n\n`);
+}
+const RETRY_FRAME = enc.encode("retry: 2000\n\n");
+const PING_FRAME = enc.encode(": ping\n\n");
+
+/** How many streams are open in this process. */
+export function openStreams(): number {
+  return streams.size;
+}
+
+/**
+ * The client a stream counts against: the door's key for its demo limit (src/door/api.ts clientOf), the last
+ * X-Forwarded-For entry (the nearest proxy's, which a client cannot forge), else "direct".
+ */
+export function streamClient(req: Request): string {
+  const xff = req.headers.get("x-forwarded-for");
+  return xff ? xff.split(",").at(-1)!.trim() || "direct" : "direct";
+}
+
+/** Why one more stream from `client` is refused (SSE_LIMITS), or null. "direct" counts toward the total only. */
+function streamRefusal(open: ReadonlySet<Stream>, client: string, limits: StreamLimits): { status: 429 | 503; error: ApiErrorCode; why: string } | null {
+  if (open.size >= limits.total) return { status: 503, error: "not_available", why: `${open.size} streams are open` };
+  if (client === "direct") return null;
+  let mine = 0;
+  for (const s of open) if (s.client === client) mine++;
+  return mine >= limits.perClient ? { status: 429, error: "rate_limited", why: `one client has ${mine} streams open` } : null;
+}
 
 /**
  * Send a UI event (data = {type, t, ...payload}) to every stream its audience reaches. Returns false, and sends nothing,
@@ -89,7 +160,8 @@ export function emit(type: UiEventType, payload: Record<string, unknown> = {}, a
     console.error(`ui: dropped the ${type} event: ${why}`);
     return false;
   }
-  for (const deliver of subscribers) deliver({ audience, event });
+  let frame: Uint8Array | null = null;
+  for (const s of streams) if (audienceReaches(audience, s.who)) s.push((frame ??= frameOf(type, event)));
   return true;
 }
 
@@ -183,8 +255,9 @@ function publicTotals(L: Ledger, since: string | null) {
   }));
 }
 
-function apiError(status: number, error: "not_found" | "forbidden"): Response {
-  return Response.json({ error }, { status, headers: SECURITY_HEADERS });
+function apiError(status: number, error: ApiErrorCode, extra: { retry_after_s?: number } = {}): Response {
+  const headers = extra.retry_after_s === undefined ? SECURITY_HEADERS : { ...SECURITY_HEADERS, "retry-after": String(extra.retry_after_s) };
+  return Response.json({ error, ...extra }, { status, headers });
 }
 
 function intParam(url: URL, name: string, fallback: number, max: number): number {
@@ -200,8 +273,18 @@ async function staticFile(path: string, html: boolean): Promise<Response | null>
   return new Response(file, { headers });
 }
 
-export function startServer({ port = Number(process.env.PORT ?? 8080), extraRoutes = [], viewer }: ServerOptions = {}) {
+export function startServer({ port = Number(process.env.PORT ?? 8080), extraRoutes = [], viewer, streamLimits = {}, idleTimeoutS = IDLE_TIMEOUT_S.request }: ServerOptions = {}) {
   const L = ledger();
+  const limits: StreamLimits = { ...SSE_LIMITS, ...streamLimits };
+  /** This server's open streams (SSE_LIMITS count them), and those that take public ledger rows (/events). */
+  const open = new Set<Stream>();
+  const rowStreams = new Set<Stream>();
+  /** One ledger listener per server while it has row streams: each public row is serialized once for all of them. */
+  const onRow = (r: LedgerRow) => {
+    if (!isPublicRow(r)) return;
+    let frame: Uint8Array | null = null;
+    for (const s of rowStreams) s.push((frame ??= frameOf("row", publicRow(r))));
+  };
   /** The last check of the hash chain, and whether the next one is already queued. */
   const chain = { ok: L.verifyChain().ok, at: Date.now(), queued: false };
   function chainOk(): boolean {
@@ -222,62 +305,86 @@ export function startServer({ port = Number(process.env.PORT ?? 8080), extraRout
     }
   }
 
-  function sse(req: Request, who: UiViewer, ledgerRows: boolean): Response {
-    const enc = new TextEncoder();
-    let cleanup = () => {};
-    const stream = new ReadableStream<Uint8Array>({
-      start(ctrl) {
-        const write = (chunk: string) => {
-          try {
-            ctrl.enqueue(enc.encode(chunk));
-          } catch {
+  /** A stream for `who` (see the header); `rows` adds the public ledger rows. */
+  function sse(req: Request, url: URL, server: Server<unknown>, who: UiViewer, rows: boolean): Response {
+    const client = streamClient(req);
+    const refused = streamRefusal(open, client, limits);
+    if (refused) {
+      console.error(`ui: refused a stream (${refused.why})`);
+      return apiError(refused.status, refused.error, { retry_after_s: STREAM_RETRY_S });
+    }
+    server.timeout(req, IDLE_TIMEOUT_S.stream);
+    let ended = false;
+    let timer: ReturnType<typeof setInterval> | undefined;
+    let self: Stream | null = null;
+    const cleanup = () => {
+      if (ended) return;
+      ended = true;
+      clearInterval(timer);
+      if (!self) return;
+      streams.delete(self);
+      open.delete(self);
+      if (rowStreams.delete(self) && rowStreams.size === 0) L.off("row", onRow);
+    };
+    const body = new ReadableStream<Uint8Array>(
+      {
+        start(ctrl) {
+          /** behind: the client fell too far behind, so what waits for it is dropped too (error, not close). */
+          const end = (behind: boolean) => {
             cleanup();
+            try {
+              if (behind) ctrl.error(new Error("the client fell too far behind"));
+              else ctrl.close();
+            } catch {
+              /* already closed */
+            }
+          };
+          self = {
+            who,
+            client,
+            push(frame) {
+              if (ended) return;
+              // desiredSize is minus the bytes the client has not taken yet (highWaterMark 0, size = byteLength).
+              if (-(ctrl.desiredSize ?? 0) > SSE_MAX_QUEUED_BYTES) return end(true);
+              try {
+                ctrl.enqueue(frame);
+              } catch {
+                cleanup();
+              }
+            },
+          };
+          const s = self;
+          streams.add(s);
+          open.add(s);
+          if (rows) {
+            if (rowStreams.size === 0) L.on("row", onRow);
+            rowStreams.add(s);
           }
-        };
-        const send = (name: string, data: unknown) => write(`event: ${name}\ndata: ${JSON.stringify(data)}\n\n`);
-        const onEvent = ({ audience, event }: Delivery) => {
-          if (audienceReaches(audience, who)) send(event.type, event);
-        };
-        const onRow = (r: LedgerRow) => {
-          if (isPublicRow(r)) send("row", publicRow(r));
-        };
-        subscribers.add(onEvent);
-        if (ledgerRows) L.on("row", onRow);
-        const ping = setInterval(() => write(": ping\n\n"), SSE_PING_MS);
-        write("retry: 2000\n\n");
-        send("hello", { t: Date.now(), incident_id: who.incident_id ?? null, phone_id: who.phone_id ?? null });
-        cleanup = () => {
-          clearInterval(ping);
-          subscribers.delete(onEvent);
-          L.off("row", onRow);
-        };
-        req.signal.addEventListener("abort", () => {
+          timer = setInterval(() => s.push(PING_FRAME), SSE_PING_MS);
+          s.push(RETRY_FRAME);
+          s.push(frameOf("hello", { t: Date.now(), incident_id: who.incident_id ?? null, phone_id: who.phone_id ?? null }));
+          req.signal.addEventListener("abort", () => end(false));
+        },
+        cancel() {
           cleanup();
-          try {
-            ctrl.close();
-          } catch {
-            /* already closed */
-          }
-        });
+        },
       },
-      cancel() {
-        cleanup();
-      },
-    });
-    return new Response(stream, {
+      { highWaterMark: 0, size: (chunk) => chunk?.byteLength ?? 0 },
+    );
+    return new Response(body, {
       headers: { ...SECURITY_HEADERS, "content-type": "text/event-stream", "cache-control": "no-cache", connection: "keep-alive" },
     });
   }
 
-  async function core(req: Request, url: URL): Promise<Response> {
+  async function core(req: Request, url: URL, server: Server<unknown>): Promise<Response> {
     const path = url.pathname;
     const isApi = path.startsWith("/api/");
     if (req.method !== "GET" && req.method !== "HEAD") return isApi ? apiError(404, "not_found") : new Response("not found", { status: 404 });
     if (req.method === "HEAD" && (isApi || path === "/events" || PHONE_EVENTS_RE.test(path))) return apiError(404, "not_found");
-    if (path === "/events") return sse(req, await viewerOf(req, url), true);
+    if (path === "/events") return sse(req, url, server, await viewerOf(req, url), true);
     if (PHONE_EVENTS_RE.test(path)) {
       const who = await viewerOf(req, url);
-      return who.phone_id ? sse(req, { phone_id: who.phone_id }, false) : apiError(403, "forbidden");
+      return who.phone_id ? sse(req, url, server, { phone_id: who.phone_id }, false) : apiError(403, "forbidden");
     }
     if (path === "/api/ledger") return Response.json(publicRecent(L, intParam(url, "limit", 300, 2000)), { headers: SECURITY_HEADERS });
     if (path === "/api/totals") return Response.json(publicTotals(L, url.searchParams.get("since")), { headers: SECURITY_HEADERS });
@@ -293,14 +400,14 @@ export function startServer({ port = Number(process.env.PORT ?? 8080), extraRout
 
   return Bun.serve({
     port,
-    idleTimeout: 255,
-    async fetch(req) {
+    idleTimeout: idleTimeoutS,
+    async fetch(req, server) {
       const url = new URL(req.url);
       for (const h of extraRoutes) {
         const res = await h(req, url);
         if (res) return res;
       }
-      return core(req, url);
+      return core(req, url, server);
     },
   });
 }
