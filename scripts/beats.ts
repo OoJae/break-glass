@@ -4,14 +4,14 @@
  * response with validateApi(), using the schema API_ROUTES names for the route. It prints a pass/fail table and
  * writes a timings JSON.
  *
- *   bun run scripts/beats.ts --door <url> [--mode demo|drill --token <incident token>] [--setup A|B] [--runs 1|2]
+ *   bun run scripts/beats.ts --door <url> [--mode demo|drill --token <incident or demo token>] [--setup A|B] [--runs 1|2]
  *        [--out <timings.json>] [--demo-pin <pin>] [--need <need>] [--place <place id>] [--question <text>] [--timeout-s <s>]
  *
  * demo   The checker plays every part. It starts a demo (POST /api/demo) and acks one page from an on-page phone,
  *        leaving the others unacked so the door re-rings them. It answers one ASK, makes the Ada edit (fake Box; with
  *        real Box a person makes it in Box), asks the desk's memory, asks the binder when the shelf is on, and resolves.
- * drill  The checker attaches to a family drill with its incident token and only watches. People ack, answer, edit
- *        plan.md and resolve on their phones (docs/submission/runbook.md).
+ * drill  The checker attaches with a token and only watches while people ack, answer, edit plan.md and resolve on their
+ *        phones (docs/submission/runbook.md): a family drill with its incident token, or a filmed demo with its demo token.
  *
  * Required beats: the access window (403 before, 200 during, 403 after) needs the Box connector, so it is required
  * when /health says box=gateway; Setup A also requires the door's own 403. The local-model answer is required when
@@ -87,7 +87,7 @@ export interface BeatArgs {
   timeoutS: number;
 }
 
-export const USAGE = `usage: bun run scripts/beats.ts --door <url> [--mode demo|drill --token <incident token>] [--setup A|B] [--runs 1|2]
+export const USAGE = `usage: bun run scripts/beats.ts --door <url> [--mode demo|drill --token <incident or demo token>] [--setup A|B] [--runs 1|2]
        [--out <timings.json>] [--demo-pin 4242] [--need pharmacy_24h] [--place hosp_02] [--question <text>] [--timeout-s <s>]`;
 const FLAGS = ["door", "mode", "token", "setup", "runs", "out", "demo-pin", "need", "place", "question", "timeout-s"] as const;
 
@@ -105,7 +105,7 @@ export function parseArgs(argv: readonly string[]): { ok: true; args: BeatArgs }
   const mode = f.get("mode") ?? "demo";
   if (mode !== "demo" && mode !== "drill") return { ok: false, error: "--mode must be demo or drill" };
   const token = f.get("token") ?? null;
-  if (mode === "drill" && token === null) return { ok: false, error: "--mode drill needs --token <incident token>" };
+  if (mode === "drill" && token === null) return { ok: false, error: "--mode drill needs --token <incident or demo token>" };
   if (mode === "demo" && token !== null) return { ok: false, error: "--token is for --mode drill (a demo makes its own token)" };
   if (token !== null && !new RegExp(TEXT_PATTERNS.token).test(token)) return { ok: false, error: "--token is not a door token" };
   const setup = f.get("setup") ?? "B";
@@ -139,11 +139,11 @@ export function parseArgs(argv: readonly string[]): { ok: true; args: BeatArgs }
   };
 }
 
-/** The incident id inside an incident token's payload (the HMAC is the door's to check, not ours). */
+/** The incident id inside an incident or demo token's payload (the HMAC is the door's to check, not ours). */
 export function tokenIncident(token: string): string | null {
   try {
     const payload = V.signedLink.check(JSON.parse(Buffer.from(token.split(".")[0]!, "base64url").toString("utf8")));
-    return payload.ok && payload.value.a === "incident" ? payload.value.i : null;
+    return payload.ok && (payload.value.a === "incident" || payload.value.a === "demo") ? payload.value.i : null;
   } catch {
     return null;
   }
@@ -834,7 +834,9 @@ export async function driveDemo(api: DoorApi, rec: Recorder, args: BeatArgs, ctx
   await rec.until((e) => reRingOf(e, id), wait(Math.max(0, reRingBy)));
 
   ctx.resolveAt = Date.now();
-  if (refuse(ctx, "resolve", await api.resolve(id, token))) await afterResolution(rec, ctx, id, wait);
+  // A refusal may only mean the door already resolved (a fake door with --auto on), so the events are still awaited.
+  refuse(ctx, "resolve", await api.resolve(id, token));
+  await afterResolution(rec, ctx, id, wait);
   await api.view(id, token);
   return ctx;
 }
@@ -866,7 +868,7 @@ export function eventsFromView(v: IncidentView, t: number): Array<{ ev: UiEvent;
 /** Drill mode: attach with the incident token, backfill from the incident view, and watch until the glass is gone. */
 export async function watchDrill(api: DoorApi, rec: Recorder, args: BeatArgs, ctx: RunContext, wait: (ms: number) => number): Promise<RunContext> {
   const id = tokenIncident(args.token ?? "");
-  if (id === null) return { ...ctx, startError: "the token is not an incident token" };
+  if (id === null) return { ...ctx, startError: "the token is not an incident or demo token" };
   const view = await api.view(id, args.token!);
   if (!view.ok) return { ...ctx, startError: `GET /api/incidents/:id → ${failure(view)}` };
   const v = view.body as IncidentView;

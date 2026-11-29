@@ -363,9 +363,10 @@ describe("arguments", () => {
     expect(err(["--door", "http://x", "--verbose", "1"])).toContain("unknown flag");
     expect(err(["--door"])).toContain("pairs");
   });
-  test("an incident token names its incident; other tokens and garbage do not", () => {
+  test("an incident or demo token names its incident; other tokens and garbage do not", () => {
     expect(tokenIncident(tokenFor("incident"))).toBe(ID);
-    expect(tokenIncident(tokenFor("demo"))).toBeNull();
+    expect(tokenIncident(tokenFor("demo"))).toBe(ID);
+    expect(tokenIncident(`${b64({ i: null, a: "label", r: "child_a", p: null, d: null, q: null, k: "deck-01", h: null, e: 9_999_999_999 })}.${SIG}`)).toBeNull();
     expect(tokenIncident(`${b64({ i: ID })}.${SIG}`)).toBeNull();
     expect(tokenIncident("!!!.???")).toBeNull();
   });
