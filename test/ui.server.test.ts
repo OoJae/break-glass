@@ -565,6 +565,45 @@ describe("streams cannot fill the door's memory or take every slot (SEC-07)", ()
   );
 });
 
+describe("a stream opened with a token lasts only as long as the token (SEC-21)", () => {
+  test("once the viewer hook stops vouching for it (the token expired), the stream ends and sends that incident or phone nothing more", async () => {
+    let valid = true;
+    const s = startServer({
+      port: 0,
+      pingMs: 50,
+      viewer: (_req, url) => {
+        if (!valid) return null;
+        if (url.pathname === `/phone/${PHONE_TOKEN}/events`) return { phone_id: "ph-aunt01" };
+        return url.searchParams.get("token") === INCIDENT_TOKEN ? { incident_id: "1207" } : null;
+      },
+    });
+    const url = `http://127.0.0.1:${s.port}`;
+    const before = openStreams();
+    const fam = await openStream(`${url}/events?token=${INCIDENT_TOKEN}`);
+    const phone = await openStream(`${url}/phone/${PHONE_TOKEN}/events`);
+    const pub = await openStream(`${url}/events`);
+    try {
+      await waitFor(() => [fam, phone, pub].every((x) => x.events.some((e) => e.event === "hello")) && openStreams() === before + 3);
+      emit("access", { row: accessRow("1207", "while the token holds") }, "incident:1207");
+      emit("access", { row: accessRow(null, "while the phone token holds") }, "phone:ph-aunt01");
+      await waitFor(() => accessBodies(fam).includes("while the token holds") && accessBodies(phone).includes("while the phone token holds"));
+      await Bun.sleep(200);
+      expect(openStreams()).toBe(before + 3);
+      valid = false;
+      await waitFor(() => openStreams() === before + 1, 3000, "the expired streams to end");
+      emit("access", { row: accessRow("1207", "after the token expired") }, "incident:1207");
+      emit("access", { row: accessRow(null, "after the phone token expired") }, "phone:ph-aunt01");
+      emit("access", { row: accessRow(null, "public marker") });
+      await waitFor(() => accessBodies(pub).includes("public marker"));
+      expect(accessBodies(fam)).not.toContain("after the token expired");
+      expect(accessBodies(phone)).not.toContain("after the phone token expired");
+    } finally {
+      for (const x of [fam, phone, pub]) x.close();
+      s.stop(true);
+    }
+  });
+});
+
 describe("no error shows Bun's development page (SEC-06)", () => {
   const leaks = (text: string) => /__bunfallback|server\.ts|node_modules|ENAMETOOLONG|\/Users\/|\/home\//.test(text);
 

@@ -32,6 +32,8 @@
  *     stream is 429 rate_limited, over the total 503 not_available. A request with no X-Forwarded-For ("direct": the
  *     laptop door, where every client is the same key) counts toward the total only;
  *   - a request that is not a stream gets the short idle limit (IDLE_TIMEOUT_S.request); a stream keeps the long one.
+ * A stream opened with a token ends once the viewer hook no longer vouches for it (the token expired: SEC-21). The
+ * hook is asked again with every ping; EventSource then reconnects as whoever the request is now.
  *
  * No error shows Bun's development page, which names the door's paths and source lines (SEC-06): a Host that is not a
  * URL authority is 400 bad_request, and anything that throws is 500 internal.
@@ -52,6 +54,8 @@ export interface ServerOptions {
   streamLimits?: Partial<StreamLimits>;
   /** Seconds a request that is not a stream may sit idle (default IDLE_TIMEOUT_S.request). */
   idleTimeoutS?: number;
+  /** How often a stream is pinged and its viewer asked again (default SSE_PING_MS). */
+  pingMs?: number;
 }
 export interface StreamLimits {
   /** Open streams per server. */
@@ -151,6 +155,9 @@ function streamRefusal(open: ReadonlySet<Stream>, client: string, limits: Stream
   for (const s of open) if (s.client === client) mine++;
   return mine >= limits.perClient ? { status: 429, error: "rate_limited", why: `one client has ${mine} streams open` } : null;
 }
+
+/** The incident or phone a viewer is, or null for the public. */
+const viewerKey = (who: UiViewer): string | null => (who.phone_id ? `phone:${who.phone_id}` : who.incident_id ? `incident:${who.incident_id}` : null);
 
 /**
  * Send a UI event (data = {type, t, ...payload}) to every stream its audience reaches. Returns false, and sends nothing,
@@ -283,7 +290,7 @@ async function staticFile(path: string, html: boolean): Promise<Response | null>
   }
 }
 
-export function startServer({ port = Number(process.env.PORT ?? 8080), extraRoutes = [], viewer, streamLimits = {}, idleTimeoutS = IDLE_TIMEOUT_S.request }: ServerOptions = {}) {
+export function startServer({ port = Number(process.env.PORT ?? 8080), extraRoutes = [], viewer, streamLimits = {}, idleTimeoutS = IDLE_TIMEOUT_S.request, pingMs = SSE_PING_MS }: ServerOptions = {}) {
   const L = ledger();
   const limits: StreamLimits = { ...SSE_LIMITS, ...streamLimits };
   /** This server's open streams (SSE_LIMITS count them), and those that take public ledger rows (/events). */
@@ -324,6 +331,7 @@ export function startServer({ port = Number(process.env.PORT ?? 8080), extraRout
       return apiError(refused.status, refused.error, { retry_after_s: STREAM_RETRY_S });
     }
     server.timeout(req, IDLE_TIMEOUT_S.stream);
+    const vouched = viewerKey(who);
     let ended = false;
     let timer: ReturnType<typeof setInterval> | undefined;
     let self: Stream | null = null;
@@ -370,7 +378,14 @@ export function startServer({ port = Number(process.env.PORT ?? 8080), extraRout
             if (rowStreams.size === 0) L.on("row", onRow);
             rowStreams.add(s);
           }
-          timer = setInterval(() => s.push(PING_FRAME), SSE_PING_MS);
+          timer = setInterval(() => {
+            s.push(PING_FRAME);
+            // A token stream lasts as long as the hook vouches for it: an expired token ends it (SEC-21).
+            if (vouched)
+              void viewerOf(req, url).then((now) => {
+                if (viewerKey(now) !== vouched) end(false);
+              });
+          }, pingMs);
           s.push(RETRY_FRAME);
           s.push(frameOf("hello", { t: Date.now(), incident_id: who.incident_id ?? null, phone_id: who.phone_id ?? null }));
           req.signal.addEventListener("abort", () => end(false));
