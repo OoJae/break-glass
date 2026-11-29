@@ -99,8 +99,7 @@ describe("startReaper", () => {
     const ops = opsAt();
     let now = T0.getTime();
     const fake = fakeFleet({ now: () => new Date(now) });
-    await fake.fleet.create("bgx-glass-r-spike7");
-    await fake.fleet.create("bgx-glass-d-910009");
+    for (const name of ["bgx-glass-r-spike7", "bgx-glass-d-910009"]) fake.sprites.set(name, { info: g(name, 0), files: new Map(), policies: {}, services: new Map() });
     now += STRAY_MIN_AGE_MS + 1;
     const reaped: ReapAction[] = [];
     const r = startReaper({ fleet: fake.fleet, ops, idKind: "dev", now: () => new Date(now), intervalMs: 5, onReap: (a) => reaped.push(...a), onError: (e) => { throw e; } });
