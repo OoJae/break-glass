@@ -67,8 +67,14 @@ export const MAX_BODY_BYTES = 64 * 1024;
 export const MAX_QUESTIONS = 10;
 /** One demo per client per this long (BUILD_SPEC §3.7). */
 export const DEMO_PER_IP_MS = 5 * 60_000;
-/** Live Apify runs: one per this long, across the door (BUILD_SPEC §3.7). */
+/** Live Apify runs: one per this long, across the door (BUILD_SPEC §3.7). A real or drill query waits only for another family query's run (SEC-05). */
 export const LIVE_LOGISTICS_MS = 10 * 60_000;
+/** Incident-less logistics queries (token null, the public drill page): one per client per this long (SEC-04)… */
+export const PUBLIC_QUERY_PER_CLIENT_MS = 5_000;
+/** …and at most this many in any minute across the door. They never run live. */
+export const PUBLIC_QUERIES_PER_MIN = 30;
+/** Logistics queries per demo incident (SEC-04: each demo would otherwise open another 899-query scope). */
+export const MAX_DEMO_QUERIES = 20;
 /** The door's own logistics query ids are l-<scope>-001…899; the desk's decisions use 900–999 (W3). */
 export const MAX_DOOR_QUERY_SEQ = 899;
 /** GET /api/incidents lists at most this many (API_SCHEMAS.IncidentSummaries). */
@@ -154,8 +160,14 @@ const json = (status: number, body: unknown, headers: Record<string, string> = {
 const fail = (status: number, error: ApiErrorCode, extra: Record<string, unknown> = {}, headers: Record<string, string> = {}) => json(status, { error, ...extra }, headers);
 const TOKEN_STATUS = 403;
 
-/** Parse and check a JSON body against its API schema; a Response is the 400 to send. */
+/**
+ * Parse and check a JSON body against its API schema; a Response is the error to send. The body must be sent as
+ * application/json (415 otherwise): a cross-site page can then only send it after a CORS preflight, which the door
+ * answers only for /api/scan and its allowed origins (SEC-20).
+ */
 async function bodyOf<T>(req: Request, schema: ApiSchemaName): Promise<T | Response> {
+  const type = (req.headers.get("content-type") ?? "").split(";")[0]!.trim().toLowerCase();
+  if (type !== "application/json") return fail(415, "bad_request", { issues: ["the body must be sent as application/json"] });
   const text = await req.text();
   if (new TextEncoder().encode(text).byteLength > MAX_BODY_BYTES) return fail(400, "bad_request", { issues: ["the body is too large"] });
   let value: unknown;
@@ -557,7 +569,17 @@ export function createDoorApi(ctx: DoorContext) {
     return json(202, { ok: true });
   });
 
+  /** When an accepted query last took the live slot, and when a real or drill one did (a demo's never delays theirs). */
   let lastLiveMs = Number.NEGATIVE_INFINITY;
+  let lastFamilyLiveMs = Number.NEGATIVE_INFINITY;
+  /** Incident-less queries: each client's last accepted one, and the door's accepted ones of the last minute. */
+  const publicByClient = new Map<string, number>();
+  let publicLastMinute: number[] = [];
+  /**
+   * A logistics query. Incident-less ones (token null) are limited per client and door-wide and never run live (SEC-04,
+   * SEC-05); a demo's are capped at MAX_DEMO_QUERIES. A query takes the client's turn, the minute's count and the live
+   * slot only once it is accepted.
+   */
   on("POST", /^\/api\/logistics$/, async (req) => {
     const body = await bodyOf<{ token: string | null; need: BodiesByDirection["desk_in"]["logistics_query"]["need"]; place: string; live: boolean }>(req, "LogisticsRequest");
     if (body instanceof Response) return body;
@@ -570,13 +592,32 @@ export function createDoorApi(ctx: DoorContext) {
     const family = incident ? familyFor(ctx.families, incident.mode)! : ctx.families.demo;
     if (!family.places.some((p) => p.id === body.place)) return fail(400, "bad_request", { issues: [`${body.place} is not one of the family's places`] });
     const t = ctx.now().getTime();
-    if (body.live && t - lastLiveMs < LIVE_LOGISTICS_MS) return fail(429, "rate_limited", { retry_after_s: Math.ceil((LIVE_LOGISTICS_MS - (t - lastLiveMs)) / 1000) });
-    if (body.live) lastLiveMs = t;
+    const client = clientOf(req);
+    if (!incident) {
+      const last = publicByClient.get(client);
+      if (last !== undefined && t - last < PUBLIC_QUERY_PER_CLIENT_MS) return fail(429, "rate_limited", { retry_after_s: Math.max(1, Math.ceil((PUBLIC_QUERY_PER_CLIENT_MS - (t - last)) / 1000)) });
+      publicLastMinute = publicLastMinute.filter((at) => t - at < 60_000);
+      if (publicLastMinute.length >= PUBLIC_QUERIES_PER_MIN) return fail(429, "rate_limited", { retry_after_s: Math.max(1, Math.ceil((publicLastMinute[0]! + 60_000 - t) / 1000)) });
+    }
+    // An incident-less query is answered from memory: it never takes the live slot.
+    const live = body.live && incident !== null;
+    const familyQuery = incident !== null && MODE_RULES[incident.mode].audience !== "public";
+    const slotSince = familyQuery ? lastFamilyLiveMs : lastLiveMs;
+    if (live && t - slotSince < LIVE_LOGISTICS_MS) return fail(429, "rate_limited", { retry_after_s: Math.ceil((LIVE_LOGISTICS_MS - (t - slotSince)) / 1000) });
     const scope = incident?.incident_id ?? queryDayScope(ctx.now());
     const n = ctx.ops.nextSeq(`logistics:${scope}`);
-    if (n > MAX_DOOR_QUERY_SEQ) return fail(429, "rate_limited", { retry_after_s: incident ? 3600 : secondsToUtcMidnight(ctx.now()) });
+    const max = incident?.mode === "demo" ? MAX_DEMO_QUERIES : MAX_DOOR_QUERY_SEQ;
+    if (n > max) return fail(429, "rate_limited", { retry_after_s: !incident ? secondsToUtcMidnight(ctx.now()) : incident.mode === "demo" ? untilMaxAgeS(incident) : 3600 });
+    // Accepted.
+    if (!incident) {
+      if (publicByClient.size >= 1000) for (const [c, at] of publicByClient) if (t - at >= PUBLIC_QUERY_PER_CLIENT_MS) publicByClient.delete(c);
+      publicByClient.set(client, t);
+      publicLastMinute.push(t);
+    }
+    if (live) lastLiveMs = t;
+    if (live && familyQuery) lastFamilyLiveMs = t;
     const query_id = `l-${scope}-${String(n).padStart(3, "0")}`;
-    await ctx.courier.writeDesk("logistics_query", incident?.incident_id ?? null, { query_id, need: body.need, place: body.place, live_ok: body.live });
+    await ctx.courier.writeDesk("logistics_query", incident?.incident_id ?? null, { query_id, need: body.need, place: body.place, live_ok: live });
     return json(200, { query_id });
   });
 

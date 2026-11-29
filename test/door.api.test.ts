@@ -460,21 +460,116 @@ describe("logistics, info cards and blind label decks", () => {
     candidates: [],
   });
 
-  test("a logistics query goes to the desk (one live run per 10 min); its info card opens only with its info token", async () => {
+  test("a logistics query goes to the desk; its info card opens only with its info token", async () => {
     const s = setup();
     const q = await s.call("POST", "/api/logistics", { token: null, need: "pharmacy_24h", place: "hosp_02", live: true });
     // Incident-less queries are scoped per UTC day ("0" + day of year: 29 Nov is day 333), so the 899 ids never run out.
     expect(q?.body).toEqual({ query_id: "l-0333-001" });
-    expect((await s.call("POST", "/api/logistics", { token: null, need: "parking", place: "hosp_02", live: true }))?.body).toMatchObject({ error: "rate_limited" });
     expect((await s.call("POST", "/api/logistics", { token: null, need: "parking", place: "pharm_01", live: false }))?.status).toBe(400);
     await s.courier.deskIdle();
     const { items } = await createInbox({ fs: s.deskFs, dir: PATHS.desk.in, direction: "desk_in" }).poll();
     expect(items.map((i) => [i.kind, i.result.ok ? i.result.value.incident_id : "bad"])).toEqual([["logistics_query", null]]);
+    // An incident-less query never runs live (SEC-05): the desk answers it from memory.
+    expect(items.map((i) => (i.result.ok ? (i.result.value.body as { live_ok: boolean }).live_ok : null))).toEqual([false]);
     s.ops.putAnswer(answer("l-0333-001"));
     const info = s.tokens.issue("info", { i: "0333", q: "l-0333-001" });
     const card = await s.call("GET", `/api/info/${info}`);
     expect(validate(API_SCHEMAS.LogisticsAnswer, card?.body)).toEqual([]);
     expect((await s.call("GET", `/api/info/${s.tokens.issue("incident", { i: "0000" })}`))?.status).toBe(403);
+  });
+
+  /** The desk_in logistics queries written so far: [query_id, incident_id, live_ok]. */
+  const queriesAtDesk = async (s: ReturnType<typeof setup>) => {
+    await s.courier.deskIdle();
+    const { items } = await createInbox({ fs: s.deskFs, dir: PATHS.desk.in, direction: "desk_in" }).poll();
+    return items.flatMap((i) => (i.kind === "logistics_query" && i.result.ok ? [[(i.result.value.body as { query_id: string }).query_id, i.result.value.incident_id, (i.result.value.body as { live_ok: boolean }).live_ok]] : []));
+  };
+  const anon = (s: ReturnType<typeof setup>, client: string, live = false) => s.call("POST", "/api/logistics", { token: null, need: "parking", place: "hosp_02", live }, { "x-forwarded-for": client });
+
+  test("SEC-04: incident-less queries are 1 per client per 5 s and 30 per minute door-wide (429 rate_limited); a refused one reaches no desk", async () => {
+    const s = setup();
+    expect((await anon(s, "198.51.100.1"))?.body).toEqual({ query_id: "l-0333-001" });
+    expect((await anon(s, "198.51.100.1"))?.body).toEqual({ error: "rate_limited", retry_after_s: 5 });
+    s.tick(4_000);
+    expect((await anon(s, "198.51.100.1"))?.body).toEqual({ error: "rate_limited", retry_after_s: 1 });
+    s.tick(1_000);
+    expect((await anon(s, "198.51.100.1"))?.status).toBe(200);
+    for (let i = 3; i <= 30; i++) expect((await anon(s, `198.51.100.${i + 10}`))?.status).toBe(200);
+    s.tick(10_000);
+    const full = await anon(s, "203.0.113.7");
+    expect(full?.status).toBe(429);
+    // The first of the minute's 30 (at T0) leaves the window at T0 + 60 s.
+    expect(full?.body).toEqual({ error: "rate_limited", retry_after_s: 45 });
+    expect(validate(API_SCHEMAS.ApiError, full?.body)).toEqual([]);
+    expect(await queriesAtDesk(s)).toHaveLength(30);
+    s.tick(45_000);
+    expect((await anon(s, "203.0.113.7"))?.body).toEqual({ query_id: "l-0333-031" });
+    // The family's own queries are not held by the public limits (the beat "logistics answer from memory").
+    const drill = await s.call("POST", "/api/scan", scan(TEST_PIN, { drill: true }));
+    const id = drill!.body.incident_id as string;
+    for (let i = 1; i <= 3; i++) expect((await s.call("POST", "/api/logistics", { token: drill!.body.token, need: "parking", place: "hosp_02", live: false }, { "x-forwarded-for": "203.0.113.7" }))?.body).toEqual({ query_id: `l-${id}-00${i}` });
+  });
+
+  test("SEC-04: a demo incident gets at most 20 queries (429 until its max age), so a demo token opens no 899-query scope", async () => {
+    const s = setup();
+    const demo = await s.call("POST", "/api/demo", { demo_pin: "4242" });
+    const id = demo!.body.incident_id as string;
+    const ask = () => s.call("POST", "/api/logistics", { token: demo!.body.token, need: "pharmacy_24h", place: "hosp_02", live: false });
+    for (let i = 1; i <= 20; i++) expect((await ask())?.body).toEqual({ query_id: `l-${id}-${String(i).padStart(3, "0")}` });
+    expect((await ask())?.body).toEqual({ error: "rate_limited", retry_after_s: 600 });
+    expect(await queriesAtDesk(s)).toHaveLength(20);
+  });
+
+  test("SEC-05: token null never takes the live slot; a demo's live run never delays a family's; a refused query takes no slot", async () => {
+    const s = setup();
+    // Anonymous live:true is accepted, answered from memory, and leaves the slot free.
+    expect((await anon(s, "198.51.100.1", true))?.body).toEqual({ query_id: "l-0333-001" });
+    const demo = await s.call("POST", "/api/demo", { demo_pin: "4242" }, { "x-forwarded-for": "198.51.100.2" });
+    const demoId = demo!.body.incident_id as string;
+    const demoAsk = (live: boolean, token = demo!.body.token) => s.call("POST", "/api/logistics", { token, need: "pharmacy_24h", place: "hosp_02", live });
+    for (let i = 1; i <= 20; i++) await demoAsk(false);
+    // Over the demo's cap: refused, so it does not take the live slot either.
+    expect((await demoAsk(true))?.body).toMatchObject({ error: "rate_limited" });
+    s.ops.updateIncident(demoId, { state: "resolved" });
+    s.tick(5 * 60_000);
+    const demo2 = await s.call("POST", "/api/demo", { demo_pin: "4242" }, { "x-forwarded-for": "198.51.100.3" });
+    const demo2Id = demo2!.body.incident_id as string;
+    expect((await demoAsk(true, demo2!.body.token))?.body).toEqual({ query_id: `l-${demo2Id}-001` });
+    expect((await demoAsk(false, demo2!.body.token))?.status).toBe(200);
+    expect((await demoAsk(true, demo2!.body.token))?.body).toEqual({ error: "rate_limited", retry_after_s: 600 });
+    // A drill's live query is not refused because a demo ran live; a second one within 10 min is.
+    s.ops.updateIncident(demo2Id, { state: "resolved" });
+    const drill = await s.call("POST", "/api/scan", scan(TEST_PIN, { drill: true }));
+    const drillId = drill!.body.incident_id as string;
+    const familyAsk = () => s.call("POST", "/api/logistics", { token: drill!.body.token, need: "parking", place: "hosp_02", live: true });
+    expect((await familyAsk())?.body).toEqual({ query_id: `l-${drillId}-001` });
+    expect((await familyAsk())?.body).toEqual({ error: "rate_limited", retry_after_s: 600 });
+    expect((await queriesAtDesk(s)).filter(([, , live]) => live)).toEqual([
+      [`l-${demo2Id}-001`, demo2Id, true],
+      [`l-${drillId}-001`, drillId, true],
+    ]);
+    expect((await queriesAtDesk(s))[0]).toEqual(["l-0333-001", null, false]);
+  });
+
+  test("SEC-20: a body not sent as application/json is 415 and changes nothing (no cross-site simple POSTs)", async () => {
+    const s = setup();
+    const url = new URL("/api/logistics", BASE);
+    const send = async (path: string, body: unknown, type: string | null) => {
+      const u = new URL(path, BASE);
+      const res = await s.api.handle(new Request(u, { method: "POST", headers: type === null ? {} : { "content-type": type }, body: JSON.stringify(body) }), u);
+      return { status: res!.status, body: (await res!.json()) as Record<string, unknown> };
+    };
+    const query = { token: null, need: "parking", place: "hosp_02", live: false };
+    for (const type of ["text/plain", "application/x-www-form-urlencoded", "multipart/form-data; boundary=x", null]) {
+      const r = await send(url.pathname, query, type);
+      expect(r.status).toBe(415);
+      expect(validate(API_SCHEMAS.ApiError, r.body)).toEqual([]);
+    }
+    expect((await send("/api/demo", { demo_pin: "4242" }, "text/plain")).status).toBe(415);
+    expect((await send("/api/phones/join", { role: "aunt", incident_id: null }, "text/plain")).status).toBe(415);
+    expect(s.ops.incidents()).toEqual([]);
+    expect(await queriesAtDesk(s)).toEqual([]);
+    expect((await send(url.pathname, query, "application/json; charset=utf-8")).body).toEqual({ query_id: "l-0333-001" });
   });
 
   test("a deck is served without p to its labeler; labels go to desk_in.labels", async () => {
