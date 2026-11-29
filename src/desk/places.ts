@@ -20,7 +20,8 @@ export interface WeekHours {
 
 /** Record kinds a places run can fill, and the Maps categories that count as that kind. */
 export const PLACE_KINDS = {
-  pharmacy: { query: "24 hour pharmacy", category: /pharmac|drug ?store|chemist/i },
+  // "24 hour pharmacy" with coordinates returned 0 items (MEASURED 10:20 UTC); open-now is computed in code anyway.
+  pharmacy: { query: "pharmacy", category: /pharmac|drug ?store|chemist/i },
   parking: { query: "parking garage", category: /parking/i },
   hotel: { query: "hotel", category: /hotel|inn|lodging|suites/i },
   urgent_care: { query: "urgent care", category: /urgent care|walk-in clinic|medical clinic/i },

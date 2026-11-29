@@ -175,7 +175,7 @@ export function sommelierCandidates(choice: Choice): LogisticsAnswer["candidates
     actor: c.actor,
     score: c.score,
     feasible: c.feasible,
-    note: displayText(c === choice.chosen ? `chosen: about $${(c.est_usd ?? 0).toFixed(5)} per run` : c.feasible ? "fits the cap" : (c.reasons[0] ?? "not feasible"), 120),
+    note: displayText(c === choice.chosen ? `chosen: about $${(c.est_usd ?? 0).toFixed(5)} per run` : !c.feasible ? (c.reasons[0] ?? "not feasible") : c.has_recipe ? "fits the cap" : "fits the cap; no input recipe here yet", 120),
   }));
 }
 
