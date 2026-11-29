@@ -37,3 +37,26 @@ What this shows:
   gateway on 127.0.0.1 reached through core `call()`. The fake Box runs in memory or in a temp directory. No Pushover,
   Box or Sprite was created or called.
 - Afterwards `~/dev-w6` was deleted from hg-dev, because its `demo/` holds the canary text (see W7's M10 cleanup).
+
+## Integration fix round 1 (14:40–14:58 UTC): W6-P2R-01 and W6-P2R-02
+
+Both fixes are offline. Pushover and Box are not connected (the orchestrator's live-connectors file at 13:56 UTC), so
+no Pushover, Box or Sprite was called; the pager tests use a fake transport, or a fake connector gateway on 127.0.0.1
+reached through core `call()`.
+
+| When, at commit | Where | Command | Result |
+|---|---|---|---|
+| 14:57:00–14:57:06, `57fdd57` | hg-dev (Linux 6.12, Bun 1.4.4), `git archive HEAD` into a new `~/dev-w6-i1-1` | `bun install && bun test test/demo test/pager test/contracts test/airlock-io && bunx tsc --noEmit -p tsconfig/w6.json`, then `bun run src/demo/seed.ts check` | exit 0 each. 234 pass, 0 fail, 2785 `expect()` calls, 1.51 s; both seeds byte-identical, the same sizes and hashes as at 08:11 |
+| 14:57:40–14:57:42, working tree at `83420e4` (W6 files as at `57fdd57`) | laptop (macOS, Bun 1.4.5) | the same, with `AGENT_HOME=$(mktemp -d)` | exit 0 each. 234 pass, 0 fail, 2785 `expect()` calls, 1.31 s |
+
+The verifier's offline probe for W6-P2R-01, re-run after `7e505a9` (a fake transport, so the answers are the ones the
+probe chose):
+- a typo'd key (400 `{"user":"invalid","errors":["user key is invalid"]}`): still muted; Ben's real page reaches the UI only (right);
+- a valid key whose account has no active device (400 `{"errors":["user has no active devices"]}`): `valid: null`, reported as
+  not checked; Ben's real emergency page goes to Pushover (1 `messages.json` call, backend `pushover`);
+- a 400 about the app token: both keys `valid: null`; Ben's real page goes to Pushover.
+A second `validateUsers` still does not re-send a refused request (a 4xx is never re-sent unchanged, BUILD_SPEC §3.5); it
+gives the first answer again.
+
+`~/dev-w6-i1-1` is still on hg-dev (remote scripts may not `rm -rf`), and its `demo/` holds the canary text: it is for
+W7's M10 cleanup.
