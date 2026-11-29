@@ -7,7 +7,7 @@ import { zstdCompressSync } from "node:zlib";
 import { SHELF_MANIFEST_PATH } from "../src/cli/door.ts";
 import { SHELF_EGRESS } from "../src/cli/shelf-pins.ts";
 import { buildShelf, shelfManifest, type ShelfSources } from "../src/cli/shelf-fetch.ts";
-import { shelfBuild, SHELF_STATUS, START_ARGV, STOP_ARGV } from "../src/cli/shelf.ts";
+import { RUN_ARGV, shelfBuild, SHELF_STATUS, STOP_ARGV } from "../src/cli/shelf.ts";
 import { DOOR_EGRESS, networkPolicyMatches, V, type ExecResult } from "../src/shared/contracts.ts";
 import { execOk, fakeFleet, sprite, type FakeFleet } from "./fixtures/cli/fakes.ts";
 
@@ -24,7 +24,7 @@ function door(job: (fleet: FakeFleet) => void, policy: unknown = { rules: [...DO
     sprites: [sprite("bg-door")],
     policies: { "bg-door": { network: policy } },
     exec: (_name, argv): ExecResult => {
-      if (argv === START_ARGV) job(fleet);
+      if (argv === RUN_ARGV) job(fleet);
       return execOk("");
     },
   });
@@ -58,6 +58,7 @@ describe("shelf build --prod: the egress window", () => {
     expect(r1).toMatchObject({ ok: false, detail: "shelf.js failed at failed: sha256 mismatch" });
     expect(networkOps(failed).slice(-2)).toEqual(["set DOOR_EGRESS", "get"]);
     expect(failed.calls.some((c) => c.op === "exec" && c.ctx.argv === STOP_ARGV)).toBe(true);
+    // the exec came back (its time ran out) while the status still says running
     const stuck = door((f) => f.files.set(`bg-door:${SHELF_STATUS}`, enc(JSON.stringify({ state: "running", step: "model: blob", at: NOW.toISOString(), ms: 5 }))));
     const r2 = await run(stuck, { deadlineMs: 10_000 });
     expect(r2.ok).toBe(false);
@@ -73,6 +74,22 @@ describe("shelf build --prod: the egress window", () => {
     expect(r).toMatchObject({ ok: false, detail: "exec stalled" });
     expect(networkOps(fleet).slice(-2)).toEqual(["set DOOR_EGRESS", "get"]);
     expect(fleet.calls.at(-1)).toMatchObject({ op: "service_start", ctx: { service: "door" } });
+  });
+
+  test("a status read that stalls does not end the build (MEASURED: one did at 10:27 UTC)", async () => {
+    const fleet = door(done);
+    let stalls = 0;
+    const flaky = {
+      ...fleet,
+      readFile: async (name: string, path: string) => {
+        if (path === SHELF_STATUS && stalls++ === 0) throw new Error("GET /v1/sprites/bg-door/fs/read: no answer within 5000 ms");
+        return fleet.readFile(name, path);
+      },
+    };
+    let t = NOW.getTime();
+    const r = await shelfBuild({ fleet: flaky, script: enc("SHELF"), sleep: async (ms) => void (t += ms), now: () => new Date(t), log: () => {}, pollMs: 1_000 });
+    expect(r.ok).toBe(true);
+    expect(stalls).toBeGreaterThan(1);
   });
 
   test("no window is opened over an egress that is not DOOR_EGRESS", async () => {

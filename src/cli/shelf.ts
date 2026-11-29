@@ -4,7 +4,8 @@
  *   1. bg-door's egress must read back as DOOR_EGRESS before anything opens.
  *   2. The door service is stopped (a door holding the token never runs during the window).
  *   3. dist/shelf.js goes to bg-door; the egress window SHELF_EGRESS is POSTed and must read back.
- *   4. shelf.js runs detached on bg-door (it outlives the exec session) and writes a status file; the laptop polls it.
+ *   4. shelf.js runs on bg-door inside one long exec (MEASURED 10:27 UTC: a `setsid nohup … &` job died with its exec
+ *      session before writing a byte), while the laptop polls its status file for progress.
  *   5. finally: DOOR_EGRESS is POSTed and read back, whatever happened; a job still running is stopped first.
  *   6. The door service is started again, and shelf/manifest.json must validate (V.shelfManifest).
  * Only this command changes bg-door's network policy, and never its privileges.
@@ -19,12 +20,11 @@ import { SHELF_EGRESS } from "./shelf-pins.ts";
 
 export const SHELF_SCRIPT = `${PATHS.door.app}/shelf.js`;
 export const SHELF_STATUS = `${PATHS.door.state}/shelf-build.json`;
-export const SHELF_LOG = `${PATHS.door.state}/shelf-build.log`;
 /** 2.58 GB inside Fly took about 107 s through install.sh plus a pull (spike-fleet §4); leave room, then close the window. */
 export const SHELF_DEADLINE_MS = 15 * 60_000;
 const POLL_MS = 5_000;
 
-export const START_ARGV: readonly string[] = ["bash", "-c", `setsid nohup ${PATHS.bun} run ${SHELF_SCRIPT} ${PATHS.door.shelf} ${SHELF_STATUS} > ${SHELF_LOG} 2>&1 < /dev/null &`];
+export const RUN_ARGV: readonly string[] = [PATHS.bun, "run", SHELF_SCRIPT, PATHS.door.shelf, SHELF_STATUS];
 export const STOP_ARGV: readonly string[] = ["bash", "-c", `pkill -f '${SHELF_SCRIPT}' || true`];
 
 export interface ShelfDeps {
@@ -54,30 +54,45 @@ async function setAndReadBack(fleet: Fleet, rules: readonly NetworkRule[]): Prom
   return { ok: networkPolicyMatches(back, rules), got: rulesText(back) };
 }
 
+/** The job's status file; null if it is not there yet, or a read stalls (MEASURED: one did, at 10:27 UTC). */
 async function readStatus(fleet: Fleet): Promise<ShelfStatus | null> {
-  const raw = await fleet.readFile(DOOR_SPRITE, SHELF_STATUS);
-  if (!raw) return null;
   try {
-    return JSON.parse(new TextDecoder().decode(raw)) as ShelfStatus;
+    const raw = await fleet.readFile(DOOR_SPRITE, SHELF_STATUS);
+    return raw ? (JSON.parse(new TextDecoder().decode(raw)) as ShelfStatus) : null;
   } catch {
     return null;
   }
 }
 
-/** Poll the job's status file until it is done or failed, or the deadline passes. */
-async function waitForJob(d: ShelfDeps): Promise<ShelfStatus | null> {
-  const deadline = d.now().getTime() + (d.deadlineMs ?? SHELF_DEADLINE_MS);
+/** Run shelf.js in one exec that lasts until it is done, logging each new step from its status file meanwhile. */
+async function runJob(d: ShelfDeps): Promise<ShelfStatus | null> {
+  let running = true;
   let step = "";
-  for (;;) {
-    const s = await readStatus(d.fleet);
-    if (s && s.step !== step) {
-      step = s.step;
-      d.log(`  ${DOOR_SPRITE}: ${s.state} · ${s.step} · ${Math.round(s.ms / 1000)} s`);
+  const report = (s: ShelfStatus | null) => {
+    if (!s || s.step === step) return;
+    step = s.step;
+    d.log(`  ${DOOR_SPRITE}: ${s.state} · ${s.step} · ${Math.round(s.ms / 1000)} s`);
+  };
+  const progress = (async () => {
+    while (running) {
+      await d.sleep(d.pollMs ?? POLL_MS);
+      if (running) report(await readStatus(d.fleet));
     }
-    if (s && s.state !== "running") return s;
-    if (d.now().getTime() >= deadline) return s;
-    await d.sleep(d.pollMs ?? POLL_MS);
+  })();
+  try {
+    await d.fleet.exec(DOOR_SPRITE, RUN_ARGV, { timeoutMs: d.deadlineMs ?? SHELF_DEADLINE_MS });
+  } finally {
+    running = false;
+    await progress;
   }
+  for (let tries = 0; tries < 3; tries++) {
+    const s = await readStatus(d.fleet);
+    if (s) {
+      report(s);
+      return s;
+    }
+  }
+  return null;
 }
 
 /** Stop the door service; false if it was never defined. */
@@ -104,8 +119,7 @@ export async function shelfBuild(d: ShelfDeps): Promise<ShelfOutcome> {
     const open = await setAndReadBack(d.fleet, SHELF_EGRESS);
     if (!open.ok) throw new Error(`the egress window reads back as ${open.got}`);
     d.log(`  ${DOOR_SPRITE}: egress window open (read back: ${open.got})`);
-    await d.fleet.exec(DOOR_SPRITE, START_ARGV);
-    job = await waitForJob(d);
+    job = await runJob(d);
     if (job?.state !== "done") failure = job ? `shelf.js ${job.state} at ${job.step}${job.error ? `: ${job.error}` : ""}` : "shelf.js wrote no status";
   } catch (e) {
     failure = e instanceof Error ? e.message : String(e);
