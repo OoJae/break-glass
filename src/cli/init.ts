@@ -1,7 +1,8 @@
 /** `./break-glass init --dev`: the dev door's home, the fridge-card QR, then `deploy desk --dev`. No admin writes. */
 import { relative } from "node:path";
 import { flagValue, hasFlag, targetMode, UsageError } from "./args.ts";
-import { deployDeskFromHome, printDeploy } from "./deploy.ts";
+import { printDeploy } from "./deploy-cmd.ts";
+import { deployDeskFromHome } from "./desk.ts";
 import { ENV } from "../shared/contracts.ts";
 import { DEMO_FAMILY_SOURCE, initDevHome, TEST_FAMILY_ID } from "./devhome.ts";
 import { doorHome, userPath, type Command } from "./io.ts";
@@ -27,6 +28,6 @@ export const initCommand: Command = {
     io.out(terminalQr(url));
     io.out("deploy desk --dev:");
     const bundle = flagValue(args, "bundle");
-    return printDeploy(io, await deployDeskFromHome(io, "dev", bundle ? userPath(io, bundle) : undefined));
+    return printDeploy(io, await deployDeskFromHome(io, "dev", root, bundle ? userPath(io, bundle) : undefined));
   },
 };

@@ -1,0 +1,191 @@
+/**
+ * `deploy door --prod` (BUILD_SPEC §5 W5, §3.9): door.js with the UI's public/ beside it, glass.js and the fake Box seed
+ * in PATHS.door.app, the family files in PATHS.door.secrets, then the hardened `door` service (http_port 8080), checked
+ * with /health from inside bg-door for up to 20 s. The URL keeps `auth: sprite` (private): deploy never changes it.
+ *
+ * The door's backends follow what exists, so a deploy before the connectors arrive still runs (Setup A-minus):
+ *   pager   webphones until --pager pushover (the Pushover connector is the user's to add)
+ *   box     the gateway only once BG_BOX_CONNECTIONS holds a connection id; else the fake Box
+ *   shelf   push only once the shelf manifest on bg-door validates (`shelf build --prod`); else off
+ *   desk    always bgx-desk: until `init --prod` creates it, the door runs with its desk courier off
+ * hmac.key is not deployed: the door makes it on first start (0400) and keeps it, so signed links survive a redeploy.
+ */
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { join, relative } from "node:path";
+import {
+  backendsFromEnv,
+  BOX_BACKENDS,
+  DESK_SPRITE,
+  DOOR_SPRITE,
+  hardenedService,
+  PAGER_BACKENDS,
+  parseBoxConnections,
+  PATHS,
+  SHELF_BACKENDS,
+  V,
+  type BoxBackend,
+  type FamilyConfig,
+  type Fleet,
+  type PagerBackend,
+  type ServiceDef,
+  type ShelfBackend,
+} from "../shared/contracts.ts";
+import { UsageError } from "./args.ts";
+import { deployApp, type AppFile, type Check, type DeployOptions, type DeployResult } from "./deploy.ts";
+
+export const DOOR_SERVICE = "door";
+export const DOOR_PORT = 8080;
+/** §5 W5: the door must answer /health within 20 s of its restart. */
+export const HEALTH_DEADLINE_MS = 20_000;
+const HEALTH_POLL_MS = 1_000;
+export const SHELF_MANIFEST_PATH = `${PATHS.door.shelf}/manifest.json`;
+/** Run on bg-door, not on a glass: the door's own port, never the public URL (it stays private). */
+export const HEALTH_ARGV: readonly string[] = ["curl", "-sS", "-m", "2", "-w", "\\n%{http_code}", `http://127.0.0.1:${DOOR_PORT}/health`];
+
+export interface DoorBackendChoice {
+  pager: PagerBackend;
+  box: BoxBackend;
+  shelf: ShelfBackend;
+  boxConnections: string | null;
+  /** The real family is deployed too (BG_FAMILY set). Without it, /api/scan answers 503 and demos still work. */
+  family: boolean;
+  doorUrl: string;
+  maxGlasses: number;
+}
+
+/** The door service's environment. Nothing in it is secret: the token stays in its file. */
+export function doorEnv(c: DoorBackendChoice): Record<string, string> {
+  const env: Record<string, string> = {
+    BG_MODE: "prod",
+    BG_TRANSPORT: "token",
+    BG_PAGER: c.pager,
+    BG_BOX: c.box,
+    BG_SHELF: c.shelf,
+    BG_DESK: DESK_SPRITE,
+    BG_DOOR_HOME: PATHS.door.root,
+    BG_DOOR_URL: c.doorUrl,
+    BG_TOKEN_FILE: PATHS.door.token,
+    BG_DEMO_FAMILY: PATHS.door.demoFamily,
+    BG_MAX_GLASSES: String(c.maxGlasses),
+    PORT: String(DOOR_PORT),
+    AGENT_HOME: PATHS.door.agentHome,
+    ...(c.family ? { BG_FAMILY: PATHS.door.family } : {}),
+    ...(c.boxConnections ? { BG_BOX_CONNECTIONS: c.boxConnections } : {}),
+  };
+  backendsFromEnv(env); // throws on a combination the door would refuse
+  if (c.box === "gateway" && !c.boxConnections) throw new UsageError("--box gateway needs BG_BOX_CONNECTIONS (binder=<id>,demo=<id>)");
+  return env;
+}
+
+export function doorServiceDef(env: Record<string, string>): ServiceDef {
+  return hardenedService(PATHS.bun, ["run", PATHS.door.bundle, "serve"], { dir: PATHS.door.root, env, http_port: DOOR_PORT });
+}
+
+/** Every file under `dir`, as paths relative to it, sorted. */
+function walk(dir: string, base = dir): string[] {
+  return readdirSync(dir)
+    .sort()
+    .flatMap((n) => {
+      const p = join(dir, n);
+      return statSync(p).isDirectory() ? walk(p, base) : [relative(base, p)];
+    });
+}
+
+export interface DoorSources {
+  /** dist/public, copied from src/ui/public by `bundle door`. */
+  publicDir: string;
+  glassBundle: string;
+  fakeSeed: string;
+  demoFamily: FamilyConfig;
+  family: FamilyConfig | null;
+}
+
+const enc = (s: string) => new TextEncoder().encode(s);
+const familyText = (f: FamilyConfig) => enc(`${JSON.stringify(f, null, 2)}\n`);
+
+/** The files the door reads besides door.js. The seed and both families are validated first. */
+export function doorFiles(s: DoorSources): AppFile[] {
+  if (!existsSync(s.publicDir)) throw new Error(`${s.publicDir} does not exist: build the door bundle first`);
+  V.fakeBoxSeed.parse(JSON.parse(readFileSync(s.fakeSeed, "utf8")));
+  if (s.demoFamily.family_id !== "demo") throw new Error(`the Demo Family file is family ${s.demoFamily.family_id}`);
+  if (s.family?.family_id === "demo") throw new Error("--family must be a real family, not the Demo Family");
+  return [
+    ...walk(s.publicDir).map((rel) => ({ path: `${PATHS.door.app}/public/${rel}`, data: new Uint8Array(readFileSync(join(s.publicDir, rel))) })),
+    { path: PATHS.door.glassBundle, data: new Uint8Array(readFileSync(s.glassBundle)) },
+    { path: PATHS.door.fakeSeed, data: new Uint8Array(readFileSync(s.fakeSeed)) },
+    { path: PATHS.door.demoFamily, data: familyText(s.demoFamily), mode: "0600" },
+    ...(s.family ? [{ path: PATHS.door.family, data: familyText(s.family), mode: "0600" }] : []),
+  ];
+}
+
+/** Parse `curl -w '\n%{http_code}'` output: the body, then the status on the last line. */
+export function parseHealth(stdout: string): { status: number; mode: string | null; version: string | null } {
+  const lines = stdout.trimEnd().split("\n");
+  const status = Number(lines.pop() ?? "0");
+  try {
+    const body = JSON.parse(lines.join("\n")) as { mode?: unknown; version?: unknown };
+    return { status: Number.isInteger(status) ? status : 0, mode: typeof body.mode === "string" ? body.mode : null, version: typeof body.version === "string" ? body.version : null };
+  } catch {
+    return { status: Number.isInteger(status) ? status : 0, mode: null, version: null };
+  }
+}
+
+/** Poll the door's /health on bg-door until it answers 200 in prod mode, or the deadline passes. */
+export async function doorHealth(fleet: Fleet, o: { deadlineMs?: number; pollMs?: number } = {}): Promise<Check> {
+  const deadline = Date.now() + (o.deadlineMs ?? HEALTH_DEADLINE_MS);
+  let last = "no answer yet";
+  for (;;) {
+    try {
+      const r = await fleet.exec(DOOR_SPRITE, HEALTH_ARGV, { timeoutMs: 5_000 });
+      const h = parseHealth(r.stdout);
+      if (h.status === 200 && h.mode === "prod") return { ok: true, detail: `/health 200 (mode prod, version ${h.version ?? "?"})` };
+      last = h.status ? `/health ${h.status}${h.mode ? ` (mode ${h.mode})` : ""}` : `no answer on port ${DOOR_PORT}: ${(r.stderr || r.stdout).trim().slice(0, 120)}`;
+    } catch (e) {
+      last = e instanceof Error ? e.message : String(e);
+    }
+    if (Date.now() >= deadline) return { ok: false, detail: `${last} after ${Math.round((o.deadlineMs ?? HEALTH_DEADLINE_MS) / 1000)} s` };
+    await Bun.sleep(o.pollMs ?? HEALTH_POLL_MS);
+  }
+}
+
+/** shelf = push only if bg-door holds a manifest that validates; otherwise off. */
+export async function shelfOnDoor(fleet: Fleet): Promise<ShelfBackend> {
+  const raw = await fleet.readFile(DOOR_SPRITE, SHELF_MANIFEST_PATH);
+  if (!raw) return "off";
+  return V.shelfManifest.check(JSON.parse(new TextDecoder().decode(raw))).ok ? "push" : "off";
+}
+
+function pick<T extends string>(value: string | undefined, allowed: readonly T[], fallback: T, flag: string): T {
+  if (value === undefined) return fallback;
+  if (!(allowed as readonly string[]).includes(value)) throw new UsageError(`--${flag} must be ${allowed.join(" | ")}`);
+  return value as T;
+}
+
+/** The door's backends from the flags and what exists now (see the header). */
+export async function chooseBackends(fleet: Fleet, o: { pager?: string; box?: string; shelf?: string; boxConnections?: string; family: boolean; maxGlasses: number }): Promise<DoorBackendChoice> {
+  const door = await fleet.get(DOOR_SPRITE);
+  if (!door?.url) throw new Error(`${DOOR_SPRITE} does not exist or has no URL`);
+  const conns = o.boxConnections ? parseBoxConnections(o.boxConnections) : null;
+  const hasBox = Boolean(conns?.binder || conns?.demo);
+  return {
+    pager: pick(o.pager, PAGER_BACKENDS, "webphones", "pager"),
+    box: pick(o.box, BOX_BACKENDS, hasBox ? "gateway" : "fake", "box"),
+    shelf: pick(o.shelf, SHELF_BACKENDS, await shelfOnDoor(fleet), "shelf"),
+    boxConnections: hasBox ? o.boxConnections! : null,
+    family: o.family,
+    doorUrl: door.url.replace(/\/+$/, ""),
+    maxGlasses: o.maxGlasses,
+  };
+}
+
+export async function deployDoor(fleet: Fleet, d: { bundle: Uint8Array; sources: DoorSources; backends: DoorBackendChoice; health?: () => Promise<Check> }, o: DeployOptions): Promise<DeployResult> {
+  const env = doorEnv(d.backends);
+  const files = doorFiles(d.sources);
+  o.log(`${DOOR_SPRITE}: pager ${env.BG_PAGER}, box ${env.BG_BOX}, shelf ${env.BG_SHELF}, desk ${env.BG_DESK}, ${d.backends.family ? "the real family" : "no real family (/api/scan answers 503)"}, ${files.length} files`);
+  return deployApp(
+    fleet,
+    { sprite: DOOR_SPRITE, service: DOOR_SERVICE, bundlePath: PATHS.door.bundle, def: doorServiceDef(env), files, probe: d.health ?? (() => doorHealth(fleet)) },
+    d.bundle,
+    o,
+  );
+}

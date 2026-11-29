@@ -5,7 +5,7 @@
 import { accessCommand } from "./access.ts";
 import { parseArgs, UsageError } from "./args.ts";
 import { bundleCommand } from "./bundle.ts";
-import { deployCommand } from "./deploy.ts";
+import { deployCommand } from "./deploy-cmd.ts";
 import { initCommand } from "./init.ts";
 import { cliAgentHome, processIo, type CliIo, type Command } from "./io.ts";
 import { reapCommand } from "./reap.ts";

@@ -1,89 +1,184 @@
 import { describe, expect, test } from "bun:test";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { deployApp, deployDesk, deskConfigFiles, deskServiceDef, type AppTarget, type Check } from "../src/cli/deploy.ts";
+import { deployApp, type AppTarget, type Check } from "../src/cli/deploy.ts";
+import { deckFiles, deployDesk, deskConfigFiles, deskServiceDef, jevFixtureFiles, DESK_JEV_FIXTURES } from "../src/cli/desk.ts";
 import { loadFamily } from "../src/cli/devhome.ts";
 import { REPO_ROOT } from "../src/cli/io.ts";
-import { hardenedService, isHardened, PATHS, type ServiceDef } from "../src/shared/contracts.ts";
+import { hardenedService, isHardened, PATHS, V, type ServiceDef } from "../src/shared/contracts.ts";
 import { fakeFleet, sprite } from "./fixtures/cli/fakes.ts";
 
 const DEMO = loadFamily(join(REPO_ROOT, "test/fixtures/cli/family.demo.json"));
 const enc = (s: string) => new TextEncoder().encode(s);
 const dec = (b: Uint8Array | undefined) => (b ? new TextDecoder().decode(b) : undefined);
-const TARGET: AppTarget = { sprite: "hg-dev", service: "bg-desk", bundlePath: PATHS.desk.bundle, def: deskServiceDef("dev") };
-const checks = (...results: boolean[]) => {
-  let i = 0;
-  return async (): Promise<Check> => ({ ok: results[Math.min(i++, results.length - 1)]!, detail: "check" });
+const CONFIG = `${PATHS.desk.config}/demo.json`;
+const NEW_FILE = `${PATHS.desk.decks}/deck-new.json`;
+const TARGET: AppTarget = {
+  sprite: "hg-dev",
+  service: "bg-desk",
+  bundlePath: PATHS.desk.bundle,
+  def: deskServiceDef("dev"),
+  files: [
+    { path: CONFIG, data: enc("NEW CONFIG") },
+    { path: NEW_FILE, data: enc("NEW DECK") },
+  ],
 };
+const quiet = { log: () => {}, settleMs: 0 };
+/** A probe that answers from a list (the last answer repeats). */
+const probes = (...results: boolean[]) => {
+  let i = 0;
+  return async (): Promise<Check> => ({ ok: results[Math.min(i++, results.length - 1)]!, detail: "probe" });
+};
+function deskWithOld(opts: Parameters<typeof fakeFleet>[0] = {}) {
+  const fleet = fakeFleet({ sprites: [sprite("hg-dev")], ...opts });
+  fleet.files.set(`hg-dev:${PATHS.desk.bundle}`, enc("OLD"));
+  fleet.files.set(`hg-dev:${CONFIG}`, enc("OLD CONFIG"));
+  return fleet;
+}
+const at = (fleet: ReturnType<typeof fakeFleet>, path: string) => dec(fleet.files.get(`hg-dev:${path}`));
 
 describe("deployApp", () => {
-  test("restores the previous bundle and restarts it when the check fails", async () => {
-    const fleet = fakeFleet({ sprites: [sprite("hg-dev")] });
-    fleet.files.set(`hg-dev:${PATHS.desk.bundle}`, enc("OLD"));
-    const r = await deployApp(fleet, TARGET, enc("NEW"), checks(false, true), () => {});
+  test("a passing deploy keeps the previous bundle as .prev and leaves the new files", async () => {
+    const fleet = deskWithOld();
+    const r = await deployApp(fleet, { ...TARGET, probe: probes(true) }, enc("NEW"), quiet);
+    expect(r).toMatchObject({ ok: true, rolledBack: false });
+    expect(r.detail).toContain("2 files read back");
+    expect([at(fleet, PATHS.desk.bundle), at(fleet, `${PATHS.desk.bundle}.prev`), at(fleet, CONFIG), at(fleet, NEW_FILE)]).toEqual(["NEW", "OLD", "NEW CONFIG", "NEW DECK"]);
+  });
+
+  test("deploy restores on a failed health check: previous bundle and files back, restarted, the same check passes", async () => {
+    const fleet = deskWithOld();
+    const r = await deployApp(fleet, { ...TARGET, probe: probes(false, true) }, enc("NEW"), quiet);
     expect(r).toMatchObject({ ok: false, rolledBack: true });
-    expect(r.detail).toContain("restored the previous bundle (it passes)");
-    expect(dec(fleet.files.get(`hg-dev:${PATHS.desk.bundle}`))).toBe("OLD");
-    expect(dec(fleet.files.get(`hg-dev:${PATHS.desk.bundle}.failed`))).toBe("NEW");
+    expect(r.detail).toBe("check failed (probe); restored the previous bundle (it passes the same check)");
+    expect([at(fleet, PATHS.desk.bundle), at(fleet, `${PATHS.desk.bundle}.failed`), at(fleet, CONFIG), at(fleet, NEW_FILE)]).toEqual(["OLD", "NEW", "OLD CONFIG", undefined]);
     const puts = fleet.calls.filter((c) => c.op === "service_put");
     expect(puts.length).toBe(2);
     expect(puts.every((c) => isHardened(c.ctx.def!))).toBe(true);
   });
 
-  test("keeps the previous bundle as .prev when the check passes", async () => {
-    const fleet = fakeFleet({ sprites: [sprite("hg-dev")] });
-    fleet.files.set(`hg-dev:${PATHS.desk.bundle}`, enc("OLD"));
-    const r = await deployApp(fleet, TARGET, enc("NEW"), checks(true), () => {});
-    expect(r).toMatchObject({ ok: true, rolledBack: false });
-    expect(dec(fleet.files.get(`hg-dev:${PATHS.desk.bundle}`))).toBe("NEW");
-    expect(dec(fleet.files.get(`hg-dev:${PATHS.desk.bundle}.prev`))).toBe("OLD");
+  test("a PUT that throws rolls back too: the previous bundle is restored and restarted", async () => {
+    const fleet = deskWithOld({ failOps: { service_put: 1 } });
+    const r = await deployApp(fleet, TARGET, enc("NEW"), quiet);
+    expect(r).toMatchObject({ ok: false, rolledBack: true });
+    expect(r.detail).toBe("deploy failed (fake fleet: service_put hg-dev → 500); restored the previous bundle (it passes the same check)");
+    expect([at(fleet, PATHS.desk.bundle), at(fleet, CONFIG), at(fleet, NEW_FILE)]).toEqual(["OLD", "OLD CONFIG", undefined]);
+    expect(fleet.calls.filter((c) => c.op === "service_put").length).toBe(2);
+    expect(fleet.services.get("hg-dev:bg-desk")).toBeDefined();
   });
 
-  test("a first deploy that fails its check stops the service, since nothing can be restored", async () => {
+  test("a stop that throws rolls back before the new bundle ever runs", async () => {
+    const fleet = deskWithOld({ failOps: { service_stop: 1 } });
+    const r = await deployApp(fleet, TARGET, enc("NEW"), quiet);
+    expect(r).toMatchObject({ ok: false, rolledBack: true });
+    expect(r.detail).toStartWith("deploy failed (fake fleet: service_stop hg-dev → 500)");
+    expect(at(fleet, PATHS.desk.bundle)).toBe("OLD");
+  });
+
+  test("after a rollback the check expects the previous sha256, so a restore that worked is reported as working", async () => {
+    const fleet = deskWithOld();
+    let reads = 0;
+    const lossy = {
+      ...fleet,
+      readFile: async (name: string, path: string) => (path === PATHS.desk.bundle && ++reads === 2 ? enc("TRUNCATED") : fleet.readFile(name, path)),
+    };
+    const r = await deployApp(lossy, TARGET, enc("NEW"), quiet);
+    expect(r.detail).toContain("reads back as sha256");
+    expect(r.detail).toEndWith("restored the previous bundle (it passes the same check)");
+    expect(at(fleet, PATHS.desk.bundle)).toBe("OLD");
+  });
+
+  test("a first deploy that fails stops the service and removes the files it added", async () => {
     const fleet = fakeFleet({ sprites: [sprite("hg-dev")] });
-    const r = await deployApp(fleet, TARGET, enc("NEW"), checks(false), () => {});
+    const r = await deployApp(fleet, { ...TARGET, probe: probes(false) }, enc("NEW"), quiet);
     expect(r).toMatchObject({ ok: false, rolledBack: false });
+    expect(r.detail).toEndWith("nothing to restore, so bg-desk is stopped");
     expect(fleet.calls.at(-1)).toMatchObject({ op: "service_stop", ctx: { service: "bg-desk" } });
+    expect([at(fleet, CONFIG), at(fleet, NEW_FILE)]).toEqual([undefined, undefined]);
   });
 
-  test("an unhardened service is refused before anything is written", async () => {
+  test("with serviceStatus, a service that is not running, not hardened or restarting fails the check", async () => {
+    const cases: Array<[string, (pid: number) => { status: string; pid: number; hardened: boolean }]> = [
+      ["service bg-desk is exited", (pid) => ({ status: "exited", pid, hardened: true })],
+      ["runs without SERVICE_HARDENING", (pid) => ({ status: "running", pid, hardened: false })],
+      ["restarted while settling", (pid) => ({ status: "running", pid, hardened: true })],
+    ];
+    for (const [want, state] of cases) {
+      let pid = 7; // a new pid on every read: only the third case gets far enough to see it
+      const fleet = fakeFleet({ sprites: [sprite("hg-dev")], serviceStatus: (_n, _s, def) => (def ? { ...state(pid++), started_at: null } : null) });
+      const r = await deployApp(fleet, TARGET, enc("NEW"), quiet);
+      expect(r.ok).toBe(false);
+      expect(r.detail).toContain(want);
+    }
+    const steady = fakeFleet({ sprites: [sprite("hg-dev")], serviceStatus: true });
+    const ok = await deployApp(steady, TARGET, enc("NEW"), quiet);
+    expect(ok.ok).toBe(true);
+    expect(ok.detail).toContain("bg-desk running as pid 101, hardened");
+  });
+
+  test("an unhardened service is refused before anything is read or written", async () => {
     const fleet = fakeFleet({ sprites: [sprite("hg-dev")] });
     const raw: ServiceDef = { cmd: PATHS.bun, args: ["run", PATHS.desk.bundle, "serve"], needs: [] };
-    await expect(deployApp(fleet, { ...TARGET, def: raw }, enc("NEW"), checks(true), () => {})).rejects.toThrow("not hardened");
+    await expect(deployApp(fleet, { ...TARGET, def: raw }, enc("NEW"), quiet)).rejects.toThrow("not hardened");
     expect(fleet.calls).toEqual([]);
   });
 });
 
 describe("the desk", () => {
-  test("every service the CLI defines runs through SERVICE_HARDENING", () => {
+  test("every desk service the CLI defines runs through SERVICE_HARDENING", () => {
     for (const def of [deskServiceDef("dev"), deskServiceDef("prod")]) {
       expect(isHardened(def)).toBe(true);
       expect(def.args).toContain(PATHS.bun);
     }
     expect(deskServiceDef("dev").env).toMatchObject({ BG_MODE: "dev", BG_JEV: "fixtures", AGENT_HOME: PATHS.desk.agentHome });
+    expect(deskServiceDef("prod").env).toMatchObject({ BG_MODE: "prod", BG_JEV: "live" });
     expect(isHardened(hardenedService("x", []))).toBe(true);
   });
 
-  test("deployDesk writes configs and the bundle, then reads both back", async () => {
+  test("W6's decks are validated and deployed under their deck_id; anything not named deck-*.json is left out", () => {
+    const decks = deckFiles();
+    expect(decks.map((d) => d.path)).toEqual(["deck-01", "deck-02", "deck-03"].map((id) => `${PATHS.desk.decks}/${id}.json`));
+    for (const d of decks) expect(V.deck.check(JSON.parse(dec(d.data)!)).ok).toBe(true);
+    const dir = mkdtempSync(join(tmpdir(), "bg-decks-"));
+    writeFileSync(join(dir, "deck-bad.json"), JSON.stringify({ deck_id: "deck-bad" }));
+    expect(() => deckFiles(dir)).toThrow();
+  });
+
+  test("recorded Jev answers go to the desk's fixtures directory by their key", () => {
+    const dir = mkdtempSync(join(tmpdir(), "bg-jev-"));
+    writeFileSync(join(dir, "0123456789abcdef-fedcba9876543210.json"), "{}");
+    writeFileSync(join(dir, "notes.txt"), "x");
+    expect(jevFixtureFiles(dir).map((f) => f.path)).toEqual([`${DESK_JEV_FIXTURES}/0123456789abcdef-fedcba9876543210.json`]);
+    expect(jevFixtureFiles(join(dir, "missing"))).toEqual([]);
+  });
+
+  test("deployDesk writes configs and decks with the bundle, then reads them all back", async () => {
     const fleet = fakeFleet({ sprites: [sprite("hg-dev")] });
     const lines: string[] = [];
-    const r = await deployDesk(fleet, { mode: "dev", families: [DEMO], bundle: enc("DESK"), log: (l) => lines.push(l) });
+    const r = await deployDesk(fleet, { mode: "dev", families: [DEMO], bundle: enc("DESK"), jevDir: join(REPO_ROOT, "test/fixtures/none") }, { log: (l) => lines.push(l), settleMs: 0 });
     expect(r.ok).toBe(true);
-    expect(r.detail).toContain("1 configs read back");
-    expect(dec(fleet.files.get(`hg-dev:${PATHS.desk.config}/demo.json`))).toBe(deskConfigFiles([DEMO])[0]!.text);
-    expect(lines[0]).toBe("hg-dev: 1 desk configs (demo.json)");
+    expect(r.detail).toContain("4 files read back");
+    expect(at(fleet, CONFIG)).toBe(dec(deskConfigFiles([DEMO])[0]!.data));
+    expect(lines[0]).toBe("hg-dev: 1 desk configs (demo.json), 3 decks (deck-01.json, deck-02.json, deck-03.json), 0 recorded Jev answers");
+    expect(lines[1]).toContain('the fixtures backend answers synthetically (model "fixtures")');
   });
 
   test("the read-back catches a bundle that did not land", async () => {
     const fleet = fakeFleet({ sprites: [sprite("hg-dev")] });
-    const lossy = { ...fleet, readFile: async () => enc("TRUNCATED") };
-    const r = await deployDesk(lossy, { mode: "dev", families: [DEMO], bundle: enc("DESK"), log: () => {} });
+    const lossy = { ...fleet, readFile: async (name: string, path: string) => (path === PATHS.desk.bundle ? enc("TRUNCATED") : fleet.readFile(name, path)) };
+    const r = await deployDesk(lossy, { mode: "dev", families: [DEMO], bundle: enc("DESK") }, quiet);
     expect(r.ok).toBe(false);
-    expect(r.detail).toContain("does not read back");
+    expect(r.detail).toContain("reads back as sha256");
   });
 
-  test("deploying to the desk never touches anything outside the bg-desk tree", async () => {
+  test("deploying to hg-dev touches only the bg-desk tree and the bg-desk service: no policy, no checkpoint", async () => {
     const fleet = fakeFleet({ sprites: [sprite("hg-dev")] });
-    await deployDesk(fleet, { mode: "dev", families: [DEMO], bundle: enc("DESK"), log: () => {} });
-    for (const c of fleet.calls) if (c.op.startsWith("fs_")) expect(c.ctx.path!.startsWith(`${PATHS.desk.root}/`)).toBe(true);
+    await deployDesk(fleet, { mode: "dev", families: [DEMO], bundle: enc("DESK") }, quiet);
+    for (const c of fleet.calls) {
+      if (c.op.startsWith("fs_")) expect(c.ctx.path!.startsWith(`${PATHS.desk.root}/`)).toBe(true);
+      if (c.op.startsWith("service_")) expect(c.ctx.service).toBe("bg-desk");
+      expect(["policy_set", "checkpoint", "restore", "create", "destroy"]).not.toContain(c.op);
+    }
   });
 });
