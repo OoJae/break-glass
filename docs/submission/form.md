@@ -1,4 +1,4 @@
-# Google Form answers (draft 1, W7)
+# Google Form answers (draft 2, W7)
 
 The form's ten fields are in `docs/facts/submission-form.md`. It is due 11:59 PM Pacific on Sunday 29 November
 (07:59 UTC Monday); we aim to submit by 02:00 UTC. Fields 1–3 and 9 are personal: the user fills them in, and they
@@ -20,11 +20,11 @@ never go into this repo.
 ## 5. What does your agent do?
 
 > Break Glass is an emergency agent for one family. Scanning the card on the fridge pages everyone on call and
-> creates one Sprite for that incident, the only computer the Box connector lets open the family's binder; Resolve
-> deletes it, so between emergencies nothing can open the binder.
+> creates one Sprite for that incident. The Box connector answers only Sprites named bgx-glass-…, and one exists only
+> during an incident. Resolve deletes it, so between incidents nothing can open the binder.
 
-If Box was simulated in the take, end the second sentence after "for that incident" and add: "It holds the binder in
-RAM with no internet but the Sprites API, and Resolve deletes it."
+If Box was simulated in the take, replace the last two sentences with: "It holds the binder in RAM with no internet
+but the Sprites API, and Resolve deletes it."
 
 ## 6. Which Sprites connectors did you use?
 

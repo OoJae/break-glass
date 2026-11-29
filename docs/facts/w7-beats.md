@@ -19,7 +19,7 @@ MEASURED. What `scripts/beats.ts` saw against a live door, and against W4's fake
 | pages first | pass | 3 on-call pages, the last 2.6 s before the glass was born; first page 8 ms after the POST |
 | ER sheet ≤ 15 s | pass | 14.9 s after the PIN (the door's `t_er_sheet_ms` 14,916) |
 | ack | pass | child_b acked p-800629-001 |
-| re-ring | pass | spouse's p-800629-003 delivered again, still unacked, 60.5 s after the first page (the pager's own shape: same page id and sent_at) |
+| re-ring | pass | spouse's p-800629-003 delivered again, still unacked, 60.5 s after the first page. The checker counts a second delivery of the same page id, whatever its sent_at, and the timings JSON keeps no sent_at, so the re-ring's shape was not observed. W6's pager has stamped a new sent_at on every re-ring since b439056 |
 | ASK answered | pass | child_b answered yes on notify_relative; first desk decision 20.9 s after the PIN |
 | plan edit ≤ poll + 2 s | **fail** | on_call_changed → child_a **33.4 s** after the scripted edit; budget 7 s |
 | logistics from memory | pass | the desk's answer came from memory, with `latency_ms` **18,336**; seen 29.4 s after the request |
@@ -146,8 +146,13 @@ calls.
 records, 0 synthetic, `m1.births` 2, `m1.pin_to_er_sheet_s` p50 14.92 (nearest rank of 14.9 and 21.6),
 `m1.confirmed_404` 2, `m9.glass_out_bytes` 6,950 in 18 files, `m9.provider_bytes_out` 0, `m2.box_writes_outside_window`
 0. `docs/submission/captions.md` is generated from it with `--draft yes`; the four placeholders without a record are
-`m7.live_run_s`, `m8.search_from_memory_s` (W3 has not named the desk's records yet) and `m10.canary_hits` (no probe
-report yet).
+`m7.live_run_s`, `m8.search_from_memory_s` and `m10.canary_hits`. The first two are the desk's own records
+(`src/desk/metrics.ts`), which `./break-glass report --from-desk` pulls from the desk's `reports/metrics.json`; this
+report was run without it. At 12:16:57 UTC the hg-dev desk's `/home/sprite/bg-desk/reports/` held only `audit.json`
+(10:50), so `--from-desk` would add nothing yet. `m10.canary_hits` needs the probe report.
+
+The draft was generated again at 12:17:23 UTC from the same report, for the fix round's caption text (the fake Box
+label on `resolve` and `model_answer`, "Only a computer named bgx-glass-… can open the binder", "Family drills: N").
 
 ## Against W4's fake door (synthetic)
 
@@ -159,3 +164,4 @@ Every run is `synthetic: true`, since the fake door's `/health` version is "fake
 | laptop, :8197 | `--setup B`, `--auto off`, speed 1 | `PASS: 12/12`, exit 0, 13.6 s |
 | laptop, :8198 | `--setup A --runs 2`, `--auto off`, speed 10 | run 1 `PASS: 13/13`; run 2 waited out "429 queue_full: retrying in 30 s", then `PASS: 14/14` with 2 superseded; exit 0 |
 | hg-dev (Bun 1.4.4), :8397 | `--setup B`, `--auto off`, speed 1 | `PASS: 12/12`, exit 0 |
+| laptop, :8291 | `--setup B`, `--auto off`, speed 1, after the fix round (cc5c9be) | `PASS: 12/12`, exit 0 |

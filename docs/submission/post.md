@@ -1,4 +1,4 @@
-# The @flydotio post (draft 1, W7)
+# The @flydotio post (draft 2, W7)
 
 The user posts this from their own account after the repo is public and the video link opens in a private window
 (BUILD_SPEC §11 Q6, Q7). Pick the variant that matches the filmed take: say "Box" only if the take used the live Box
@@ -11,8 +11,8 @@ Variant 1, the take used live Box:
 
 > Break Glass: a Sprite per family emergency.
 >
-> Scan the fridge card, type the PIN: everyone is paged and a new Sprite is made. Box answers only bgx-glass- names,
-> so only it opens the binder. Resolve deletes it.
+> Scan the fridge card, type the PIN: everyone is paged, then one Sprite is made. Box answers only bgx-glass-
+> Sprites, made only for an incident. Resolve deletes it.
 >
 > #Hacksgiving @flydotio
 > <video> <repo>
@@ -37,9 +37,9 @@ the post runs long.
 > I built Break Glass for Fly.io's Hacksgiving: an emergency agent for one family, made of Sprites.
 >
 > When someone scans the card on the fridge and types the family PIN, the door pages everyone on call, then creates
-> one Sprite for this incident. That Sprite is the only computer the Box connector will answer, so it is the only one
-> that can open the family's binder. It writes the ER sheet with plain code, not a model. A second Sprite, the desk,
-> knows the city and the family's lessons, but never sees the binder. Only typed records cross between the two.
+> one Sprite for this incident. The Box connector answers only Sprites named bgx-glass-…, and one exists only during
+> an incident. It writes the ER sheet with plain code, not a model. A second Sprite, the desk, knows the city and the
+> family's lessons, but never sees the binder. Only typed records cross between the two.
 >
 > When the family taps Resolve, the incident's Sprite is deleted, and the delete is checked with a 404. Until the next
 > scan, no computer can open the binder.
