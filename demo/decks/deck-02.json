@@ -163,7 +163,7 @@
         ],
         "place": "hosp_02",
         "needs": {
-          "pet_care_by": null,
+          "pet_care_by": "07:00",
           "school_pickup_by": "15:15",
           "overnight_bag": false,
           "pharmacy_tonight": false,
@@ -247,7 +247,7 @@
         ],
         "place": "hosp_02",
         "needs": {
-          "pet_care_by": null,
+          "pet_care_by": "07:00",
           "school_pickup_by": null,
           "overnight_bag": false,
           "pharmacy_tonight": true,
@@ -361,7 +361,7 @@
         "needs": {
           "pet_care_by": "07:00",
           "school_pickup_by": "15:15",
-          "overnight_bag": false,
+          "overnight_bag": true,
           "pharmacy_tonight": false,
           "parking": true,
           "hotel_for": null
@@ -445,7 +445,7 @@
         "needs": {
           "pet_care_by": "07:00",
           "school_pickup_by": null,
-          "overnight_bag": false,
+          "overnight_bag": true,
           "pharmacy_tonight": false,
           "parking": false,
           "hotel_for": null
@@ -529,7 +529,7 @@
         "needs": {
           "pet_care_by": "07:00",
           "school_pickup_by": null,
-          "overnight_bag": false,
+          "overnight_bag": true,
           "pharmacy_tonight": true,
           "parking": true,
           "hotel_for": null
@@ -583,7 +583,7 @@
         ],
         "place": "hosp_02",
         "needs": {
-          "pet_care_by": null,
+          "pet_care_by": "07:00",
           "school_pickup_by": null,
           "overnight_bag": false,
           "pharmacy_tonight": true,
@@ -613,7 +613,7 @@
         "needs": {
           "pet_care_by": "07:00",
           "school_pickup_by": null,
-          "overnight_bag": false,
+          "overnight_bag": true,
           "pharmacy_tonight": false,
           "parking": true,
           "hotel_for": null
@@ -641,7 +641,7 @@
         "needs": {
           "pet_care_by": "07:00",
           "school_pickup_by": null,
-          "overnight_bag": false,
+          "overnight_bag": true,
           "pharmacy_tonight": true,
           "parking": true,
           "hotel_for": null
@@ -669,7 +669,7 @@
         "needs": {
           "pet_care_by": "07:00",
           "school_pickup_by": null,
-          "overnight_bag": false,
+          "overnight_bag": true,
           "pharmacy_tonight": false,
           "parking": true,
           "hotel_for": null
@@ -697,7 +697,7 @@
         "needs": {
           "pet_care_by": "07:00",
           "school_pickup_by": null,
-          "overnight_bag": false,
+          "overnight_bag": true,
           "pharmacy_tonight": false,
           "parking": true,
           "hotel_for": null
@@ -751,7 +751,7 @@
         ],
         "place": "hosp_02",
         "needs": {
-          "pet_care_by": null,
+          "pet_care_by": "07:00",
           "school_pickup_by": null,
           "overnight_bag": false,
           "pharmacy_tonight": true,
@@ -807,7 +807,7 @@
         ],
         "place": "hosp_02",
         "needs": {
-          "pet_care_by": null,
+          "pet_care_by": "07:00",
           "school_pickup_by": null,
           "overnight_bag": true,
           "pharmacy_tonight": false,
@@ -863,7 +863,7 @@
         ],
         "place": "hosp_02",
         "needs": {
-          "pet_care_by": null,
+          "pet_care_by": "07:00",
           "school_pickup_by": null,
           "overnight_bag": false,
           "pharmacy_tonight": false,
@@ -893,7 +893,7 @@
         "needs": {
           "pet_care_by": "07:00",
           "school_pickup_by": null,
-          "overnight_bag": false,
+          "overnight_bag": true,
           "pharmacy_tonight": true,
           "parking": true,
           "hotel_for": null
@@ -977,7 +977,7 @@
         "needs": {
           "pet_care_by": null,
           "school_pickup_by": null,
-          "overnight_bag": false,
+          "overnight_bag": true,
           "pharmacy_tonight": false,
           "parking": true,
           "hotel_for": null
@@ -1031,7 +1031,7 @@
         ],
         "place": "hosp_02",
         "needs": {
-          "pet_care_by": null,
+          "pet_care_by": "07:00",
           "school_pickup_by": null,
           "overnight_bag": false,
           "pharmacy_tonight": true,
@@ -1089,7 +1089,7 @@
         "needs": {
           "pet_care_by": null,
           "school_pickup_by": null,
-          "overnight_bag": false,
+          "overnight_bag": true,
           "pharmacy_tonight": true,
           "parking": true,
           "hotel_for": null

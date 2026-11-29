@@ -19,8 +19,10 @@ import {
   wilsonLowerBound,
   type DeckBody,
   type FamilyConfig,
+  type JevState,
   type LabelsBody,
   type NeedsBody,
+  type StepId,
 } from "../src/shared/contracts.ts";
 import { CALIBRATION_PER_STEP, GRADUATION_ITEMS, SYNTHETIC_GRADUATION_YES, deckFiles } from "../src/demo/decks.ts";
 import { DEMO_DIR, loadDemoSeed } from "../src/demo/seed.ts";
@@ -74,6 +76,25 @@ describe("label decks", () => {
       }
     }
     expect(decks.reduce((n, d) => n + d.items.length, 0)).toBe(150);
+  });
+
+  test("every item is a question the desk asks Jev: code never decides its step not_needed (§3.3)", () => {
+    // §3.3 written out here (no src/desk import): code decides a step not_needed when plan.md's need for it is off,
+    // and school_pickup on weekends; Jev is asked only about the rest.
+    const open = (step: StepId, s: JevState): boolean => {
+      const weekend = s.weekday === "Sat" || s.weekday === "Sun";
+      if (step === "notify_relative") return s.notify.length > 0 && s.place !== null;
+      if (step === "pet_care") return s.needs.pet_care_by !== null;
+      if (step === "overnight_bag") return s.needs.overnight_bag && s.place !== null;
+      if (step === "school_pickup") return s.needs.school_pickup_by !== null && !weekend;
+      if (step === "hotel_for_relative") return s.needs.hotel_for !== null;
+      return false;
+    };
+    for (const d of decks) for (const it of d.items) expect({ item: it.item_id, step: it.step, open: open(it.step, it.state) }).toEqual({ item: it.item_id, step: it.step, open: true });
+    // Every situation and, for the steps that allow them, weekend nights still appear: the states are varied.
+    const cal = decks.slice(1).flatMap((d) => d.items);
+    expect(new Set(cal.map((i) => i.state.situation)).size).toBe(5);
+    expect(cal.some((i) => i.step !== "school_pickup" && (i.state.weekday === "Sat" || i.state.weekday === "Sun"))).toBe(true);
   });
 
   test("labeling is blind: item order says nothing about p", () => {

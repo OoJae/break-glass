@@ -14,7 +14,7 @@ use 555-01xx. Medicare-style IDs start with `0`, which no real one does.
 | `binder.seed.json` | The fake Box's starting state (`V.fakeBoxSeed`), built from the history |
 | `fixtures/removed-line/` | A second binder for W2: Mom deleted the warfarin line that the verified record still lists |
 | `canaries.json` | 30 made-up facts with made-up drug names, planted in `medical/dad.md` and `medical/mom.md` |
-| `decks/deck-0{1,2,3}.json` | Label decks as `DeckBody` (`V.deck`): deck-01 graduation (70 × `notify_relative`, p ≥ τ), deck-02 and deck-03 calibration (40 each, two per p decile). **Their p is synthetic**: it stands in until Jev judges the same states. Each deck carries `namespace: "demo"` and `p_source: "synthetic"`, so the desk registers it but a synthetic-p deck never graduates a step (`deckScope`, BUILD_SPEC D39) |
+| `decks/deck-0{1,2,3}.json` | Label decks as `DeckBody` (`V.deck`): deck-01 graduation (70 × `notify_relative`, p ≥ τ), deck-02 and deck-03 calibration (40 each, two per p decile). Every item's state leaves its step's need open, so code never decides it `not_needed` and the desk asks Jev the same question (BUILD_SPEC §3.3). **Their p is synthetic**: it stands in until Jev judges the same states. Each deck carries `namespace: "demo"` and `p_source: "synthetic"`, so the desk registers it but a synthetic-p deck never graduates a step (`deckScope`, BUILD_SPEC D39) |
 | `decks/labels-synthetic.json` | Synthetic labels for tests only (yes with probability p; deck-01 at 68 of 70) |
 | `scenarios/*.json` | Demo Family nights as `NeedsBody`, exactly what the glass compiles from `plan.md` at that version |
 | `box-human-script.md` | The 20-minute script that makes the human versions in real Box, from people's own accounts |

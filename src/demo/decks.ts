@@ -4,6 +4,8 @@
  *   deck-02  calibration, 40 items: pet_care and overnight_bag, 2 items per p decile for each
  *   deck-03  calibration, 40 items: school_pickup and hotel_for_relative, 2 items per p decile for each
  * Every state is a Demo Family JevState built by seeded code, and items are shuffled so their order says nothing about p.
+ * Each item's state leaves its step's need open (§3.3), so code never decides it not_needed and the desk asks Jev the
+ * same question: pet_care_by set, overnight_bag true at a place, school_pickup_by set on a weekday, hotel_for set.
  * p is SYNTHETIC: it stands in until W3 runs Jev on the same states. Each deck says so (p_source "synthetic", namespace
  * "demo"), so the desk registers its items but graduation never counts their labels (deckScope, D39).
  * demo/decks/labels-synthetic.json holds synthetic labels (yes with probability p; deck-01: 68 of 70) for tests only.
@@ -58,8 +60,21 @@ function graduationState(rand: Rand, i: number): JevState {
   return night(rand, situation, admitted ? between(rand, 0, 1440) : between(rand, 7 * 60, 22 * 60), pick(rand, WEEKDAYS));
 }
 
-function calibrationState(rand: Rand): JevState {
-  return night(rand, pick(rand, SITUATIONS), between(rand, 0, 1440), pick(rand, WEEKDAYS));
+const SCHOOL_DAYS = WEEKDAYS.filter((d) => d !== "Sat" && d !== "Sun");
+/** What each calibration step's question needs from plan.md so that code leaves it to Jev (§3.3). */
+const OPEN_NEED: Partial<Record<StepId, Partial<JevState["needs"]>>> = {
+  pet_care: { pet_care_by: "07:00" },
+  overnight_bag: { overnight_bag: true },
+  school_pickup: { school_pickup_by: "15:15" },
+  hotel_for_relative: { hotel_for: "aunt" },
+};
+
+/** A night on which `step` is a genuine question: its need is open (school pickup only on a school day). */
+function calibrationState(rand: Rand, step: StepId): JevState {
+  const open = OPEN_NEED[step];
+  if (!open) throw new RangeError(`${step} is not a calibration step`);
+  const s = night(rand, pick(rand, SITUATIONS), between(rand, 0, 1440), pick(rand, step === "school_pickup" ? SCHOOL_DAYS : WEEKDAYS));
+  return { ...s, needs: { ...s.needs, ...open } };
 }
 
 /** Items with distinct states (a repeated state would be labeled twice for one judgment), shuffled. */
@@ -88,7 +103,7 @@ function deck(id: number, purpose: DeckBody["purpose"], plan: Array<{ step: Step
 /** Two items per p decile for each step: p = 0.025, 0.075, …, 0.975. */
 function stratified(steps: readonly StepId[]): Array<{ step: StepId; p: number; state: (rand: Rand) => JevState }> {
   return steps.flatMap((step) =>
-    Array.from({ length: CALIBRATION_PER_STEP }, (_, k) => ({ step, p: round3((Math.floor(k / 2) + (k % 2 ? 0.75 : 0.25)) / 10), state: calibrationState })),
+    Array.from({ length: CALIBRATION_PER_STEP }, (_, k) => ({ step, p: round3((Math.floor(k / 2) + (k % 2 ? 0.75 : 0.25)) / 10), state: (rand: Rand) => calibrationState(rand, step) })),
   );
 }
 

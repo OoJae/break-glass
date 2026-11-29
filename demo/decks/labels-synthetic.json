@@ -477,7 +477,7 @@
         },
         {
           "item_id": "i-03-005",
-          "label": "no"
+          "label": "yes"
         },
         {
           "item_id": "i-03-006",
@@ -497,11 +497,11 @@
         },
         {
           "item_id": "i-03-010",
-          "label": "yes"
+          "label": "no"
         },
         {
           "item_id": "i-03-011",
-          "label": "yes"
+          "label": "no"
         },
         {
           "item_id": "i-03-012",
@@ -525,7 +525,7 @@
         },
         {
           "item_id": "i-03-017",
-          "label": "yes"
+          "label": "no"
         },
         {
           "item_id": "i-03-018",
@@ -533,7 +533,7 @@
         },
         {
           "item_id": "i-03-019",
-          "label": "yes"
+          "label": "no"
         },
         {
           "item_id": "i-03-020",
@@ -557,11 +557,11 @@
         },
         {
           "item_id": "i-03-025",
-          "label": "no"
+          "label": "yes"
         },
         {
           "item_id": "i-03-026",
-          "label": "yes"
+          "label": "no"
         },
         {
           "item_id": "i-03-027",
@@ -569,7 +569,7 @@
         },
         {
           "item_id": "i-03-028",
-          "label": "no"
+          "label": "yes"
         },
         {
           "item_id": "i-03-029",
@@ -613,11 +613,11 @@
         },
         {
           "item_id": "i-03-039",
-          "label": "yes"
+          "label": "no"
         },
         {
           "item_id": "i-03-040",
-          "label": "yes"
+          "label": "no"
         }
       ]
     }
