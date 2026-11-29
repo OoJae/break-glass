@@ -24,7 +24,7 @@
  */
 import { createHash } from "node:crypto";
 import { ledger } from "../core/ledger.ts";
-import { createInbox, createOutbox, type Inbox, type InboxGap, type InboxItem, type Outbox } from "../shared/airlock-io.ts";
+import { AirlockWriteError, createInbox, createOutbox, type Inbox, type InboxGap, type InboxItem, type Outbox } from "../shared/airlock-io.ts";
 import {
   BODY_SCHEMAS,
   DIRECTION_FROM,
@@ -257,8 +257,13 @@ export function createCourier(deps: CourierDeps): Courier {
     record("desk_in", { kind: w.kind, seq: r.seq, bytes: r.bytes, sha256: bodySha(w.body), body: w.body }, "pass", [], w.incidentId ? ops.incident(w.incidentId) : null);
   }
 
-  /** Write the queue in order; stop at the first failure and keep it (and everything after it) for the next poll. */
   const deskOn = () => deps.deskFs !== null && (deps.deskActive?.() ?? true);
+
+  /**
+   * Write the queue in order. A failed write stops the flush and stays at the head for the next poll (the desk was
+   * unreachable); a record the airlock refuses (AirlockWriteError: it fails its schema or size) can never pass, so it
+   * is dropped and logged instead of holding up everything behind it.
+   */
   function flushDesk(): Promise<void> {
     const fs = deps.deskFs;
     if (!fs || !deskOn()) return Promise.resolve();
@@ -267,8 +272,9 @@ export function createCourier(deps: CourierDeps): Courier {
         try {
           await writeOne(deskQueue[0]!, fs);
         } catch (err) {
-          deps.onError?.(`desk_in ${deskQueue[0]!.kind} (kept for the next poll, ${deskQueue.length} waiting)`, err);
-          return;
+          const refused = err instanceof AirlockWriteError;
+          deps.onError?.(`desk_in ${deskQueue[0]!.kind} (${refused ? "refused by the airlock, dropped" : `kept for the next poll, ${deskQueue.length} waiting`})`, err);
+          if (!refused) return;
         }
         deskQueue.shift();
       }

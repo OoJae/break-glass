@@ -242,6 +242,16 @@ describe("glass_out", () => {
     await loop.stop();
   });
 
+  test("a desk record the airlock refuses is dropped alone; the records behind it still go", async () => {
+    const s = setup();
+    await s.courier.writeDesk("verdict", s.row.incident_id, { decision_id: "not-a-decision-id", step: "pet_care", verdict: "yes", by: null, latency_s: 3 });
+    await s.courier.writeDesk("roster", s.row.incident_id, roster(["child_a", "child_b"]));
+    expect(s.courier.deskBacklog()).toBe(0);
+    const { items } = await createInbox({ fs: s.deskFs, dir: PATHS.desk.in, direction: "desk_in" }).poll();
+    expect(items.map((i) => i.kind)).toEqual(["roster"]);
+    expect(s.errors.some((e) => e.includes("refused by the airlock, dropped"))).toBe(true);
+  });
+
   test("a status dated in the future is refused", async () => {
     const s = setup();
     const out = await s.glassOut();
