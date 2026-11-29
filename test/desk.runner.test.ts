@@ -4,7 +4,6 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, 
 import { tmpdir } from "node:os";
 import { dirname, join, normalize, relative } from "node:path";
 import { ledger, type LedgerRow } from "../src/core/ledger.ts";
-import { opsLessons } from "../src/door/lessons.ts";
 import { pineconeCity, type CityIndex } from "../src/desk/city.ts";
 import { deskConfigs } from "../src/desk/config.ts";
 import { createJev } from "../src/desk/jev-backend.ts";
@@ -27,8 +26,7 @@ import {
   type LessonsStored,
   type LogisticsAnswer,
   type NeedsBody,
-  type PageView,
-  type RoleId,
+  type OpsLessonsBody,
   type SpriteFs,
 } from "../src/shared/contracts.ts";
 import { item, runs, store } from "./fixtures/desk/apify.ts";
@@ -770,21 +768,11 @@ describe("the lessons the door sends change the next decision", () => {
     const jev = countingJev(join(root, "fixtures/jev"));
     const lessons = memLessons();
     await runDeskOnce({ ...options(root, jev, null), lessons });
-    const page = (role: RoleId, acked: boolean, escalated: boolean, i: number): PageView => ({
-      page_id: `p-930001-00${i}`,
-      incident_id: "930001",
-      role,
-      template_id: "incident_open",
-      text: "DEMO DRILL",
-      backend: "webphones",
-      priority: 0,
-      drill: true,
-      sent_at: AT,
-      acked_at: acked ? AT : null,
-      escalated,
-    });
-    const asks = (["parking_info", "tell_employer"] as const).map((step, i) => ({ decision_id: `d-930001-00${i + 3}`, incident_id: "930001", step, to_role: "child_b" as RoleId, page_id: `p-930001-01${i}`, verdict: i ? ("no" as const) : null, decision: {} as DecisionRecord }));
-    const fromDoor = opsLessons({ pages: [page("child_b", false, true, 1), page("child_a", true, false, 2)], asks, onCall: ["child_b", "child_a", "spouse"], failedRoles: [], ackLatencyS: new Map([["p-930001-002", 30]]) });
+    // What the door's opsLessons() returned for this night, recorded (W1's module is not imported here). The door
+    // writer below refuses a body that fails the contract, so a stale recording is loud.
+    const recorded = JSON.parse(readFileSync(join(import.meta.dir, "fixtures/desk/door-lessons.json"), "utf8")) as { synthetic: boolean; lessons: OpsLessonsBody["lessons"] };
+    expect(recorded.synthetic).toBe(true);
+    const fromDoor = recorded.lessons;
     expect(fromDoor.map((l) => `${l.step}:${l.role}:${l.issue}:${l.fix}`)).toEqual([
       "page_on_call:child_b:no_ack:page_next_first",
       "page_on_call:child_b:escalated:page_next_first",

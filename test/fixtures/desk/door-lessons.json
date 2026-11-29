@@ -1,0 +1,48 @@
+{
+  "synthetic": true,
+  "recorded_from": "src/door/lessons.ts opsLessons() at commit 1ea031e (W1), run on the laptop at 15:15 UTC",
+  "night": "incident 930001 (Demo Family, made up): child_b (#1) never acked the incident_open page and was escalated past; child_a acked in 30 s; spouse got no ack page; the parking_info ASK to child_b timed out; the tell_employer ASK was declined (no)",
+  "on_call": [
+    "child_b",
+    "child_a",
+    "spouse"
+  ],
+  "lessons": [
+    {
+      "step": "page_on_call",
+      "role": "child_b",
+      "issue": "no_ack",
+      "fix": "page_next_first",
+      "ack_s": null,
+      "escalations": 1,
+      "strength": 0.8
+    },
+    {
+      "step": "page_on_call",
+      "role": "child_b",
+      "issue": "escalated",
+      "fix": "page_next_first",
+      "ack_s": null,
+      "escalations": 1,
+      "strength": 0.7
+    },
+    {
+      "step": "parking_info",
+      "role": "child_b",
+      "issue": "ask_timeout",
+      "fix": "ask_earlier",
+      "ack_s": null,
+      "escalations": 0,
+      "strength": 0.6
+    },
+    {
+      "step": "tell_employer",
+      "role": "child_b",
+      "issue": "ask_declined",
+      "fix": "none",
+      "ack_s": null,
+      "escalations": 0,
+      "strength": 0.5
+    }
+  ]
+}
