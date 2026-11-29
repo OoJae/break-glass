@@ -1,0 +1,121 @@
+/* The Break Glass brand on the door's app pages (/drill, phone, confirm, info and label pages).
+ * Loaded after the page's own stylesheet and css/brand.css (the tokens and fonts). It only remaps the app's CSS
+ * variables and restyles a few components; it changes no layout and no data-testid. The shared site/ copies are
+ * untouched: this file and css/brand.css are the door's own. Tokens and rules: docs/brand/README.md. */
+
+:root {
+  color-scheme: dark;
+  --bg: var(--night);
+  --card: var(--night-raised);
+  --card-2: #1B1E22;
+  --ink: var(--paper);
+  --muted: var(--graphite);
+  --line: var(--rule);
+  --good: var(--glass);
+  --good-soft: rgb(169 199 203 / 0.12);
+  --on-good: var(--night);
+  --bad: #F0857B;
+  --bad-soft: #2D1716;
+  --on-bad: #2A0F0C;
+  --wait: #E0A64C;
+  --wait-soft: #2A2213;
+  --focus: var(--glass);
+  --sans: var(--font-body);
+  --mono: var(--font-mono);
+  --radius: 6px;
+}
+
+@media (prefers-color-scheme: light) {
+  :root { color-scheme: dark; }
+}
+
+body {
+  background: url("/img/grain.png") 0 0 / 128px repeat, var(--night);
+  color: var(--paper);
+  font-family: var(--font-body);
+}
+
+h1 {
+  font-family: var(--font-display);
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.01em;
+  line-height: 0.95;
+}
+
+h2 {
+  font-family: var(--font-mono);
+  font-weight: 500;
+  font-size: 0.75rem;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--graphite);
+}
+
+/* One red alarm button per view: it presses like one. */
+button.primary,
+.start button,
+.call911 {
+  background: var(--enamel);
+  border: 1px solid var(--enamel-deep);
+  color: var(--paper);
+  font-family: var(--font-display);
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.045em;
+  font-size: 1.15rem;
+  border-radius: 4px;
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.18), inset 0 -2px 0 rgb(0 0 0 / 0.25);
+  transition: transform var(--dur-press) var(--ease-out), box-shadow var(--dur-press) var(--ease-out),
+    background-color var(--dur-press) var(--ease-out);
+}
+button.primary:hover,
+.start button:hover,
+.call911:hover { background: var(--enamel-hi); }
+button.primary:active,
+.start button:active,
+.call911:active {
+  transform: scale(0.97);
+  box-shadow: inset 0 3px 7px rgb(0 0 0 / 0.5);
+}
+
+button:focus-visible,
+a:focus-visible,
+input:focus-visible,
+select:focus-visible {
+  outline: 2px solid var(--glass);
+  outline-offset: 2px;
+}
+
+/* The glass computer is the only Glass on the page. */
+.computer.role-glass { border-color: var(--glass-line); }
+.computer.role-glass .name { color: var(--glass); }
+
+.page-time,
+.access-row time,
+time {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.inbox .msg {
+  background: rgb(30 33 37 / 0.92);
+  border: 1px solid rgb(139 144 151 / 0.22);
+  border-radius: 16px;
+}
+
+.brand-home {
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--graphite);
+  text-decoration: none;
+}
+.brand-home:hover { color: var(--paper); }
+
+@view-transition { navigation: auto; }
+
+@media (prefers-reduced-motion: reduce) {
+  button.primary, .start button, .call911 { transition: none; }
+}

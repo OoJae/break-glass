@@ -95,6 +95,10 @@ const AUDIENCE_RE = /^(public|incident:[0-9]{4,6}|phone:ph-[0-9a-z]{4,12})$/;
 /** Static pages served by the door (API_ROUTES owner W4). The token stays in the path; the page reads it from location. */
 const PAGES: ReadonlyArray<{ re: RegExp; file: string }> = [
   { re: /^\/drill$/, file: "drill.html" },
+  { re: /^\/home$/, file: "home.html" },
+  { re: /^\/how$/, file: "how.html" },
+  { re: /^\/proof$/, file: "proof.html" },
+  { re: /^\/brand$/, file: "brand.html" },
   { re: /^\/phone\/[^/]+$/, file: "phone.html" },
   { re: /^\/label\/[^/]+$/, file: "label.html" },
   { re: /^\/a\/[^/]+$/, file: "ack.html" },
