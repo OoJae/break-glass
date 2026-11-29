@@ -27,6 +27,7 @@ import {
   reRingOf,
   requiredBeats,
   setupIssue,
+  timingsOf,
   tokenIncident,
   type BeatArgs,
   type BeatResult,
@@ -628,14 +629,17 @@ describe("beat rules", () => {
     });
     const first = `bgx-glass-d-${ID}`;
     const second = `bgx-glass-d-${ID}-2`;
-    const summary: Seen = { ev: { type: "incident", t: T + 12_000, incident: { incident_id: ID, mode: "demo", situation: "er_visit", state: "live", opened_at: iso(T), resolved_at: null, glass: second, t_er_sheet_ms: 25_400 } }, rx: T + 12_000 };
+    const summaryOf = (t: number, glass: string): Seen => ({ ev: { type: "incident", t, incident: { incident_id: ID, mode: "demo", situation: "er_visit", state: t < T + 12_000 ? "birthing" : "live", opened_at: iso(T), resolved_at: null, glass, t_er_sheet_ms: t < T + 12_000 ? null : 25_400 } }, rx: t });
     const pm: Seen = { ev: { type: "postmortem", t: T + 137_000, incident_id: ID, result: { ok: true, files: ["postmortem"], box_writes_total: 25, box_writes_outside_window: 0, error: null } }, rx: T + 137_000 };
+    const isRow = (name: string, state: ComputerRow["state"]) => (s: Seen) => s.ev.type === "computer" && s.ev.row.name === name && s.ev.row.state === state;
     const run: Seen[] = [
       pageEv("child_b", "incident_open", iso(T), T, {}, 1),
       accessEv("desk", "before", 403, T + 1_000),
       attempt(first, T + 2_000, null, 8),
+      // The door names each attempt in the summary as it is born, so the first attempt is named first.
+      summaryOf(T + 2_000, first),
       attempt(first, T + 2_000, T + 10_000, 8),
-      summary,
+      summaryOf(T + 12_000, second),
       attempt(second, T + 12_000, null, 129),
       accessEv("glass", "during", 200, T + 26_000),
       pm,
@@ -644,17 +648,26 @@ describe("beat rules", () => {
     ];
     expect(incidentGlassOf(run, ID)).toBe(second);
     expect(incidentGlassOf(run.filter((s) => s.ev.type !== "incident"), ID)).toBe(second);
+    // With no summary, a row that was never born (an unknown stray of the incident) is not its glass either.
+    const unborn: Seen = { ev: { type: "computer", t: T, row: { ...glassRow("unknown", T, null), name: `bgx-glass-d-${ID}-3`, born_at: null } }, rx: T };
+    expect(incidentGlassOf([unborn, ...run.filter((s) => s.ev.type !== "incident")], ID)).toBe(second);
     const r = byId(evaluateBeats(run, ctx, clean));
     expect(r.postmortem).toMatchObject({ status: "pass", detail: expect.stringContaining("4.0 s before the delete") });
     expect(r.glass_gone).toMatchObject({ status: "pass", detail: `6.0 s after Resolve · ${second} lived 129 s · 1 earlier birth attempt also gone` });
     expect(r.pages_first).toMatchObject({ status: "pass", detail: expect.stringContaining("the last sent 2.0 s before the glass was born") });
     for (const b of ["access_before", "access_during", "access_after"] as const) expect(r[b].status).toBe("pass");
+    // The timings JSON: the -2 glass, and the window from the first birth to the -2 glass's 404.
+    const rec = new Recorder();
+    for (const s of run) rec.add(s.ev, s.rx);
+    const t = timingsOf(rec, ctx, evaluateBeats(run, ctx, clean), { door: "http://door.invalid", health: null, runs: 1, finishedAt: T + 150_000 });
+    expect(t).toMatchObject({ glass: second, access_window: { from: iso(T + 2_000), to: iso(T + 141_000), seconds: 139 } });
+    expect(t.ms.resolve_to_gone).toBe(6_000);
     // Until the -2 glass reads gone, no glass is gone: the driver keeps waiting for it.
-    const open = byId(evaluateBeats(run.slice(0, 8), ctx, clean));
+    const open = byId(evaluateBeats(run.slice(0, run.findIndex(isRow(second, "gone"))), ctx, clean));
     expect(open.glass_gone).toMatchObject({ status: "fail", detail: `no glass row in state gone for ${second}` });
     expect(open.postmortem).toMatchObject({ status: "fail", detail: expect.stringContaining("never read gone") });
     // An attempt that was born and never read gone is a glass left behind.
-    const leaked = byId(evaluateBeats(run.filter((_, i) => i !== 3), ctx, clean));
+    const leaked = byId(evaluateBeats(run.filter((s) => !isRow(first, "gone")(s)), ctx, clean));
     expect(leaked.glass_gone).toMatchObject({ status: "fail", detail: `${second} is gone, but the birth attempt ${first} never read gone` });
   });
   test("another incident's events on the same stream count for nothing", () => {
@@ -759,6 +772,13 @@ describe("each required beat fails on its own evidence", () => {
     expect(beats([answer(true, 1)], shelf).model_answer).toMatchObject({ required: true, status: "pass" });
     expect(beats([answer(false, 1)], shelf).model_answer).toMatchObject({ status: "fail", detail: expect.stringContaining("q01 failed") });
     expect(beats([answer(true, null)], shelf).model_answer).toMatchObject({ status: "fail", detail: expect.stringContaining("· v- ·") });
+    // Another question's answer (someone typed into the Ask box too) is not the checker's.
+    expect(beats([answer(true, 1)], { ...shelf, askQid: "q02" }).model_answer).toMatchObject({ status: "fail", detail: "no answer event for q02" });
+  });
+
+  test("ack: a page_acked timeline event counts when the ack event itself was missed (a checker that attached later)", () => {
+    expect(beats([timelineEv("page_acked", T + 3_000, { role: "child_b", latency_s: 3 })]).ack).toMatchObject({ status: "pass", detail: "page_acked: child_b after 3 s" });
+    expect(beats([timelineEv("page_sent", T + 3_000, { role: "child_b" })]).ack).toMatchObject({ status: "fail", detail: "no ack" });
   });
 
   test("the postmortem: a glass that reports a failure or no postmortem file, or never reads gone, fails", () => {
@@ -767,6 +787,10 @@ describe("each required beat fails on its own evidence", () => {
     expect(beats([born, pm({ ok: false, error: "box_write_failed" }), gone]).postmortem).toMatchObject({ status: "fail", detail: expect.stringContaining("ok false") });
     expect(beats([born, pm({ files: [] }), gone]).postmortem).toMatchObject({ status: "fail", detail: expect.stringContaining("files []") });
     expect(beats([born, pm({})]).postmortem).toMatchObject({ status: "fail", detail: expect.stringContaining("never read gone") });
+    // A door that shows only the timeline's postmortem_written still passes, ordered by the event's own time.
+    const written = (at: number) => timelineEv("postmortem_written", at);
+    expect(beats([born, written(T + 45_000), gone]).postmortem).toMatchObject({ status: "pass", detail: expect.stringContaining("timeline only (no postmortem UI event) · 5.0 s before the delete") });
+    expect(beats([born, gone, written(T + 52_000)]).postmortem).toMatchObject({ status: "fail", detail: "written 2.0 s after the glass was deleted" });
   });
 
   test("lessons: a family drill's lessons kept in the demo namespace fail", () => {
@@ -962,6 +986,9 @@ describe("against a fake door", () => {
     expect(r.ack.detail).toContain("child_b acked");
     expect(r.plan_edit).toMatchObject({ status: "pass", detail: expect.stringContaining("(not timed: a Box save is not on the door's clock)") });
     expect(r.lessons_kept.detail).toContain("in fam-family01");
+    // Watching waits for the people's Resolve (resolve_requested), and times the end beats from it.
+    expect(r.glass_gone.detail).toMatch(/^\d+\.\d s after Resolve · bgx-glass-r-800001 lived/);
+    expect(out.timings.ms.resolve_to_gone).toBeGreaterThanOrEqual(0);
     expect(r.ask_answered.status).toBe("fail");
     expect(r.logistics_memory.status).toBe("fail");
   });
