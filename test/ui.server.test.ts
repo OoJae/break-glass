@@ -512,6 +512,22 @@ describe("streams cannot fill the door's memory or take every slot (SEC-07)", ()
     }
   });
 
+  test("a flood of refused streams writes one log line, not one per request", async () => {
+    const s = startServer({ port: 0, streamLimits: { total: 1, perClient: 1 } });
+    const url = `http://127.0.0.1:${s.port}`;
+    const held = await openStream(`${url}/events`);
+    const errors = spyOn(console, "error").mockImplementation(() => {});
+    try {
+      for (let i = 0; i < 40; i++) expect((await fetch(`${url}/events`, { headers: from(`203.0.113.${i}`) })).status).toBe(503);
+      const lines = errors.mock.calls.map((c) => String(c[0])).filter((l) => l.startsWith("ui: refused"));
+      expect(lines.length).toBe(1);
+    } finally {
+      errors.mockRestore();
+      held.close();
+      s.stop(true);
+    }
+  });
+
   test("over the total a stream is 503 not_available for anyone; a closed stream frees its slot", async () => {
     const s = startServer({ port: 0, streamLimits: { total: 3, perClient: 2 } });
     const url = `http://127.0.0.1:${s.port}`;

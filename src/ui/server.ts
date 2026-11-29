@@ -86,6 +86,8 @@ export const SSE_MAX_QUEUED_BYTES = 256 * 1024;
 export const IDLE_TIMEOUT_S = { request: 60, stream: 255 } as const;
 /** What a refused stream is told: try again in this many seconds. */
 const STREAM_RETRY_S = 30;
+/** Refused streams are logged at most once per this long, with their count. */
+const REFUSAL_LOG_MS = 60_000;
 /** No static file has a path this long (the longest is under 30 characters). */
 const MAX_STATIC_PATH = 128;
 const AUDIENCE_RE = /^(public|incident:[0-9]{4,6}|phone:ph-[0-9a-z]{4,12})$/;
@@ -296,6 +298,8 @@ export function startServer({ port = Number(process.env.PORT ?? 8080), extraRout
   /** This server's open streams (SSE_LIMITS count them), and those that take public ledger rows (/events). */
   const open = new Set<Stream>();
   const rowStreams = new Set<Stream>();
+  /** Streams refused since the last log line about them. */
+  const refusals = { n: 0, loggedAt: 0 };
   /** One ledger listener per server while it has row streams: each public row is serialized once for all of them. */
   const onRow = (r: LedgerRow) => {
     if (!isPublicRow(r)) return;
@@ -327,7 +331,12 @@ export function startServer({ port = Number(process.env.PORT ?? 8080), extraRout
     const client = streamClient(req);
     const refused = streamRefusal(open, client, limits);
     if (refused) {
-      console.error(`ui: refused a stream (${refused.why})`);
+      // One log line a minute at most, so a flood of refused streams cannot fill the door's log.
+      refusals.n++;
+      if (Date.now() - refusals.loggedAt >= REFUSAL_LOG_MS) {
+        console.error(`ui: refused ${refusals.n} stream(s) since the last note (latest: ${refused.why})`);
+        Object.assign(refusals, { n: 0, loggedAt: Date.now() });
+      }
       return apiError(refused.status, refused.error, { retry_after_s: STREAM_RETRY_S });
     }
     server.timeout(req, IDLE_TIMEOUT_S.stream);
