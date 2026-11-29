@@ -160,6 +160,9 @@ export async function startDoor(opts: StartDoorOptions = {}): Promise<DoorHandle
   runtimeRef.r = runtime;
   attachRuntime(ctx, runtime);
   runtime.resume();
+  // The public door stays awake between incidents: a cold bg-door took minutes to answer again (measured 2026-11-30),
+  // and judges open the live demo cold. BG_ALWAYS_AWAKE=0 turns this off; incidents still hold their own task.
+  const stopPublicAwake = cfg.mode === "prod" && process.env.BG_ALWAYS_AWAKE !== "0" ? heartbeat("bg-door-public") : null;
   const api = createDoorApi(ctx);
   const server = startServer({ port: opts.port ?? cfg.port, extraRoutes: [api.handle], viewer: api.viewer });
   const stopCourier = courier.start();
@@ -184,6 +187,7 @@ export async function startDoor(opts: StartDoorOptions = {}): Promise<DoorHandle
     async stop() {
       reaper.stop();
       stopPager();
+      await stopPublicAwake?.().catch(() => {});
       await stopCourier.stop();
       await runtime.pending();
       await courier.deskIdle();
