@@ -23,10 +23,13 @@ import { ledger, type Ledger } from "../core/ledger.ts";
 import { createFakeBox } from "../demo/fakebox.ts";
 import { nodeFs } from "../shared/airlock-io.ts";
 import {
+  ENV,
   PATHS,
   RE,
+  SHM_BUDGET_BYTES,
   V,
   type BoxPort,
+  type Checked,
   type GlassError,
   type GlassPhase,
   type GlassStatus,
@@ -41,7 +44,7 @@ import { expiryDeadlineMs, startExpiry, type Expiry } from "./expiry.ts";
 import { guardedWriter, meteredBox, type BoxMeter } from "./guard.ts";
 import { spriteHold, type Hold } from "./hold.ts";
 import { parseIncident, readIncident } from "./inbox.ts";
-import { createGlassOutbox, type GlassOutbox } from "./outbox.ts";
+import { createGlassOutbox, OUT_DIR, type GlassOutbox } from "./outbox.ts";
 import { proofBoxDelete } from "./proof.ts";
 import { compileNeeds, compilePlan, compileRoster } from "./plan.ts";
 import { awaitEgressLock, REGISTRY_LOCK_WAIT_MS, REGISTRY_RECHECK_MS, selfCheck, systemResolver, type Resolver } from "./selfcheck.ts";
@@ -65,6 +68,8 @@ export interface GlassOptions {
   hold?: () => Hold;
   /** The running bundle, checked against incident.bundle_sha256 (serve passes it; runs from source leave it out). */
   bundlePath?: string;
+  /** Where provider_bytes_out is counted (I-19). Default: this process's ledger, under AGENT_HOME in RAM. */
+  ledger?: Ledger;
 }
 
 export interface GlassHandle {
@@ -109,7 +114,7 @@ export async function startGlass(opts: GlassOptions = {}): Promise<GlassHandle> 
     egress_ok: state.egressOk,
     binder: { ...state.binder },
     box: { reads: meter?.reads ?? 0, writes: meter?.writes ?? 0, bytes_out: meter?.bytesOut ?? 0, er_sheet_file_id: state.erSheetFileId },
-    provider_bytes_out: providerBytesOut(),
+    provider_bytes_out: providerBytesOut(opts.ledger),
     model: state.model,
     model_id: state.modelId,
     timings_ms: { ...state.timings },
@@ -151,7 +156,7 @@ export async function startGlass(opts: GlassOptions = {}): Promise<GlassHandle> 
       console.error(`glass: no usable incident.json in ${join(shm, "in")}${read ? `: ${read.issues.slice(0, 3).join("; ")}` : ""}`);
       return end(false, false);
     }
-    outbox = await createGlassOutbox({ fs: nodeFs(), dir: join(shm, "out"), incidentId: read.id, now });
+    outbox = await createGlassOutbox({ fs: nodeFs(), shm, incidentId: read.id, now });
     const incident = read.incident;
     if (!incident) return fail("incident_invalid", read.issues.slice(0, 3).join("; "));
     const bundleIssue = opts.bundlePath ? await bundleMismatch(opts.bundlePath, incident.bundle_sha256) : null;
@@ -186,7 +191,7 @@ export async function startGlass(opts: GlassOptions = {}): Promise<GlassHandle> 
       binder = await mountBinder(box, {
         root: incident.box.root,
         dir: join(shm, "binder"),
-        budgetBytes: incident.limits.shm_budget_bytes,
+        budgetBytes: Math.min(incident.limits.shm_budget_bytes, SHM_BUDGET_BYTES), // /dev/shm is 64 MiB in all
         essential: essentialPaths(incident.subject.person),
         signal: abort.signal,
       });
@@ -245,7 +250,7 @@ export function providerBytesOut(from: Ledger = ledger()): number {
 /** Remove everything under the RAM root except out/, where the last status must stay for the door. */
 export async function wipeShm(shm: string): Promise<void> {
   for (const name of await readdir(shm).catch(() => [] as string[])) {
-    if (name !== "out") await rm(join(shm, name), { recursive: true, force: true });
+    if (name !== OUT_DIR) await rm(join(shm, name), { recursive: true, force: true });
   }
 }
 
@@ -291,8 +296,17 @@ async function bundleMismatch(path: string, expected: string): Promise<string | 
 
 const USAGE = "usage: glass serve | glass proof box-delete | glass render --seed <seed.json> --incident <incident.json> [--now <iso>]";
 
+/**
+ * The glass's two roots: code and weights on disk, family text in RAM. BG_GLASS_ROOT (BUILD_SPEC §2.5) moves both under
+ * one directory, for a dev run or a test: <dir> for disk and <dir>/shm for RAM. Unset, they are PATHS.glass.root and .shm.
+ */
+export function glassDirs(env: Record<string, string | undefined> = process.env): { root: string; shm: string } {
+  const dir = env[ENV.glassRoot];
+  return dir ? { root: dir, shm: join(dir, "shm") } : { root: PATHS.glass.root, shm: PATHS.glass.shm };
+}
+
 async function serve(): Promise<number> {
-  const handle = await startGlass({ bundlePath: Bun.main.endsWith(".js") ? Bun.main : undefined });
+  const handle = await startGlass({ ...glassDirs(), bundlePath: Bun.main.endsWith(".js") ? Bun.main : undefined });
   process.on("SIGTERM", () => void handle.stop());
   await handle.done;
   return handle.phase === "failed" || handle.phase === "booting" ? 1 : 0;
@@ -301,7 +315,7 @@ async function serve(): Promise<number> {
 /** One JSON line for the proof terminal. It keeps its own RAM ledger, apart from the service's. */
 async function proof(args: readonly string[]): Promise<number> {
   if (args[0] !== "box-delete" || args.length !== 1) return usage();
-  const shm = PATHS.glass.shm;
+  const { shm } = glassDirs();
   process.env.AGENT_HOME ??= join(shm, "agent-proof");
   const { line, code } = await proofBoxDelete({ shm, boxFor: (incident) => incidentBox(incident, shm, () => new Date()) });
   console.log(JSON.stringify(line));
@@ -319,13 +333,25 @@ async function render(args: readonly string[]): Promise<number> {
   const nowIso = flag("--now");
   if (!seedPath || !incidentPath) return usage();
   if (nowIso !== undefined && !RE.isoUtc.test(nowIso)) return usage(`--now ${nowIso} is not an ISO UTC time`);
-  const seed = V.fakeBoxSeed.check(JSON.parse(await readFile(seedPath, "utf8")));
+  const seedText = await readFile(seedPath, "utf8").catch((err: Error) => err);
+  if (seedText instanceof Error) return usage(`${seedPath}: ${seedText.message}`);
+  const incidentText = await readFile(incidentPath, "utf8").catch((err: Error) => err);
+  if (incidentText instanceof Error) return usage(`${incidentPath}: ${incidentText.message}`);
+  const seed = jsonOf(seedText, V.fakeBoxSeed.check);
   if (!seed.ok) return usage(`${seedPath}: ${seed.issues.slice(0, 3).join("; ")}`);
-  const checked = parseIncident(await readFile(incidentPath, "utf8"));
+  const checked = parseIncident(incidentText);
   if (!checked.incident) return usage(`${incidentPath}: ${checked.issues.slice(0, 3).join("; ")}`);
   if (seed.value.root !== checked.incident.box.root) return usage(`the seed is for "${seed.value.root}", the incident reads "${checked.incident.box.root}"`);
   process.stdout.write(renderErSheet(erSheetInputFrom(binderFromSeed(seed.value), checked.incident, nowIso ?? checked.incident.opened_at)));
   return 0;
+}
+
+function jsonOf<T>(text: string, check: (v: unknown) => Checked<T>): Checked<T> {
+  try {
+    return check(JSON.parse(text));
+  } catch (err) {
+    return { ok: false, issues: [`not JSON: ${(err as Error).message.slice(0, 120)}`] };
+  }
 }
 
 function usage(problem?: string): number {

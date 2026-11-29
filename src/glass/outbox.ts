@@ -1,12 +1,16 @@
 /**
- * The glass's outbox (/dev/shm/bg/out), through src/shared/airlock-io.ts only. It keeps to the covert-channel budget the
- * courier enforces (BUILD_SPEC §3.2, I-28), so the courier never has to quarantine a glass file:
+ * The glass's outbox (<shm>/out, PATHS.glass.out), through src/shared/airlock-io.ts only. No other glass module names that
+ * directory. It keeps to the covert-channel budget the courier enforces (BUILD_SPEC §3.2, I-28), so the courier never
+ * has to quarantine a glass file:
  *   - at most GLASS_OUT_CAPS[kind] files of each kind per incident;
- *   - at most one status per STATUS_MIN_INTERVAL_MS. A status that arrives sooner waits, and a newer one replaces it
- *     (only the latest state matters), so a burst of phase changes costs one file;
+ *   - at most one status per STATUS_MIN_INTERVAL_MS. A status that arrives sooner waits. A newer status of the SAME
+ *     phase replaces a waiting one (only the latest state matters, so a burst of model-state changes costs one file),
+ *     but a status of a new phase queues behind it: the door acts on phases (er_sheet pages, expired resolves), so no
+ *     phase is ever lost to a later one;
  *   - the last status slots are kept for a terminal status, so the glass can always say failed, expired or resolved.
  * The caps are per incident, so files already in out/ (a glass restarted by its service manager) count too.
  */
+import { join } from "node:path";
 import { createOutbox } from "../shared/airlock-io.ts";
 import { GLASS_OUT_CAPS, STATUS_MIN_INTERVAL_MS, parseEnvelopeFileName, type GlassOutBodies, type GlassPhase, type GlassStatus, type KindOf, type SpriteFs } from "../shared/contracts.ts";
 
@@ -17,6 +21,8 @@ const TERMINAL: ReadonlySet<GlassPhase> = new Set(["failed", "expired", "resolve
 export const TERMINAL_RESERVE = 2;
 /** Spacing between statuses: the courier's minimum plus a margin for clock granularity. */
 export const STATUS_SPACING_MS = STATUS_MIN_INTERVAL_MS + 100;
+/** The outbox directory's name under the RAM root. A wipe keeps it: the last status must stay for the door. */
+export const OUT_DIR = "out";
 
 export interface GlassOutbox {
   /** Queue a status; it is written at once or as soon as the spacing allows. Over the cap it is dropped. */
@@ -35,7 +41,8 @@ export interface GlassOutbox {
 
 export interface GlassOutboxOptions {
   fs: SpriteFs;
-  dir: string;
+  /** The RAM root; the outbox is <shm>/out. */
+  shm: string;
   incidentId: string;
   now?: () => Date;
   /** A status write failed (the airlock directory is gone or full). Default: log to stderr. */
@@ -45,28 +52,28 @@ export interface GlassOutboxOptions {
 }
 
 export async function createGlassOutbox(opts: GlassOutboxOptions): Promise<GlassOutbox> {
-  const out = await createOutbox({ fs: opts.fs, dir: opts.dir, direction: "glass_out", ...(opts.now ? { now: opts.now } : {}) });
+  const dir = join(opts.shm, OUT_DIR);
+  const out = await createOutbox({ fs: opts.fs, dir, direction: "glass_out", ...(opts.now ? { now: opts.now } : {}) });
   const spacing = Math.max(opts.spacingMs ?? STATUS_SPACING_MS, STATUS_MIN_INTERVAL_MS);
   const onError = opts.onError ?? ((err: unknown) => console.error(`glass outbox: ${(err as Error).message}`));
   const counts: Record<GlassOutKind, number> = { status: 0, needs: 0, roster: 0, answer_ready: 0, postmortem_ready: 0 };
-  for (const e of await opts.fs.list(opts.dir)) {
+  for (const e of await opts.fs.list(dir)) {
     const kind = parseEnvelopeFileName(e.name)?.kind;
     if (kind !== undefined && Object.hasOwn(counts, kind)) counts[kind as GlassOutKind]++;
   }
   let dropped = 0;
-  let pending: GlassStatus | null = null;
+  const pending: GlassStatus[] = [];
   let lastAt: number | null = null;
   let inFlight: Promise<unknown> | null = null;
   let closed = false;
   let pump: Promise<void> | null = null;
 
   const pumpStatuses = async () => {
-    while (pending) {
+    while (pending.length) {
       const wait = lastAt === null ? 0 : lastAt + spacing - performance.now();
       if (wait > 0) await Bun.sleep(wait);
-      const body: GlassStatus | null = pending;
+      const body = pending.shift();
       if (!body) break; // closed while waiting
-      pending = null;
       inFlight = out.write("status", opts.incidentId, body).then(
         () => counts.status++,
         (err: unknown) => onError(err),
@@ -79,7 +86,7 @@ export async function createGlassOutbox(opts: GlassOutboxOptions): Promise<Glass
   const kick = () => {
     pump ??= pumpStatuses().finally(() => {
       pump = null;
-      if (pending) kick();
+      if (pending.length) kick();
     });
   };
 
@@ -91,13 +98,21 @@ export async function createGlassOutbox(opts: GlassOutboxOptions): Promise<Glass
     status(body) {
       if (closed) return;
       const terminal = TERMINAL.has(body.phase);
+      const last = pending.at(-1);
+      if (last && TERMINAL.has(last.phase) && !terminal) {
+        dropped++; // nothing ordinary follows a terminal status
+        return;
+      }
+      if (last && last.phase === body.phase && !terminal) {
+        pending[pending.length - 1] = body; // same phase: the newer state replaces the waiting one, in its slot
+        return;
+      }
       const cap = GLASS_OUT_CAPS.status - (terminal ? 0 : TERMINAL_RESERVE);
-      // A queued status is replaced, not added, so it takes no slot of its own; a terminal one is never replaced.
-      if (counts.status + (inFlight ? 1 : 0) >= cap || (!terminal && pending !== null && TERMINAL.has(pending.phase))) {
+      if (counts.status + (inFlight ? 1 : 0) + pending.length >= cap) {
         dropped++;
         return;
       }
-      pending = body;
+      pending.push(body);
       kick();
     },
     async send(kind, body) {
@@ -120,7 +135,7 @@ export async function createGlassOutbox(opts: GlassOutboxOptions): Promise<Glass
     },
     async close() {
       closed = true;
-      pending = null;
+      pending.length = 0;
       await inFlight;
     },
   };

@@ -81,7 +81,7 @@ export function erSheetInputFrom(binder: BinderView, incident: IncidentFile, gen
     record,
     recordVersion: recordFile?.entry.version_number ?? null,
     recordInvalid: recordFile !== undefined && record === null,
-    diff: source ? [unverifiedDiff(paths.medical, medical, source.text, incident.tz)] : [],
+    diff: source ? [unverifiedDiff(paths.medical, medical, source.text, incident.tz, rosterNames(incident))] : [],
     unverifiable: medical && !source ? [paths.medical] : [],
     onCall: onCallTonight(incident, compilePlan(plan ? { text: plan.text, version: plan.entry.version_number, modifiedBy: plan.entry.modified_by } : null)),
     generatedAt,
@@ -90,6 +90,11 @@ export function erSheetInputFrom(binder: BinderView, incident: IncidentFile, gen
       return f ? [{ path: p, version: f.entry.version_number }] : [];
     }),
   };
+}
+
+/** box_user_id → the family's display name for that person. */
+export function rosterNames(incident: IncidentFile): Map<string, string> {
+  return new Map(incident.roster.flatMap((m) => (m.box_user_id ? [[m.box_user_id, m.display_name] as const] : [])));
 }
 
 function recordsLine(input: ErSheetInput): string {

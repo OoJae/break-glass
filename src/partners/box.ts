@@ -21,6 +21,7 @@
 import { createHash } from "node:crypto";
 import { call, callUrl, GATEWAY_ROOT, GatewayError, sleep, type CallOptions, type CallResult } from "../core/gateway.ts";
 import { ledger } from "../core/ledger.ts";
+import { BoxConflictError, BoxStaleWriteError } from "../shared/contracts.ts";
 
 const PROVIDER = "box";
 const DEFAULT_ACTOR = "agent";
@@ -127,24 +128,12 @@ export class BoxLimitError extends Error {
   }
 }
 
-/** The name is already taken by an item of another type, or the destination has a same-named file. */
-export class BoxConflictError extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = "BoxConflictError";
-  }
-}
-
-/** `ifMatch` was given and the file changed since (most likely a human edit). Nothing was written. */
-export class BoxStaleWriteError extends Error {
-  constructor(
-    readonly fileId: string,
-    readonly expectedEtag: string,
-  ) {
-    super(`Box file ${fileId} changed since etag ${expectedEtag}; not overwriting it`);
-    this.name = "BoxStaleWriteError";
-  }
-}
+/**
+ * BoxConflictError (409: the name is taken by an item of another type, or by a same-named file) and BoxStaleWriteError
+ * (412: `ifMatch` was given and the file changed since, most likely a human edit; nothing was written) are the shared
+ * classes of contracts §11, so `instanceof` works whichever BoxPort backend threw them (BUILD_SPEC §4.3, D42).
+ */
+export { BoxConflictError, BoxStaleWriteError };
 
 /** The connector does not forward this route (its allowlist), as opposed to Box saying no. */
 export class BoxRouteRefusedError extends Error {
@@ -394,7 +383,7 @@ export function boxClient(callBox: BoxCall) {
         return `Uploaded a new version of Box file "${name}"${v ? ` (v${v})` : ""} (${bytes(data.byteLength)})`;
       },
     });
-    if (r.status === 412) throw new BoxStaleWriteError(fileId, opts.ifMatch ?? "");
+    if (r.status === 412) throw new BoxStaleWriteError(fileId, opts.ifMatch ?? "", null);
     return firstEntry(r.data as RawCollection);
   }
 

@@ -4,6 +4,7 @@
  * self-expiry with a fake clock (I-31). SYNTHETIC fixtures; every glass runs in its own temp dirs.
  */
 import { afterEach, describe, expect, test } from "bun:test";
+import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -31,8 +32,11 @@ interface Rig {
   hold: { released: number };
   clock: { ms: number };
   glass: GlassHandle;
+  /** This glass's own ledger (other test files fill the process-wide one with partner calls). */
+  ledger: Ledger;
 }
-async function rig(opts: { seed?: FakeBoxSeed; incident?: unknown; resolves?: (h: string) => Promise<boolean>; clockMs?: number } = {}): Promise<Rig> {
+const freshLedger = () => new Ledger(join(mkdtempSync(join(tmpdir(), "glass-ledger-")), "ledger.db"));
+async function rig(opts: { seed?: FakeBoxSeed; incident?: unknown; resolves?: (h: string) => Promise<boolean>; clockMs?: number; ledger?: Ledger; bundlePath?: string } = {}): Promise<Rig> {
   const shm = mkdtempSync(join(tmpdir(), "glass-shm-"));
   const root = mkdtempSync(join(tmpdir(), "glass-root-"));
   mkdirSync(join(shm, "in"), { recursive: true });
@@ -41,6 +45,7 @@ async function rig(opts: { seed?: FakeBoxSeed; incident?: unknown; resolves?: (h
   const box = memoryBox(opts.seed ?? loadSeed());
   const hold = { released: 0 };
   const clock = { ms: opts.clockMs ?? OPENED + 5_000 };
+  const ledger = opts.ledger ?? freshLedger();
   const glass = await startGlass({
     root,
     shm,
@@ -49,9 +54,11 @@ async function rig(opts: { seed?: FakeBoxSeed; incident?: unknown; resolves?: (h
     now: () => new Date(clock.ms),
     pollMs: 20,
     hold: () => ({ release: async () => void hold.released++ }),
+    ledger,
+    ...(opts.bundlePath ? { bundlePath: opts.bundlePath } : {}),
   });
   handles.push(glass);
-  return { shm, root, box, hold, clock, glass };
+  return { shm, root, box, hold, clock, glass, ledger };
 }
 
 function outbox(shm: string): AnyEnvelope<"glass_out">[] {
@@ -185,6 +192,18 @@ describe("I-16: the binder lives in RAM, include-list only", () => {
     expect(readdirSync(r.root)).toEqual([]);
   });
 
+  test("inside the folders it walks, files that are not mounted kinds are neither mirrored nor downloaded", async () => {
+    const r = await rig();
+    await until(() => outbox(r.shm).length >= 3);
+    // Compare exact names: the laptop's filesystem ignores case, so existsSync("medical/Dad.md") would find dad.md.
+    const mirror = (readdirSync(join(r.shm, "binder"), { recursive: true }) as string[]).map((p) => p.replaceAll("\\", "/"));
+    for (const p of ["Taxes 2025.md", "medical/Dad.md", "records/notes.md"]) {
+      expect(r.box.idOf(p)).toBeDefined();
+      expect(mirror).not.toContain(p);
+    }
+    expect(r.box.calls.filter((c) => c === "readText").length).toBe(statuses(r.shm)[0]!.binder.files);
+  });
+
   test("the default RAM root is /dev/shm/bg", () => {
     expect(PATHS.glass.shm).toBe("/dev/shm/bg");
     expect(PATHS.glass.binder.startsWith(`${PATHS.glass.shm}/`)).toBe(true);
@@ -253,6 +272,14 @@ describe("I-18 and I-19", () => {
     expect(on.box.versionsOf("Incidents/920001/er-sheet.md")).toEqual(off.box.versionsOf("Incidents/920001/er-sheet.md"));
   });
 
+  test("the status reads provider_bytes_out from the glass's own ledger: a planted provider call shows up", async () => {
+    const ledger = freshLedger();
+    ledger.record({ kind: "call", actor: "glass", provider: "anthropic", summary: "a leak this test plants", bytesOut: 77 });
+    const r = await rig({ ledger });
+    await until(() => statuses(r.shm).length);
+    expect(statuses(r.shm)[0]).toMatchObject({ phase: "er_sheet", provider_bytes_out: 77 });
+  });
+
   test("provider_bytes_out is measured from the ledger: 0 for Box and loopback calls, counted for anything else", () => {
     const l = new Ledger(join(mkdtempSync(join(tmpdir(), "glass-ledger-")), "ledger.db"));
     l.record({ kind: "call", actor: "glass", provider: "box", summary: "upload er-sheet.md", bytesOut: 2_000 });
@@ -260,6 +287,22 @@ describe("I-18 and I-19", () => {
     expect(providerBytesOut(l)).toBe(0);
     l.record({ kind: "call", actor: "glass", provider: "anthropic", summary: "a leak this test plants", bytesOut: 123 });
     expect(providerBytesOut(l)).toBe(123);
+  });
+});
+
+describe("the bundle self-check (incident.bundle_sha256)", () => {
+  test("a running bundle whose sha256 differs → failed/incident_invalid before any Box call; the right one reaches er_sheet", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "glass-bundle-"));
+    const bundlePath = join(dir, "glass.js");
+    writeFileSync(bundlePath, "// a glass bundle (test bytes)\n");
+    const sha = createHash("sha256").update(readFileSync(bundlePath)).digest("hex");
+    const wrong = await rig({ bundlePath, incident: { ...loadIncident(), bundle_sha256: "f".repeat(64) } });
+    await wrong.glass.done;
+    expect(statuses(wrong.shm)).toEqual([expect.objectContaining({ phase: "failed", error: "incident_invalid" })]);
+    expect(wrong.box.calls).toEqual([]);
+    const right = await rig({ bundlePath, incident: { ...loadIncident(), bundle_sha256: sha } });
+    await until(() => statuses(right.shm).length);
+    expect(statuses(right.shm)[0]).toMatchObject({ phase: "er_sheet", error: null });
   });
 });
 
@@ -275,6 +318,12 @@ describe("I-31: self-expiry with a fake clock", () => {
   test("the clock passes max age after the sheet: expired follows er_sheet, and the binder is gone", async () => {
     const r = await rig();
     await until(() => outbox(r.shm).length >= 3);
+    expect(existsSync(join(r.shm, "binder", "medical", "dad.md"))).toBe(true);
+    // 1 ms before the deadline, over many expiry ticks (pollMs 20): still up, no expired status.
+    r.clock.ms = OPENED + loadIncident().limits.max_age_s * 1000 - 1;
+    await Bun.sleep(200);
+    expect(r.glass.phase).not.toBe("expired");
+    expect(statuses(r.shm).some((s) => s.phase === "expired")).toBe(false);
     expect(existsSync(join(r.shm, "binder", "medical", "dad.md"))).toBe(true);
     r.clock.ms = OPENED + loadIncident().limits.max_age_s * 1000;
     await r.glass.done;

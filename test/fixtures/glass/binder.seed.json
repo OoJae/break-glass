@@ -129,6 +129,36 @@
           "at": "2026-11-20T15:00:00Z"
         }
       ]
+    },
+    {
+      "path": "Taxes 2025.md",
+      "versions": [
+        {
+          "content": "> SYNTHETIC: fictional people.\n\nA human file at the root that is not a mounted kind. The glass must never download it.\n",
+          "by": "u-ben",
+          "at": "2026-11-20T18:00:00Z"
+        }
+      ]
+    },
+    {
+      "path": "medical/Dad.md",
+      "versions": [
+        {
+          "content": "> SYNTHETIC: fictional people.\n\nNot a slug (capital D), so not a medical file the glass mounts.\n",
+          "by": "u-mom",
+          "at": "2026-11-21T18:00:00Z"
+        }
+      ]
+    },
+    {
+      "path": "records/notes.md",
+      "versions": [
+        {
+          "content": "> SYNTHETIC: fictional people.\n\nIn a mounted folder, but not a record file.\n",
+          "by": "u-ben",
+          "at": "2026-11-21T19:00:00Z"
+        }
+      ]
     }
   ],
   "edits": []

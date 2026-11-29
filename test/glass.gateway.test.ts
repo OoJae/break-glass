@@ -13,7 +13,7 @@ import { binderFromSeed } from "../src/glass/boxmount.ts";
 import { erSheetInputFrom, renderErSheet } from "../src/glass/ersheet.ts";
 import { startGlass } from "../src/glass/main.ts";
 import { proofBoxDelete } from "../src/glass/proof.ts";
-import { parseEnvelope, type BoxEntry } from "../src/shared/contracts.ts";
+import { BoxNotFoundError, parseEnvelope, type BoxEntry } from "../src/shared/contracts.ts";
 import { loadIncident, loadSeed } from "./fixtures/glass/fixtures.ts";
 import { memoryBox, type MemoryBox } from "./fixtures/glass/memory-box.ts";
 
@@ -23,6 +23,8 @@ const BASE = `${GATEWAY_ROOT}/box/${CONN}`;
 const realFetch = globalThis.fetch;
 const urls: string[] = [];
 let store: MemoryBox;
+/** What the emulated connector answers to a DELETE (403 is its refusal). */
+let deleteStatus = 403;
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 const raw = (e: BoxEntry, parent?: string) => ({
@@ -64,7 +66,7 @@ async function emulate(req: Request): Promise<Response> {
   }
   if ((m = /^\/2\.0\/files\/(\d+)\/content$/.exec(path))) return new Response(await store.readText(m[1]!), { status: 200 });
   if ((m = /^\/2\.0\/files\/(\d+)$/.exec(path)) && req.method === "GET") return json(raw(await store.info(m[1]!), store.parentOf(m[1]!)));
-  if (/^\/2\.0\/files\/\d+$/.test(path) && req.method === "DELETE") return json({ error: "endpoint not allowed by the box connector" }, 403);
+  if (/^\/2\.0\/files\/\d+$/.test(path) && req.method === "DELETE") return deleteStatus === 204 ? new Response(null, { status: 204 }) : json({ error: "endpoint not allowed by the box connector" }, deleteStatus);
   return json({ error: `no route for ${req.method} ${path}` }, 404);
 }
 
@@ -72,7 +74,7 @@ beforeAll(() => {
   globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
     const req = new Request(input, init);
     urls.push(`${req.method} ${req.url}`);
-    return emulate(req);
+    return emulate(req).catch((err: { status?: number; message: string }) => json({ type: "error", status: err.status ?? 500, message: err.message }, err.status ?? 500));
   }) as typeof fetch;
 });
 afterAll(() => {
@@ -80,6 +82,7 @@ afterAll(() => {
 });
 beforeEach(() => {
   urls.length = 0;
+  deleteStatus = 403;
   store = memoryBox(loadSeed());
 });
 
@@ -112,6 +115,27 @@ describe("createGatewayBox", () => {
     expect(store.versionsOf("Incidents/920001/er-sheet.md").length).toBe(2);
   });
 
+  test("only 401, 403 and 405 count as a refusal: a 404, 429 or 5xx throws (untried), and a 2xx is a delete", async () => {
+    const box = createGatewayBox({ connectionId: CONN });
+    const id = store.idOf("plan.md")!;
+    for (const status of [401, 405]) {
+      deleteStatus = status;
+      expect(await box.tryDelete(id)).toEqual({ status, refused: true });
+    }
+    for (const status of [404, 429, 500, 503]) {
+      deleteStatus = status;
+      await expect(box.tryDelete(id)).rejects.toThrow(`could not be tried (${status})`);
+    }
+    deleteStatus = 204;
+    expect(await box.tryDelete(id)).toEqual({ status: 204, refused: false });
+  });
+
+  test("a 404 from Box surfaces as the shared BoxNotFoundError", async () => {
+    const box = createGatewayBox({ connectionId: CONN });
+    await expect(box.readText("999999")).rejects.toBeInstanceOf(BoxNotFoundError);
+    await expect(box.info("999999")).rejects.toBeInstanceOf(BoxNotFoundError);
+  });
+
   test("a malformed connection id is refused before any request", () => {
     expect(() => createGatewayBox({ connectionId: "../list" })).toThrow("Not a connection id");
     expect(urls).toEqual([]);
@@ -141,5 +165,9 @@ describe("a glass over the gateway adapter", () => {
     expect(proof).toEqual({ line: { refused: true, status: 403 }, code: 0 });
     expect(urls.filter((u) => u.startsWith("DELETE "))).toEqual([`DELETE ${BASE}/2.0/files/${store.idOf("Incidents/920001/er-sheet.md")}`]);
     expect(store.versionsOf("Incidents/920001/er-sheet.md").length).toBe(1);
+
+    // A gateway that answers 503 proves nothing: the proof says untried (exit 2), never refused.
+    deleteStatus = 503;
+    expect(await proofBoxDelete({ shm, boxFor: () => createGatewayBox({ connectionId: CONN }) })).toEqual({ line: { refused: null, status: null, error: "box_unreachable" }, code: 2 });
   });
 });

@@ -33,13 +33,24 @@ export function lineDiff(verified: string, current: string): { added: string[]; 
   return { added: unmatched(after, before), removed: unmatched(before, after) };
 }
 
-/** The diff of a current human file against its verified copy, labeled with the current file's version, author and date. */
-export function unverifiedDiff(path: string, current: { entry: BoxEntry; text: string } | null, verifiedText: string, tz: string): UnverifiedDiff {
+/**
+ * The diff of a current human file against its verified copy, labeled with the current file's version, author and date.
+ * The author is the family's name for that Box user (`names`: box_user_id → roster display name, as the rest of the
+ * sheet and the pages say it), or the Box account's own name when no roster member has that id.
+ */
+export function unverifiedDiff(
+  path: string,
+  current: { entry: BoxEntry; text: string } | null,
+  verifiedText: string,
+  tz: string,
+  names: ReadonlyMap<string, string> = new Map(),
+): UnverifiedDiff {
   const { added, removed } = lineDiff(verifiedText, current?.text ?? "");
+  const by = current?.entry.modified_by ?? null;
   return {
     path,
     version: current?.entry.version_number ?? null,
-    author: current?.entry.modified_by?.name ?? "",
+    author: by ? (names.get(by.id) ?? by.name) : "",
     date: current?.entry.modified_at ? localDate(current.entry.modified_at, tz) : "",
     added,
     removed,
