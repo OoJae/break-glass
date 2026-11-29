@@ -45,6 +45,33 @@ its `airlock` rows read directly) explains both failures:
 - Other hops: `logistics_query` at 10:30:34.059 → `logistics_answer` at 10:31:00.809 (26.7 s). `resolve` at
   10:31:05.526 → `postmortem_ready` at 10:31:09.214 (3.7 s) → the `resolved` pages at 10:31:18.133.
 
+## Live Setup B, second run (10:37:33–10:39:26)
+
+Same setup, from an export of commit e78418e (glass bundle 134,515 B), with the checker's new optional proofs beat.
+Slot taken 10:37:29Z, released 10:39:36Z; `GET /v1/sprites/bgx-glass-d-800637` → `{"error":"sprite not found"}`.
+Exit 1: `FAIL: 9/12 required beats passed`.
+
+| Beat | Result | What the checker saw |
+|---|---|---|
+| pages first | pass | the last of 3 pages 4.5 s before the birth |
+| ER sheet ≤ 15 s | **fail** | **21.6 s** after the PIN (`t_er_sheet_ms` 21,597); 14.9 s in the first run |
+| re-ring | pass | spouse's page delivered again 60.0 s after the first page |
+| plan edit ≤ poll + 2 s | **fail** | on_call_changed → child_a **18.0 s** after the scripted edit |
+| logistics from memory | pass | desk `latency_ms` **647** (18,336 in the first run); seen 11.7 s after the request |
+| proofs (optional) | pass | `dns_example` and `dns_registry`: "status: REFUSED, rc=2"; `env_keys`: "0"; `gateway_list`: "no connectors listed" |
+| postmortem | pass | 6.4 s after Resolve, 4.2 s before the delete |
+| lessons kept | **fail** | no `lessons` event again |
+| glass deleted | pass | 10.6 s after Resolve; the glass lived 66 s |
+| outside window, contract | pass | 0 of 24 writes; 157 events and 13 responses valid |
+
+Banners: three "airlock rejected decisions / logistics_answer" at 10:37:41.659, the same kind of stale desk outputs
+as in the first run.
+
+The hg-dev desk's own directories, listed read-only after the runs: `/home/sprite/bg-desk/in` holds three
+`ops_lessons` files (from three door epochs), and `/home/sprite/bg-desk/out` holds no `lessons_stored` file at all
+(its newest files are `desk_status` and `logistics_answer`, seq 13–16 of one epoch). The desk takes in `ops_lessons`
+but has never answered one.
+
 ## Against W4's fake door (synthetic)
 
 `src/ui/fake-door.ts` at commit 23bd497, run from the same export (W4's working copy had a syntax error at the time).
