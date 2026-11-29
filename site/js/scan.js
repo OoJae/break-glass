@@ -50,8 +50,12 @@ const realClock = {
   },
 };
 
-/** send(signal) once. No answer within `ms`, or a network error, resolves to { status: 0 }; the abort stops the request. */
+/**
+ * send(signal) once. No answer within `ms`, or a network error, resolves to { status: 0 }; the abort stops the request.
+ * Every caller names its limit (CONFIG_TIMEOUT_MS or SCAN_TIMEOUT_MS): a shared default once cut the scan POST short (R1).
+ */
 export async function attempt(send, ms, clock = realClock) {
+  if (!Number.isFinite(ms) || ms <= 0) throw new TypeError("attempt() needs its limit in ms");
   const ctrl = new AbortController();
   let cancel = () => {};
   const late = new Promise((resolve) => {

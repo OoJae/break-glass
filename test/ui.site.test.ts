@@ -277,6 +277,8 @@ describe("the scan page (M4)", () => {
         clock,
       ),
     ).toEqual({ status: 0, body: null });
+    // No shared default: a try without its own limit is a bug, said out loud (a 5 s default once cut the POST short).
+    await expect(attempt(async () => ({ status: 200, body: null }), undefined as unknown as number, clock)).rejects.toThrow("needs its limit");
   });
 
   test("the phone tree names the binder link only when the page shows it", () => {

@@ -6,7 +6,7 @@
 // beside another's scan.js. Only config.json, which is data, is refreshed from the network.
 // RELEASE is a hash of the code files, set by `bun run test/ui.site-files.test.ts --write` (a test fails when it is stale):
 // a changed file changes this file, so the browser installs a new worker, and with it the whole new release.
-const RELEASE = "7e5b07d5f824";
+const RELEASE = "9dc572dede9d";
 const CACHE = `break-glass-scan-${RELEASE}`;
 const SHELL = ["./", "index.html", "favicon.svg", "config.json", "css/base.css", "css/page.css", "js/scan.js"];
 const DATA = "config.json";
