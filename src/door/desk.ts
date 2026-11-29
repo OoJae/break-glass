@@ -1,0 +1,55 @@
+/**
+ * The desk link (BUILD_SPEC §3.2, I-34): the lease that makes this door the desk's only courier, and the records the
+ * door itself writes to the desk.
+ *
+ *   lease     PATHS.desk.lease on the desk, taken at startup and renewed every LEASE_RENEW_MS. A renewal that is
+ *             refused (another door took the desk while this one slept) or fails turns the link off: no desk polling
+ *             and no desk writes (they wait in the courier's queue), and a banner names the holder. The door keeps
+ *             trying to take the lease back at the same pace.
+ *   session   desk_in.session, the first desk record of every incident: mode, situation, the namespace
+ *             (MODE_RULES: "demo" for demos, the family's for real and drill) and the on-call order.
+ */
+import { namespaceOf, type FamilyConfig, type RoleId, type SessionBody, type SpriteFs } from "../shared/contracts.ts";
+import { LEASE_RENEW_MS, takeLease, type Lease } from "./lock.ts";
+import type { IncidentRow } from "./opslog.ts";
+
+export function sessionBody(incident: IncidentRow, family: FamilyConfig, onCall: readonly RoleId[]): SessionBody {
+  return { mode: incident.mode, situation: incident.situation, opened_at: incident.opened_at, namespace: namespaceOf(family.family_id), on_call: [...onCall] };
+}
+
+export interface DeskLink {
+  /** True while this door holds the lease. */
+  active(): boolean;
+  stop(): void;
+}
+
+/**
+ * Take the desk lease and keep it. `onChange(true|false, holder)` reports each change (the first call reports the
+ * startup result). Resolves after the first attempt.
+ */
+export async function startDeskLink(o: {
+  fs: SpriteFs;
+  path: string;
+  me: { door: string; epoch: string };
+  now: () => Date;
+  onChange: (active: boolean, holder: Lease | null) => void;
+  renewMs?: number;
+}): Promise<DeskLink> {
+  let active: boolean | null = null;
+  let stopped = false;
+  const attempt = async () => {
+    const r = await takeLease(o.fs, o.path, o.me, o.now()).catch((err: unknown) => ({ ok: false as const, holder: { door: `unreachable: ${(err as Error).message}`.slice(0, 120), epoch: "", until: "" } }));
+    if (stopped) return;
+    if (r.ok !== active) o.onChange(r.ok, r.ok ? null : r.holder);
+    active = r.ok;
+  };
+  await attempt();
+  const timer = setInterval(() => void attempt(), o.renewMs ?? LEASE_RENEW_MS);
+  return {
+    active: () => active === true,
+    stop() {
+      stopped = true;
+      clearInterval(timer);
+    },
+  };
+}

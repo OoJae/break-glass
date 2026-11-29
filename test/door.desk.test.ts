@@ -1,0 +1,60 @@
+/**
+ * The desk link (src/door/desk.ts, I-34): the lease is taken at startup and renewed; a renewal that finds another
+ * door's live lease turns the link off with the holder named, and the door takes the desk back once that lease lapses.
+ * The session body names the namespace by mode (demo for demos, the family's for real and drill).
+ */
+import { describe, expect, test } from "bun:test";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { sessionBody, startDeskLink } from "../src/door/desk.ts";
+import { openIncident } from "../src/door/incidents.ts";
+import { openOps } from "../src/door/opslog.ts";
+import { memFs } from "../src/shared/airlock-io.ts";
+import { demoFamily, testFamily } from "./fixtures/door/families.ts";
+
+const T0 = new Date("2026-11-29T08:07:16Z");
+const PATH = "/home/sprite/bg-desk/in/.lease.json";
+
+describe("the desk lease (I-34)", () => {
+  test("taken at startup; lost to another door's live lease (link off, holder named); taken back after it lapses", async () => {
+    let nowMs = T0.getTime();
+    const fs = memFs(() => new Date(nowMs));
+    const changes: Array<[boolean, string | null]> = [];
+    const link = await startDeskLink({ fs, path: PATH, me: { door: "laptop:a", epoch: "000000001aaa" }, now: () => new Date(nowMs), renewMs: 60_000_000, onChange: (on, h) => void changes.push([on, h?.door ?? null]) });
+    expect(link.active()).toBe(true);
+    // The laptop slept: another door took the desk.
+    await fs.write(PATH, JSON.stringify({ door: "bg-door", epoch: "000000002bbb", until: new Date(nowMs + 90_000).toISOString() }));
+    const again = await startDeskLink({ fs, path: PATH, me: { door: "laptop:a", epoch: "000000001aaa" }, now: () => new Date(nowMs), renewMs: 60_000_000, onChange: (on, h) => void changes.push([on, h?.door ?? null]) });
+    expect(again.active()).toBe(false);
+    nowMs += 91_000;
+    const back = await startDeskLink({ fs, path: PATH, me: { door: "laptop:a", epoch: "000000001aaa" }, now: () => new Date(nowMs), renewMs: 60_000_000, onChange: (on, h) => void changes.push([on, h?.door ?? null]) });
+    expect(back.active()).toBe(true);
+    expect(changes).toEqual([[true, null], [false, "bg-door"], [true, null]]);
+    for (const l of [link, again, back]) l.stop();
+  });
+
+  test("renewal notices the loss on its next tick", async () => {
+    let nowMs = T0.getTime();
+    const fs = memFs(() => new Date(nowMs));
+    const changes: boolean[] = [];
+    const link = await startDeskLink({ fs, path: PATH, me: { door: "laptop:a", epoch: "000000001aaa" }, now: () => new Date(nowMs), renewMs: 20, onChange: (on) => void changes.push(on) });
+    await fs.write(PATH, JSON.stringify({ door: "bg-door", epoch: "000000002bbb", until: new Date(nowMs + 90_000).toISOString() }));
+    await Bun.sleep(60);
+    expect(link.active()).toBe(false);
+    expect(changes).toEqual([true, false]);
+    link.stop();
+  });
+});
+
+describe("desk_in.session", () => {
+  test("the namespace follows the family: demo for the Demo Family, the family id for real and drill", () => {
+    const ops = openOps(join(mkdtempSync(join(tmpdir(), "bg-desk-")), "ops.db"));
+    const demo = openIncident(ops, { mode: "demo", familyId: "demo", situation: "er_visit", kind: "dev", now: T0 });
+    const drill = openIncident(ops, { mode: "drill", familyId: "fam-test01", situation: "unknown", kind: "dev", now: T0 });
+    const a = sessionBody(demo, demoFamily(), ["child_b", "child_a"]);
+    const b = sessionBody(drill, testFamily(), ["child_b"]);
+    expect(a).toEqual({ mode: "demo", situation: "er_visit", opened_at: T0.toISOString(), namespace: "demo", on_call: ["child_b", "child_a"] });
+    expect(b.namespace).toBe("fam-test01");
+  });
+});

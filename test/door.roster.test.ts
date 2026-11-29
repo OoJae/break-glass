@@ -31,6 +31,7 @@ function setup() {
   const sent: Sent[] = [];
   const desk: RosterBody[] = [];
   const timeline: string[] = [];
+  const orders: string[][] = [];
   let n = 0;
   const pages: PageSender = {
     async send(_i, to, template, slots, link) {
@@ -43,9 +44,10 @@ function setup() {
     family: demoFamily(),
     pages,
     writeDesk: async (_id, body) => void desk.push(body),
-    timeline: async (_i, type) => void timeline.push(type),
+    timeline: (_i, type) => void timeline.push(type),
+    onOrder: (_i, order) => void orders.push([...order]),
   };
-  return { ops, row, deps, sent, desk, timeline, live: () => ops.incident(row.incident_id) as IncidentRow };
+  return { ops, row, deps, sent, desk, timeline, orders, live: () => ops.incident(row.incident_id) as IncidentRow };
 }
 
 function openAsk(ops: Ops, id: string, n: number, to: RoleId) {
@@ -71,6 +73,8 @@ describe("plan_edit", () => {
     expect(s.ops.roster(s.row.incident_id)?.on_call).toEqual(["child_a", "child_b", "spouse"]);
     expect(s.desk).toEqual([planEdit(["child_a", "child_b", "spouse"])]);
     expect(s.timeline).toEqual(["plan_changed", "roster_updated"]);
+    // The pager's escalation order and the phones panel follow the new order before on_call_changed goes out.
+    expect(s.orders).toEqual([["child_a", "child_b", "spouse"]]);
   });
 
   test("the same #1 pages nobody", async () => {

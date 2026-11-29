@@ -21,6 +21,7 @@ import {
   type BodiesByDirection,
   type DecisionRecord,
   type IncidentMode,
+  type SpriteFs,
   type UiAudience,
 } from "../src/shared/contracts.ts";
 import { demoFamily, testFamily } from "./fixtures/door/families.ts";
@@ -90,10 +91,10 @@ function autoNotify(id: string, n: number): DecisionRecord {
   };
 }
 
-function setup(mode: IncidentMode = "demo") {
+function setup(mode: IncidentMode = "demo", o: { deskFs?: SpriteFs | null; onGlass?: CourierHandlers["onGlass"] } = {}) {
   const ops = openOps(join(mkdtempSync(join(tmpdir(), "bg-courier-")), "ops.db"));
   const glassFs = memFs(() => T0);
-  const deskFs = memFs(() => T0);
+  const deskFs = o.deskFs === undefined ? memFs(() => T0) : o.deskFs;
   const family = mode === "demo" ? demoFamily() : testFamily();
   const row = openIncident(ops, { mode, familyId: family.family_id, situation: "er_visit", kind: "dev", now: T0 });
   const glass = `bgx-glass-${mode === "demo" ? "d" : "r"}-${row.incident_id}`;
@@ -101,16 +102,19 @@ function setup(mode: IncidentMode = "demo") {
   const seen = { glass: [] as AnyEnvelope<"glass_out">[], desk: [] as Array<{ kind: string; decisions: string[] }> };
   const events: Array<{ type: string; payload: Record<string, unknown>; audience: UiAudience }> = [];
   const handlers: CourierHandlers = {
-    async onGlass(_i, env) {
+    async onGlass(i, env) {
       seen.glass.push(env);
+      await o.onGlass?.(i, env);
     },
     async onDesk(env, _i, decisions) {
       seen.desk.push({ kind: env.kind, decisions: decisions.map((d) => d.decision_id) });
     },
   };
   let nowMs = T0.getTime();
+  const errors: string[] = [];
   const courier = createCourier({
     ops,
+    onError: (where, err) => void errors.push(`${where}: ${(err as Error).message}`),
     families: { real: testFamily(), demo: demoFamily() },
     link: "off",
     glassFs: () => glassFs,
@@ -122,7 +126,7 @@ function setup(mode: IncidentMode = "demo") {
   });
   const live = () => ops.incident(row.incident_id) as IncidentRow;
   const glassOut = () => createOutbox({ fs: glassFs, dir: OUT, direction: "glass_out", epoch: newEpoch(T0.getTime(), () => 0.1), now: () => new Date(nowMs) });
-  return { ops, row, live, courier, glassFs, deskFs, seen, events, glassOut, tick: (ms: number) => (nowMs += ms), setNow: (ms: number) => (nowMs = ms) };
+  return { ops, row, live, courier, glassFs, deskFs: deskFs ?? memFs(() => T0), seen, events, errors, glassOut, tick: (ms: number) => (nowMs += ms), setNow: (ms: number) => (nowMs = ms) };
 }
 
 const verdicts = (events: Array<{ type: string; payload: Record<string, unknown> }>) =>
@@ -171,6 +175,56 @@ describe("glass_out", () => {
     await out.write("status", s.row.incident_id, status());
     await s.courier.pollGlass(s.live());
     expect(verdicts(s.events)).toEqual(["postmortem_ready:pass", "postmortem_ready:pass", "postmortem_ready:reject", "status:pass", "status:reject", "status:pass"]);
+  });
+
+  test("I-28: a burst of statuses backdated before the incident opened (or before its writer started) is refused", async () => {
+    const s = setup();
+    s.setNow(T0.getTime() - 20 * 60_000);
+    const out = await createOutbox({ fs: s.glassFs, dir: OUT, direction: "glass_out", epoch: newEpoch(T0.getTime() - 20 * 60_000, () => 0.2), now: () => new Date(T0.getTime() - 20 * 60_000) });
+    for (let i = 0; i < 10; i++) {
+      await out.write("status", s.row.incident_id, status());
+      s.tick(2_000);
+    }
+    s.setNow(T0.getTime() + 1_000);
+    await s.courier.pollGlass(s.live());
+    expect(verdicts(s.events)).toEqual(Array.from({ length: 10 }, () => "status:reject"));
+    // A writer whose epoch says it started after the envelope's date is refused too.
+    const s2 = setup();
+    const late = await createOutbox({ fs: s2.glassFs, dir: OUT, direction: "glass_out", epoch: newEpoch(T0.getTime() + 60_000, () => 0.3), now: () => T0 });
+    await late.write("status", s2.row.incident_id, status());
+    s2.setNow(T0.getTime() + 61_000);
+    await s2.courier.pollGlass(s2.live());
+    expect(verdicts(s2.events)).toEqual(["status:reject"]);
+  });
+
+  test("one item whose handler throws is reported; later items of the same poll still arrive, and the cursor is kept per item", async () => {
+    let first = true;
+    const s = setup("demo", { deskFs: null, onGlass: async () => { if (first) { first = false; throw new Error("handler broke"); } } });
+    const out = await s.glassOut();
+    await out.write("needs", s.row.incident_id, needs);
+    s.tick(2_100);
+    await out.write("roster", s.row.incident_id, roster(["child_a", "child_b", "spouse"]));
+    await s.courier.pollGlass(s.live());
+    expect(s.seen.glass.map((e) => e.kind)).toEqual(["needs", "roster"]);
+    expect(s.errors.some((e) => e.includes("handler broke"))).toBe(true);
+    expect(s.errors.filter((e) => e.startsWith("desk_in"))).toHaveLength(1);
+    expect(s.events.filter((e) => e.type === "banner").map((e) => e.payload.text)).toContain("the door could not handle needs #1");
+    expect(s.ops.cursor(`glass:${s.row.incident_id}`)).toMatchObject({ seq: 2 });
+  });
+
+  test("a desk write that fails is kept and sent, in order, on the next poll; writeDesk never throws", async () => {
+    const desk = memFs(() => T0);
+    let down = true;
+    const flaky: SpriteFs = { ...desk, where: "flaky", write: (p, d, o) => (down ? Promise.reject(new Error("desk unreachable")) : desk.write(p, d, o)), list: (d) => (down ? Promise.reject(new Error("desk unreachable")) : desk.list(d)) };
+    const s = setup("demo", { deskFs: flaky });
+    await s.courier.writeDesk("needs", s.row.incident_id, needs);
+    await s.courier.writeDesk("roster", s.row.incident_id, roster(["child_a", "child_b"]));
+    expect(s.courier.deskBacklog()).toBe(2);
+    down = false;
+    await s.courier.pollDesk();
+    expect(s.courier.deskBacklog()).toBe(0);
+    const { items } = await createInbox({ fs: desk, dir: PATHS.desk.in, direction: "desk_in" }).poll();
+    expect(items.map((i) => i.kind)).toEqual(["needs", "roster"]);
   });
 
   test("a status dated in the future is refused", async () => {

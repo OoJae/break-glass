@@ -8,19 +8,22 @@
  *   4.3 privileges    NOT set on a glass. MEASURED (docs/facts/w1-token-ops.md §4): the POST restarts a fresh glass,
  *                     wipes /dev/shm, and for tens of seconds fs/write and the service do not share /dev/shm, so
  *                     incident.json would never reach the glass. The glass service is hardened by setpriv instead (I-24).
- *   4.4 push          in parallel: glass.js to disk, incident.json and the fake seed to /dev/shm; then the queued
- *                     timeline events through the glass_in outbox (airlock-io), after incident.json.
+ *   4.4 push          in parallel: glass.js to disk, incident.json and the fake seed to /dev/shm.
  *   4.5 service       PUT services/glass with hardenedService() (isHardened is checked again by the Fleet).
+ * The timeline events queued since the scan are not written here: the caller attaches the glass to the courier right
+ * after the service starts and writes them through the glass_in outbox (airlock-io), which serializes them after
+ * incident.json, so the ER sheet never waits on them (MEASURED in Setup B: 4 events in sequence took 9.3 s).
  *
- * Retries: a create 5xx moves on to the next attempt (-2, -3, …). A 409, a policy failure, a read-back mismatch, a push
- * or a service failure destroys that glass first. After BIRTH_DEADLINE_MS the incident fails (its pages have gone).
+ * Retries: a create 5xx moves on to the next attempt (-2, -3, …). A 409 means the name is someone else's (the Fleet
+ * sends a create once, so it is never ours): the next attempt, nothing destroyed. A policy failure, a read-back
+ * mismatch, a push or a service failure destroys that glass first. After BIRTH_DEADLINE_MS the incident fails (its
+ * pages have gone).
  * incident.json is checked with V.incident and incidentIssues() before anything is created, so a demo can never get a
  * -r- glass or the family's binder (I-20) and registry-phase never reaches a real or drill glass (I-30).
  */
 import { createHash } from "node:crypto";
-import { FleetRefusedError, TransportError, fleetFs } from "../core/fleet.ts";
+import { FleetRefusedError, TransportError } from "../core/fleet.ts";
 import { ledger } from "../core/ledger.ts";
-import { createOutbox, type Outbox } from "../shared/airlock-io.ts";
 import {
   BOXMOUNT_POLL_MS,
   FAKE_EDIT_IDS,
@@ -42,9 +45,10 @@ import {
   type FamilyConfig,
   type Fleet,
   type IncidentFile,
+  type IncidentMode,
+  type LedgerPublicPayloads,
   type ModelId,
   type ShelfBackend,
-  type TimelineEvent,
 } from "../shared/contracts.ts";
 import type { IncidentRow } from "./opslog.ts";
 
@@ -88,10 +92,6 @@ export interface BirthInput {
   bundle: Uint8Array;
   /** The fake Box seed (demo + fake Box only), pushed to PATHS.glass.fakeSeed (RAM). */
   fakeSeed: Uint8Array | null;
-  /** Timeline events queued at the scan (incident_opened, page_sent…), numbered by the caller. */
-  queued: readonly TimelineEvent[];
-  /** Numbers a new event (glass_born, egress_locked) at `at`. */
-  event(type: "glass_born" | "egress_locked", at: Date): TimelineEvent;
   /** When the PIN was accepted (ms), for each row's t_ms. */
   pinAtMs: number;
 }
@@ -99,13 +99,18 @@ export interface BirthInput {
 export interface BirthDeps {
   fleet: Fleet;
   now?: () => Date;
-  /** Told about each finished step (the UI's computer rows). */
+  /** Told about each finished step (the UI's computer rows, the glass_born and egress_locked events). */
   onStep?: (step: BirthStep, sprite: string, ok: boolean) => void;
 }
 
 export type BirthResult =
-  | { ok: true; sprite: string; attempt: number; incident: IncidentFile; outbox: Outbox<"glass_in"> }
+  | { ok: true; sprite: string; attempt: number; incident: IncidentFile; serviceAtMs: number }
   | { ok: false; error: BirthError; detail: string; attempts: number };
+
+/** One `birth` ledger row, in the incident's scope (I-27). Birth, the courier's first status and resolve all use it. */
+export function recordBirthRow(mode: IncidentMode, row: LedgerPublicPayloads["birth"]): void {
+  ledger().record({ kind: "birth", actor: "door", summary: `birth ${row.step} ${row.sprite}: ${row.error ?? "ok"} in ${row.ms} ms`, ms: row.ms, data: ledgerData(ledgerScopeFor(mode), row) });
+}
 
 class StepFailed extends Error {
   constructor(
@@ -128,16 +133,20 @@ export async function lockEgress(fleet: Fleet, sprite: string): Promise<boolean>
 function createError(err: unknown): StepFailed {
   if (err instanceof FleetRefusedError) return new StepFailed("other", err.message, false, true);
   const status = (err as { status?: number }).status ?? 0;
-  if (status === 409) return new StepFailed("create_409", String(err), true);
+  if (status === 409) return new StepFailed("create_409", String(err), false);
   if (err instanceof TransportError || status >= 500 || status === 0) return new StepFailed("create_5xx", String(err), false);
   return new StepFailed("other", String(err), false);
+}
+
+/** The glass service: W2's bundle under setpriv (I-24), its ledger in RAM. */
+export function glassService() {
+  return hardenedService(PATHS.bun, ["run", PATHS.glass.bundle, "serve"], { env: { AGENT_HOME: PATHS.glass.agentHome } });
 }
 
 export async function birth(input: BirthInput, deps: BirthDeps): Promise<BirthResult> {
   const now = deps.now ?? (() => new Date());
   const { fleet } = deps;
   const mode = input.incident.mode;
-  const scope = ledgerScopeFor(mode);
   const registryPhase = input.incident.shelf.backend === "registry-phase";
   const bundleSha = createHash("sha256").update(input.bundle).digest("hex");
   const started = now().getTime();
@@ -148,8 +157,7 @@ export async function birth(input: BirthInput, deps: BirthDeps): Promise<BirthRe
 
   const record = (sprite: string, step: BirthStep, attempt: number, t0: number, error: BirthError | null) => {
     const end = now().getTime();
-    const payload = { incident_id: input.incident.incident_id, sprite, step, attempt, ms: end - t0, t_ms: Math.max(0, end - input.pinAtMs), ok: error === null, error };
-    ledger().record({ kind: "birth", actor: "door", summary: `birth ${step} ${sprite}: ${error ?? "ok"} in ${payload.ms} ms`, ms: payload.ms, data: ledgerData(scope, payload) });
+    recordBirthRow(mode, { incident_id: input.incident.incident_id, sprite, step, attempt, ms: end - t0, t_ms: Math.max(0, end - input.pinAtMs), ok: error === null, error });
     deps.onStep?.(step, sprite, error === null);
   };
   const run = async <T>(sprite: string, step: BirthStep, attempt: number, fn: () => Promise<T>, error: BirthError, destroy = true): Promise<T> => {
@@ -183,20 +191,16 @@ export async function birth(input: BirthInput, deps: BirthDeps): Promise<BirthRe
           if (r.exitCode !== 0) throw new Error(`install_ollama exited ${r.exitCode}`);
         }, "other");
       }
-      const outbox = await run(sprite, "push", attempt, async () => {
+      await run(sprite, "push", attempt, async () => {
         const writes = [
           fleet.writeFile(sprite, PATHS.glass.bundle, input.bundle, { mode: "0644" }),
           fleet.writeFile(sprite, PATHS.glass.incident, JSON.stringify(incident), { mode: "0644" }),
         ];
         if (input.fakeSeed) writes.push(fleet.writeFile(sprite, PATHS.glass.fakeSeed, input.fakeSeed, { mode: "0644" }));
         await Promise.all(writes);
-        const box = await createOutbox({ fs: fleetFs(fleet, sprite), dir: PATHS.glass.in, direction: "glass_in", now });
-        const born = [input.event("glass_born", now()), ...(registryPhase ? [] : [input.event("egress_locked", now())])];
-        for (const ev of [...input.queued, ...born]) await box.write("event", input.incident.incident_id, ev);
-        return box;
       }, "push_failed");
-      await run(sprite, "service", attempt, () => fleet.putService(sprite, GLASS_SERVICE, hardenedService(PATHS.bun, ["run", PATHS.glass.bundle, "serve"], { env: { AGENT_HOME: PATHS.glass.agentHome } })), "service_failed");
-      return { ok: true, sprite, attempt, incident, outbox };
+      await run(sprite, "service", attempt, () => fleet.putService(sprite, GLASS_SERVICE, glassService()), "service_failed");
+      return { ok: true, sprite, attempt, incident, serviceAtMs: now().getTime() };
     } catch (err) {
       last = err instanceof StepFailed ? err : new StepFailed("other", String(err), true);
       if (last.fatal) return { ok: false, error: last.error, detail: last.message, attempts: attempt };

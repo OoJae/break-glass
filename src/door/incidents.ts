@@ -60,9 +60,10 @@ export function transition(ops: Ops, id: string, to: IncidentState, patch: Parti
   return { ...row, ...patch, state: to };
 }
 
-/** The UI and API view of an incident row. */
-export function summaryOf(row: IncidentRow): IncidentSummary {
+/** The UI and API view of an incident row; `tz` is the family's time zone (family.tz). */
+export function summaryOf(row: IncidentRow, tz?: string): IncidentSummary {
   return {
+    ...(tz ? { tz } : {}),
     incident_id: row.incident_id,
     mode: row.mode,
     situation: row.situation,

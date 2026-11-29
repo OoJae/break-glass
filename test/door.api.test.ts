@@ -9,7 +9,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, statSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fleetFs } from "../src/core/fleet.ts";
-import { createDoorApi, createPageSender, type DoorContext } from "../src/door/api.ts";
+import { MAX_SUMMARIES, createDoorApi, createPageSender, routeLabel, type DoorContext } from "../src/door/api.ts";
 import { createPhoneRegistry } from "../src/door/computers.ts";
 import { lockoutAlertPages, createPinGate } from "../src/door/auth.ts";
 import { familyFor, type DoorConfig } from "../src/door/config.ts";
@@ -20,7 +20,7 @@ import { createPager } from "../src/door/pager/index.ts";
 import { createTokens } from "../src/door/tokens.ts";
 import { createInbox, createOutbox, memFs } from "../src/shared/airlock-io.ts";
 import { validate } from "../src/core/schema.ts";
-import { API_ROUTES, API_SCHEMAS, DEV_PRESET, PATHS, type DecisionRecord, type JevState, type UiAudience } from "../src/shared/contracts.ts";
+import { API_ROUTES, API_SCHEMAS, DEV_PRESET, PATHS, validateReplay, type DecisionRecord, type JevState, type UiAudience } from "../src/shared/contracts.ts";
 import { TEST_CAPABILITY, TEST_PIN, demoFamily, testFamily } from "./fixtures/door/families.ts";
 import { fakeFleet } from "./fixtures/door/fake-fleet.ts";
 
@@ -54,6 +54,7 @@ function setup(opts: { mode?: "dev" | "prod"; family?: boolean } = {}) {
   const deskFs = memFs(now);
   const births: string[] = [];
   const resolved: string[] = [];
+  const timeline: string[] = [];
   const ctx = {} as DoorContext;
   const sent: string[] = [];
   const phones = createPhoneRegistry();
@@ -81,8 +82,13 @@ function setup(opts: { mode?: "dev" | "prod"; family?: boolean } = {}) {
     emit,
     now,
     startBirth: (row: IncidentRow) => void births.push(`${row.incident_id}:${pager.views(row.incident_id).length} pages`),
-    rosterDeps: (row: IncidentRow) => ({ ops, family: familyFor(families, row.mode)!, pages: createPageSender(ctx), writeDesk: (id: string, body: never) => courier.writeDesk("roster", id, body), timeline: async () => undefined }),
+    rosterDeps: (row: IncidentRow) => ({ ops, family: familyFor(families, row.mode)!, pages: createPageSender(ctx), writeDesk: (id: string, body: never) => courier.writeDesk("roster", id, body), timeline: () => undefined, onOrder: () => undefined }),
     resolve: async (row: IncidentRow, reason: string) => void resolved.push(`${row.incident_id}:${reason}`),
+    timeline: (row: IncidentRow, type: string) => void timeline.push(`${row.incident_id}:${type}`),
+    ack: async (pageId: string, at: Date) => (await pager.ack(pageId, at)) !== null,
+    views: (id: string) => pager.views(id),
+    probe: async () => undefined,
+    accessSeen: () => null,
   } satisfies DoorContext);
   const api = createDoorApi(ctx);
   const call = async (method: string, path: string, body?: unknown, headers: Record<string, string> = {}) => {
@@ -90,7 +96,7 @@ function setup(opts: { mode?: "dev" | "prod"; family?: boolean } = {}) {
     const res = await api.handle(new Request(url, { method, headers: { "content-type": "application/json", ...headers }, body: body === undefined ? undefined : JSON.stringify(body) }), url);
     return res ? { status: res.status, body: (await res.json().catch(() => null)) as Record<string, unknown>, headers: res.headers } : null;
   };
-  return { ops, families, tokens, pager, fake, deskFs, courier, events, births, resolved, api, call, ctx, sent };
+  return { ops, families, tokens, pager, fake, deskFs, courier, events, births, resolved, timeline, api, call, ctx, sent };
 }
 
 const scan = (pin = TEST_PIN, extra: Record<string, unknown> = {}) => ({ cap: TEST_CAPABILITY, pin, ...extra });
@@ -191,7 +197,7 @@ describe("audiences (I-27)", () => {
     const demo = openIncident(s.ops, { mode: "demo", familyId: "demo", situation: "er_visit", kind: "dev", now: new Date(T0.getTime() + 60_000) });
     expect(((await s.call("GET", "/api/incidents"))?.body as unknown as Array<{ incident_id: string }>).map((x) => x.incident_id)).toEqual([demo.incident_id]);
     expect((await s.call("GET", `/api/incidents/${id}`))?.status).toBe(404);
-    expect(((await s.call("GET", `/api/incidents?token=${token}`))?.body as unknown as Array<{ incident_id: string }>).map((x) => x.incident_id)).toEqual([id, demo.incident_id]);
+    expect(((await s.call("GET", `/api/incidents?token=${token}`))?.body as unknown as Array<{ incident_id: string }>).map((x) => x.incident_id)).toEqual([demo.incident_id, id]);
     const view = await s.call("GET", `/api/incidents/${id}?token=${token}`);
     expect(validate(API_SCHEMAS.IncidentView, view?.body)).toEqual([]);
     const forDrill = s.events.filter((e) => JSON.stringify(e.payload).includes(`"${id}"`));
@@ -210,7 +216,7 @@ describe("the question is never persisted on the door (I-8)", () => {
     const glass = `bgx-glass-r-${id}`;
     await s.fake.fleet.create(glass);
     for (const st of ["birthing", "live"] as const) transition(s.ops, id, st, { glass });
-    s.courier.attachGlass(id, await createOutbox({ fs: fleetFs(s.fake.fleet, glass), dir: PATHS.glass.in, direction: "glass_in", now: () => T0 }));
+    s.courier.attachGlass(id, glass);
     const question = "Is Dad still taking warfarin zq-7781 at night?";
     const asked = await s.call("POST", `/api/incidents/${id}/ask`, { token: r!.body.token, question });
     expect(asked).toMatchObject({ status: 202, body: { q_id: "q01" } });
@@ -264,7 +270,7 @@ describe("demos and session routes", () => {
     const glass = `bgx-glass-d-${id}`;
     await s.fake.fleet.create(glass);
     transition(s.ops, id, "birthing", { glass });
-    s.courier.attachGlass(id, await createOutbox({ fs: fleetFs(s.fake.fleet, glass), dir: PATHS.glass.in, direction: "glass_in", now: () => T0 }));
+    s.courier.attachGlass(id, glass);
     expect((await s.call("POST", `/api/incidents/${id}/edit`, { token, edit_id: "ada_first_tonight" }))?.status).toBe(200);
   });
 });
@@ -349,13 +355,14 @@ describe("logistics, info cards and blind label decks", () => {
   test("a logistics query goes to the desk (one live run per 10 min); its info card opens only with its info token", async () => {
     const s = setup();
     const q = await s.call("POST", "/api/logistics", { token: null, need: "pharmacy_24h", place: "hosp_02", live: true });
-    expect(q?.body).toEqual({ query_id: "l-0000-001" });
+    // Incident-less queries are scoped per UTC day ("0" + day of year: 29 Nov is day 333), so the 899 ids never run out.
+    expect(q?.body).toEqual({ query_id: "l-0333-001" });
     expect((await s.call("POST", "/api/logistics", { token: null, need: "parking", place: "hosp_02", live: true }))?.body).toMatchObject({ error: "rate_limited" });
     expect((await s.call("POST", "/api/logistics", { token: null, need: "parking", place: "pharm_01", live: false }))?.status).toBe(400);
     const { items } = await createInbox({ fs: s.deskFs, dir: PATHS.desk.in, direction: "desk_in" }).poll();
     expect(items.map((i) => [i.kind, i.result.ok ? i.result.value.incident_id : "bad"])).toEqual([["logistics_query", null]]);
-    s.ops.putAnswer(answer("l-0000-001"));
-    const info = s.tokens.issue("info", { i: "0000", q: "l-0000-001" });
+    s.ops.putAnswer(answer("l-0333-001"));
+    const info = s.tokens.issue("info", { i: "0333", q: "l-0333-001" });
     const card = await s.call("GET", `/api/info/${info}`);
     expect(validate(API_SCHEMAS.LogisticsAnswer, card?.body)).toEqual([]);
     expect((await s.call("GET", `/api/info/${s.tokens.issue("incident", { i: "0000" })}`))?.status).toBe(403);
@@ -394,14 +401,59 @@ describe("the bill", () => {
     const first = (await s.call("GET", "/api/bill"))?.body;
     expect(validate(API_SCHEMAS.Bill, first)).toEqual([]);
     expect(first).toMatchObject({ sprites: { source: "unavailable", compute_usd: null }, glass_to_providers_bytes: 0 });
-    s.ops.putCost("800123", 0.0015);
-    s.ops.noteProviderBytes("800123", 0);
-    s.ops.noteProviderBytes("800123", 0);
+    const demo = openIncident(s.ops, { mode: "demo", familyId: "demo", situation: "er_visit", kind: "dev", now: T0 });
+    const drill = openIncident(s.ops, { mode: "drill", familyId: "fam-test01", situation: "er_visit", kind: "dev", now: new Date(T0.getTime() + 60_000) });
+    s.ops.putCost(demo.incident_id, 0.0015);
+    s.ops.noteProviderBytes(demo.incident_id, 0);
+    s.ops.noteProviderBytes(demo.incident_id, 0);
+    // A drill's cost and bytes never reach the public bill (I-27, V1-09): they would say when the family's glass ran.
+    s.ops.putCost(drill.incident_id, 0.0123);
+    s.ops.noteProviderBytes(drill.incident_id, 777);
     expect((await s.call("GET", "/api/bill"))?.body).toMatchObject({ sprites: { source: "estimate", compute_usd: 0.0015 }, glass_to_providers_bytes: 0 });
+    expect(s.ops.totalCost()).toBeCloseTo(0.0138, 10);
     mkdirSync(join(home, "state"), { recursive: true });
     writeFileSync(join(home, "state", "usage.json"), JSON.stringify({ v: 1, as_of: "2026-11-29T08:00:00Z", start: "2026-11-29T00:00:00Z", cpu_time_sec: 3600, storage_byte_sec: 0, note: null }));
     const bill = (await s.call("GET", "/api/bill"))?.body;
     expect(validate(API_SCHEMAS.Bill, bill)).toEqual([]);
     expect(bill).toMatchObject({ sprites: { source: "usage_api", compute_usd: 0.0385, as_of: "2026-11-29T08:00:00Z" } });
+  });
+});
+
+describe("pass 2: bounded public lists, safe logs, the replay export", () => {
+  test("a route's log label never carries its signed token (I-26)", () => {
+    expect(routeLabel(/^\/q\/([^/]+)$/)).toBe("/q/:x");
+    expect(routeLabel(/^\/phone\/([^/]+)\/ack$/)).toBe("/phone/:x/ack");
+    expect(routeLabel(/^\/api\/incidents\/([0-9]{4,6})\/resolve$/)).toBe("/api/incidents/:x/resolve");
+  });
+
+  test("/api/computers lists the live demo first even after many closed ones; /api/incidents stops at 200, newest first", async () => {
+    const s = setup();
+    for (let i = 0; i < 14; i++) {
+      const d = openIncident(s.ops, { mode: "demo", familyId: "demo", situation: "er_visit", kind: "dev", now: new Date(T0.getTime() + i * 60_000) });
+      for (const st of ["paging", "resolving", "resolved"] as const) transition(s.ops, d.incident_id, st, { glass: `bgx-glass-d-${d.incident_id}`, resolved_at: new Date(T0.getTime() + i * 60_000 + 30_000).toISOString() });
+    }
+    const live = openIncident(s.ops, { mode: "demo", familyId: "demo", situation: "er_visit", kind: "dev", now: new Date(T0.getTime() + 20 * 60_000) });
+    const glass = `bgx-glass-d-${live.incident_id}`;
+    await s.fake.fleet.create(glass);
+    for (const st of ["paging", "birthing", "live"] as const) transition(s.ops, live.incident_id, st, { glass });
+    const rows = (await s.call("GET", "/api/computers"))!.body as unknown as Array<{ name: string; state: string }>;
+    expect(validate(API_SCHEMAS.ComputerRows, rows)).toEqual([]);
+    expect(rows).toHaveLength(16);
+    expect(rows[2]).toMatchObject({ name: glass, state: "ready" });
+    for (let i = 0; i < MAX_SUMMARIES; i++) openIncident(s.ops, { mode: "demo", familyId: "demo", situation: "er_visit", kind: "dev", now: new Date(T0.getTime() + (30 + i) * 60_000) });
+    const list = (await s.call("GET", "/api/incidents"))!.body as unknown as Array<{ incident_id: string; state: string }>;
+    expect(validate(API_SCHEMAS.IncidentSummaries, list)).toEqual([]);
+    expect(list).toHaveLength(MAX_SUMMARIES);
+    expect(list[0]!.state).not.toBe("resolved");
+  });
+
+  test("the replay export is for demos only", async () => {
+    const s = setup();
+    const r = await s.call("POST", "/api/scan", scan(TEST_PIN, { drill: true }));
+    expect((await s.call("GET", `/api/incidents/${r!.body.incident_id}/replay`))?.status).toBe(404);
+    const demo = openIncident(s.ops, { mode: "demo", familyId: "demo", situation: "er_visit", kind: "dev", now: T0 });
+    const replay = await s.call("GET", `/api/incidents/${demo.incident_id}/replay`);
+    expect(replay?.status).toBe(200);
+    expect(validateReplay(replay!.body, (id) => s.ops.incident(id)?.mode === "demo")).toEqual([]);
   });
 });

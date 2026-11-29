@@ -13,9 +13,14 @@
  *   pass        glass_out needs go on to desk_in.needs (same body, new seq); everything else goes to the handlers
  *               (roster rules, pages, UI). desk_out decisions are split one by one with splitDecisions(): each bad
  *               decision is dropped and logged on its own, and the rest are forwarded.
- * Gaps get reject rows too. Cursors are kept in ops.db, so a restarted door resumes where it stopped.
+ * Gaps get reject rows too. Cursors are kept in ops.db after each item, so a restarted door resumes where it stopped.
+ * One item that fails in its handler is reported (onError and a banner) and the rest of the poll goes on.
  * The door's own writes (desk_in, glass_in) get pass rows as well; their sha256 is of the body, since the outbox
  * builds the file. The question is the exception: free family text leaves no row and no hash (I-8).
+ *
+ * desk_in writes go through one queue, in order. A write that fails stays at the head and is retried on the next poll,
+ * so a desk that is briefly unreachable loses nothing. With no desk (no lease, or none configured) nothing is queued:
+ * the door works without one and says so once.
  */
 import { createHash } from "node:crypto";
 import { ledger } from "../core/ledger.ts";
@@ -56,6 +61,8 @@ export const DESK_AFTER_WRITE_MS = 60_000;
 /** How far ahead of the door's clock a status may be dated (the rate is checked on the envelope's own `at`). */
 export const CLOCK_SKEW_MS = 5_000;
 const EMPTY_SHA = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
+/** When the writer of an envelope started: newEpoch() puts the ms clock in its first 9 base-36 characters. */
+export const epochStartMs = (epoch: string): number => parseInt(epoch.slice(0, 9), 36);
 const bodySha = (body: unknown) => createHash("sha256").update(JSON.stringify(body)).digest("hex");
 
 export interface CourierHandlers {
@@ -73,6 +80,8 @@ export interface CourierDeps {
   glassFs: (sprite: string) => SpriteFs;
   /** The desk's tree (fleetFs(fleet, "hg-dev" | "bgx-desk") or nodeFs() for local:<dir>); null when there is no desk. */
   deskFs: SpriteFs | null;
+  /** False while this door does not hold the desk lease (I-34): no desk polling, and desk writes wait in the queue. */
+  deskActive?: () => boolean;
   deskRoot?: string;
   emit: Emit;
   handlers: CourierHandlers;
@@ -84,12 +93,20 @@ export interface CourierDeps {
 export interface Courier {
   /** One pass over one incident's glass outbox. */
   pollGlass(incident: IncidentRow): Promise<void>;
-  /** One pass over the desk outbox. */
+  /** One pass over the desk outbox (after retrying any queued desk_in writes). */
   pollDesk(): Promise<void>;
-  /** Write a desk_in envelope (desk polling then stays on for DESK_AFTER_WRITE_MS). */
+  /**
+   * Queue a desk_in envelope and write the queue in order (desk polling then stays on for DESK_AFTER_WRITE_MS).
+   * Never throws: a failed write is retried on the next poll; with no desk the record is not sent (logged once).
+   */
   writeDesk<K extends KindOf<"desk_in">>(kind: K, incidentId: string | null, body: BodiesByDirection["desk_in"][K]): Promise<void>;
-  /** The glass_in outbox of an incident (from birth). */
-  attachGlass(incidentId: string, outbox: Outbox<"glass_in">): void;
+  /** desk_in records waiting for the desk. */
+  deskBacklog(): number;
+  /** The incident's glass is up: open its glass_in outbox (it continues after the highest seq already there). */
+  attachGlass(incidentId: string, sprite: string): void;
+  /** The glass is gone: later glass_in writes are refused. */
+  detachGlass(incidentId: string): void;
+  glassAttached(incidentId: string): boolean;
   writeGlass<K extends KindOf<"glass_in">>(incidentId: string, kind: K, body: BodiesByDirection["glass_in"][K]): Promise<void>;
   deskPolling(): boolean;
   /** Poll every POLL_MS until stop(). */
@@ -107,10 +124,14 @@ export function createCourier(deps: CourierDeps): Courier {
   const nowMs = deps.nowMs ?? (() => now().getTime());
   const deskRoot = deps.deskRoot ?? PATHS.desk.root;
   const glassInboxes = new Map<string, Inbox<"glass_out">>();
-  const glassOutboxes = new Map<string, Outbox<"glass_in">>();
+  const glassOutboxes = new Map<string, Promise<Outbox<"glass_in">>>();
   let deskInbox: Inbox<"desk_out"> | null = null;
   let deskOutbox: Promise<Outbox<"desk_in">> | null = null;
   let lastDeskWriteMs = Number.NEGATIVE_INFINITY;
+  type DeskWrite = { [K in KindOf<"desk_in">]: { kind: K; incidentId: string | null; body: BodiesByDirection["desk_in"][K] } }[KindOf<"desk_in">];
+  const deskQueue: DeskWrite[] = [];
+  let deskChain: Promise<void> = Promise.resolve();
+  let saidNoDesk = false;
 
   function record(direction: Direction, x: { kind: string; seq: number; bytes: number; sha256: string; body: unknown }, verdict: "pass" | "reject", issues: string[], incident: IncidentRow | null): void {
     const c: AirlockCrossing = {
@@ -145,7 +166,12 @@ export function createCourier(deps: CourierDeps): Courier {
     for (const g of gaps) record(direction, { kind: "gap", seq: g.seq, bytes: 0, sha256: EMPTY_SHA, body: undefined }, "reject", [`missing seq ${g.seq} of epoch ${g.epoch} (${g.reason})`], incident);
   }
 
-  /** I-28: per-kind caps per incident, and one status per STATUS_MIN_INTERVAL_MS by the envelopes' own clock. */
+  /**
+   * I-28: per-kind caps per incident, and one status per STATUS_MIN_INTERVAL_MS by the envelopes' own clock. The clock
+   * is bounded on both sides: no later than the door's now (+ skew), and no earlier than the incident's opening or the
+   * writer's own start (its epoch), so a burst of backdated statuses cannot pass. The count is then at most
+   * (now − opened_at + skew) / 2 s.
+   */
   function capIssues(incident: IncidentRow, env: AnyEnvelope<"glass_out">): string[] {
     const cap = GLASS_OUT_CAPS[env.kind];
     const seen = ops.glassOut(incident.incident_id, env.kind);
@@ -153,6 +179,8 @@ export function createCourier(deps: CourierDeps): Courier {
     if (env.kind !== "status") return [];
     const at = Date.parse(env.at);
     if (at > nowMs() + CLOCK_SKEW_MS) return ["status: dated in the future"];
+    const floor = Math.max(Date.parse(incident.opened_at), epochStartMs(env.epoch)) - CLOCK_SKEW_MS;
+    if (at < floor) return ["status: dated before the incident opened or before its writer started"];
     if (seen.lastMs !== null && at - seen.lastMs < STATUS_MIN_INTERVAL_MS) return [`status: ${at - seen.lastMs} ms after the last one; at least ${STATUS_MIN_INTERVAL_MS} ms apart`];
     return [];
   }
@@ -181,7 +209,9 @@ export function createCourier(deps: CourierDeps): Courier {
     if (!item.result.ok) return record("desk_out", itemOf(item), "reject", item.result.issues, null);
     const env = item.result.value;
     const incident = env.incident_id ? ops.incident(env.incident_id) : null;
-    if (env.incident_id && (!incident || !isLive(incident))) return record("desk_out", itemOf(item), "reject", [`$.incident_id: ${env.incident_id} is not a live incident of this door`], incident);
+    // lessons_stored and dial_state answer the resolve, so they may arrive after the incident closed.
+    const afterClose = env.kind === "lessons_stored" || env.kind === "dial_state";
+    if (env.incident_id && (!incident || (!isLive(incident) && !afterClose))) return record("desk_out", itemOf(item), "reject", [`$.incident_id: ${env.incident_id} is not a live incident of this door`], incident);
     const family = incident ? familyFor(deps.families, incident.mode) : null;
     const domains = domainsOf(incident ? [family] : [deps.families.real, deps.families.demo]);
     if (env.kind !== "decisions") {
@@ -199,6 +229,49 @@ export function createCourier(deps: CourierDeps): Courier {
     if (pass.length) await deps.handlers.onDesk(env, incident, pass);
   }
 
+  /** Handle each item on its own: a failure is reported and the cursor still moves past that item only. */
+  async function handleEach<D extends Direction>(items: InboxItem<D>[], key: string, handle: (item: InboxItem<D>) => Promise<void>, incident: IncidentRow | null): Promise<void> {
+    for (const item of items) {
+      try {
+        await handle(item);
+      } catch (err) {
+        deps.onError?.(`${key} ${item.kind} #${item.seq}`, err);
+        deps.emit("banner", { text: `the door could not handle ${item.kind.slice(0, 24)} #${item.seq}`, level: "warn" }, incident ? audienceFor(incident.mode, incident.incident_id) : "public");
+      }
+      ops.setCursor(key, { epoch: item.epoch, seq: item.seq });
+    }
+  }
+
+  async function writeOne(w: DeskWrite, fs: SpriteFs): Promise<void> {
+    deskOutbox ??= createOutbox({ fs, dir: `${deskRoot}/in`, direction: "desk_in", now });
+    const outbox = await deskOutbox.catch((err: unknown) => {
+      deskOutbox = null; // listing the desk failed: open it again next time
+      throw err;
+    });
+    const r = await outbox.write(w.kind, w.incidentId, w.body as never);
+    lastDeskWriteMs = nowMs();
+    record("desk_in", { kind: w.kind, seq: r.seq, bytes: r.bytes, sha256: bodySha(w.body), body: w.body }, "pass", [], w.incidentId ? ops.incident(w.incidentId) : null);
+  }
+
+  /** Write the queue in order; stop at the first failure and keep it (and everything after it) for the next poll. */
+  const deskOn = () => deps.deskFs !== null && (deps.deskActive?.() ?? true);
+  function flushDesk(): Promise<void> {
+    const fs = deps.deskFs;
+    if (!fs || !deskOn()) return Promise.resolve();
+    deskChain = deskChain.then(async () => {
+      while (deskQueue.length) {
+        try {
+          await writeOne(deskQueue[0]!, fs);
+        } catch (err) {
+          deps.onError?.(`desk_in ${deskQueue[0]!.kind} (kept for the next poll, ${deskQueue.length} waiting)`, err);
+          return;
+        }
+        deskQueue.shift();
+      }
+    });
+    return deskChain;
+  }
+
   const courier: Courier = {
     async pollGlass(incident) {
       if (!incident.glass || !isLive(incident)) return;
@@ -210,43 +283,55 @@ export function createCourier(deps: CourierDeps): Courier {
       }
       const { items, gaps } = await inbox.poll();
       recordGaps("glass_out", gaps, incident);
-      for (const item of items) await onGlassItem(incident, item);
+      await handleEach(items, key, (item) => onGlassItem(incident, item), incident);
       ops.setCursor(key, inbox.cursor());
     },
 
     async pollDesk() {
-      if (!deps.deskFs) return;
+      if (!deps.deskFs || !deskOn()) return;
+      if (deskQueue.length) await flushDesk();
       deskInbox ??= createInbox({ fs: deps.deskFs, dir: `${deskRoot}/out`, direction: "desk_out", cursor: ops.cursor("desk") ?? undefined, nowMs });
       const { items, gaps } = await deskInbox.poll();
       recordGaps("desk_out", gaps, null);
-      for (const item of items) await onDeskItem(item);
+      await handleEach(items, "desk", onDeskItem, null);
       ops.setCursor("desk", deskInbox.cursor());
     },
 
     async writeDesk(kind, incidentId, body) {
-      if (!deps.deskFs) throw new Error("no desk is configured");
-      const fs = deps.deskFs;
-      deskOutbox ??= createOutbox({ fs, dir: `${deskRoot}/in`, direction: "desk_in", now });
-      const w = await (await deskOutbox).write(kind, incidentId, body);
+      if (!deps.deskFs) {
+        if (!saidNoDesk) deps.onError?.("desk_in", new Error(`no desk: ${kind} and later desk records are not sent`));
+        saidNoDesk = true;
+        return;
+      }
+      deskQueue.push({ kind, incidentId, body } as DeskWrite);
       lastDeskWriteMs = nowMs();
-      const incident = incidentId ? ops.incident(incidentId) : null;
-      record("desk_in", { kind, seq: w.seq, bytes: w.bytes, sha256: bodySha(body), body }, "pass", [], incident);
+      await flushDesk();
     },
 
-    attachGlass(incidentId, outbox) {
+    deskBacklog: () => deskQueue.length,
+
+    attachGlass(incidentId, sprite) {
+      const outbox = createOutbox({ fs: deps.glassFs(sprite), dir: PATHS.glass.in, direction: "glass_in", now });
+      outbox.catch(() => undefined); // a failure surfaces on the first writeGlass
       glassOutboxes.set(incidentId, outbox);
     },
+
+    detachGlass(incidentId) {
+      glassOutboxes.delete(incidentId);
+    },
+
+    glassAttached: (incidentId) => glassOutboxes.has(incidentId),
 
     async writeGlass(incidentId, kind, body) {
       const outbox = glassOutboxes.get(incidentId);
       if (!outbox) throw new Error(`incident ${incidentId} has no glass outbox`);
-      const w = await outbox.write(kind, incidentId, body);
+      const w = await (await outbox).write(kind, incidentId, body);
       // The question is free family text: it is written to the glass's RAM and leaves no trace on the door (I-8).
       if (kind !== "question") record("glass_in", { kind, seq: w.seq, bytes: w.bytes, sha256: bodySha(body), body }, "pass", [], ops.incident(incidentId));
     },
 
     deskPolling() {
-      return deps.deskFs !== null && (liveIncidents(ops).length > 0 || nowMs() - lastDeskWriteMs < DESK_AFTER_WRITE_MS);
+      return deskOn() && (deskQueue.length > 0 || liveIncidents(ops).length > 0 || nowMs() - lastDeskWriteMs < DESK_AFTER_WRITE_MS);
     },
 
     start() {

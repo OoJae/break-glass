@@ -1,13 +1,14 @@
 /**
  * Roster rules (BUILD_SPEC §3.6): what the door does with a glass's roster. No model is ever in the paging loop.
  *
- *   initial, plan_edit  adopted at once, then forwarded to desk_in.roster. If #1 changed, the new #1 gets
- *                       on_call_changed (an ack page) and every unanswered ASK is re-sent to them. Both sets of links
- *                       stay valid and the first answer wins (ops.answerAsk). This is the Ada beat.
+ *   initial, plan_edit  adopted at once, then forwarded to desk_in.roster. A changed order goes to the pager first
+ *                       (setOnCall: the new #1 is responsible from now) and re-sorts the phones panel. If #1 changed,
+ *                       the new #1 gets on_call_changed (an ack page) and every unanswered ASK is re-sent to them. Both
+ *                       sets of links stay valid and the first answer wins (ops.answerAsk). This is the Ada beat.
  *   model_proposal      the local model compiled plan.md prose. Not adopted: roster_confirm (yes/no) goes to the editor
  *                       (or the owner), and the order is adopted, paged and forwarded only on yes.
  */
-import type { FamilyConfig, PageSlots, RoleId, RosterBody, TemplateId, TimelineEvent } from "../shared/contracts.ts";
+import { DOOR_DECISION_SEQ_MIN, decisionSeq, type FamilyConfig, type PageSlots, type RoleId, type RosterBody, type TemplateId, type TimelineEvent } from "../shared/contracts.ts";
 import { onCallOf } from "./config.ts";
 import type { IncidentRow, Ops } from "./opslog.ts";
 
@@ -17,7 +18,10 @@ export interface PageLinks {
   sheet_url?: string;
   query_id?: string;
 }
-/** The door's page sender: renders, signs the links, sends and records one page; returns its page id. */
+/**
+ * The door's page sender: renders, signs the links, sends and records one page; returns its page id. It never throws
+ * for a page the pager refused (the cap, a Pushover 4xx): that is logged and shown as a banner.
+ */
 export interface PageSender {
   send(incident: IncidentRow, to: RoleId, template: TemplateId, slots: PageSlots, link?: PageLinks): Promise<string>;
 }
@@ -27,13 +31,17 @@ export interface RosterDeps {
   family: FamilyConfig;
   pages: PageSender;
   writeDesk(incidentId: string, body: RosterBody): Promise<void>;
-  timeline(incident: IncidentRow, type: TimelineEvent["type"], fields?: Partial<TimelineEvent>): Promise<void>;
+  timeline(incident: IncidentRow, type: TimelineEvent["type"], fields?: Partial<TimelineEvent>): void;
+  /** The adopted on-call order changed: the pager's escalation order and the phones panel follow it. */
+  onOrder(incident: IncidentRow, order: readonly RoleId[]): void;
 }
 
 export type RosterOutcome = { adopted: true; newFirst: RoleId | null; resent: string[] } | { adopted: false; confirm_id: string };
 
-/** Roster confirms use d-<id>-9NN; the desk numbers its own decisions from 001, so the two never collide. */
-export const CONFIRM_SEQ_BASE = 900;
+/** A verdict for d-<id>-9NN answers one of the door's own roster confirms (DOOR_DECISION_SEQ_MIN, D36). */
+export function isRosterConfirm(decisionId: string): boolean {
+  return (decisionSeq(decisionId) ?? 0) >= DOOR_DECISION_SEQ_MIN;
+}
 
 /** The incident's place for pages: plan.md's er from the latest needs, else the family's first hospital. */
 function placeOf(ops: Ops, incident: IncidentRow, family: FamilyConfig): string {
@@ -49,6 +57,7 @@ async function adopt(incident: IncidentRow, body: RosterBody, deps: RosterDeps):
   const { ops } = deps;
   const before = currentOnCall(ops, incident, deps.family);
   ops.putRoster({ incident_id: incident.incident_id, on_call: [...body.on_call], plan_version: body.plan_version, pending: null });
+  if (body.on_call.join() !== before.join()) deps.onOrder(incident, body.on_call);
   const first = body.on_call[0]!;
   const resent: string[] = [];
   let newFirst: RoleId | null = null;
@@ -61,17 +70,17 @@ async function adopt(incident: IncidentRow, body: RosterBody, deps: RosterDeps):
       resent.push(a.decision_id);
     }
   }
-  if (body.source !== "initial") await deps.timeline(incident, "roster_updated");
+  if (body.source !== "initial") deps.timeline(incident, "roster_updated");
   await deps.writeDesk(incident.incident_id, body);
   return { adopted: true, newFirst, resent };
 }
 
 export async function onRoster(incident: IncidentRow, body: RosterBody, deps: RosterDeps): Promise<RosterOutcome> {
-  if (body.source === "plan_edit" && body.edited_by) await deps.timeline(incident, "plan_changed", { role: body.edited_by });
+  if (body.source === "plan_edit" && body.edited_by) deps.timeline(incident, "plan_changed", { role: body.edited_by });
   if (body.source !== "model_proposal") return adopt(incident, body, deps);
   const { ops } = deps;
   const current = ops.roster(incident.incident_id);
-  const confirm_id = `d-${incident.incident_id}-${CONFIRM_SEQ_BASE + ops.nextSeq(`confirm:${incident.incident_id}`)}`;
+  const confirm_id = `d-${incident.incident_id}-${DOOR_DECISION_SEQ_MIN + ops.nextSeq(`confirm:${incident.incident_id}`)}`;
   ops.putRoster({
     incident_id: incident.incident_id,
     on_call: current?.on_call ?? onCallOf(deps.family),

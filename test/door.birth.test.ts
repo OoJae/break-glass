@@ -35,14 +35,10 @@ function setup(mode: IncidentMode, shelf: ShelfBackend = "off") {
   const ops = openOps(join(mkdtempSync(join(tmpdir(), "bg-birth-")), "ops.db"));
   const family = mode === "demo" ? demoFamily() : testFamily();
   const row = openIncident(ops, { mode, familyId: family.family_id, situation: "er_visit", kind: "dev", now: T0 });
-  let n = 0;
-  const ev = (type: TimelineEvent["type"], extra: Partial<TimelineEvent> = {}): TimelineEvent => ({ n: ++n, type, at: T0.toISOString(), ...extra });
   const input: BirthInput = {
     incident: incidentTemplate({ row, family, box: "fake", connectionId: null, shelf }),
     bundle: new TextEncoder().encode("// glass.js stub"),
     fakeSeed: mode === "demo" ? new TextEncoder().encode('{"v":1}') : null,
-    queued: [ev("incident_opened"), ev("page_sent", { role: "child_b" })],
-    event: (type, at) => ev(type, { at: at.toISOString() }),
     pinAtMs: T0.getTime() - 100,
   };
   return { ops, row, input, fake: fakeFleet({ now: () => T0 }) };
@@ -52,7 +48,8 @@ const index = (calls: Call[], pred: (c: Call) => boolean) => calls.findIndex(pre
 describe("birth order (§6)", () => {
   test("create → egress set → read-back → writes → hardened service; no privileges POST on a glass", async () => {
     const { row, input, fake } = setup("demo");
-    const r = await birth(input, { fleet: fake.fleet, now: () => T0 });
+    const steps: string[] = [];
+    const r = await birth(input, { fleet: fake.fleet, now: () => T0, onStep: (step, _s, ok) => void steps.push(`${step}:${ok}`) });
     expect(r.ok).toBe(true);
     const name = `bgx-glass-d-${row.incident_id}`;
     const ops = fake.calls.map((c) => `${c.op}${c.kind ? `:${c.kind}` : ""}`);
@@ -73,9 +70,10 @@ describe("birth order (§6)", () => {
     expect(fake.file(name, PATHS.glass.bundle)).toBe("// glass.js stub");
     expect(fake.file(name, PATHS.glass.fakeSeed)).toBe('{"v":1}');
     if (r.ok) expect(r.incident.bundle_sha256).toMatch(/^[0-9a-f]{64}$/);
-    const { fleetFs } = await import("../src/core/fleet.ts");
-    const { items } = await createInbox({ fs: fleetFs(fake.fleet, name), dir: PATHS.glass.in, direction: "glass_in" }).poll();
-    expect(items.map((i) => (i.result.ok ? (i.result.value.body as TimelineEvent).type : "reject"))).toEqual(["incident_opened", "page_sent", "glass_born", "egress_locked"]);
+    // The service is PUT right after the parallel writes: no timeline event is written before it (V1-03).
+    expect(fake.calls.slice(firstWrite, service).every((c) => c.op === "fs_write")).toBe(true);
+    expect(fake.calls.filter((c) => c.op === "fs_rename")).toEqual([]);
+    expect(steps).toEqual(["create:true", "egress_set:true", "egress_readback:true", "push:true", "service:true"]);
   });
 
   test("a read-back mismatch destroys the glass and retries under -2 (I-2)", async () => {
@@ -88,7 +86,7 @@ describe("birth order (§6)", () => {
     expect(fake.calls.filter((c) => c.op === "fs_write" && c.sprite === `bgx-glass-r-${row.incident_id}`)).toEqual([]);
   });
 
-  test("a create 5xx moves to the next attempt without a destroy; a 409 destroys first", async () => {
+  test("a create 5xx or a 409 (someone else's name) moves to the next attempt without a destroy", async () => {
     const a = setup("demo");
     let n = 0;
     a.fake.on((c) => {
@@ -102,7 +100,8 @@ describe("birth order (§6)", () => {
     await b.fake.fleet.create(`bgx-glass-d-${b.row.incident_id}`);
     const r2 = await birth(b.input, { fleet: b.fake.fleet, now: () => T0 });
     expect(r2).toMatchObject({ ok: true, attempt: 2 });
-    expect(b.fake.calls.filter((c) => c.op === "destroy").map((c) => c.sprite)).toEqual([`bgx-glass-d-${b.row.incident_id}`]);
+    expect(b.fake.calls.filter((c) => c.op === "destroy")).toEqual([]);
+    expect(b.fake.sprites.has(`bgx-glass-d-${b.row.incident_id}`)).toBe(true);
   });
 
   test("past the 60 s deadline the incident fails with its last error", async () => {

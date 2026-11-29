@@ -14,6 +14,7 @@ import { timingSafeEqual } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { ledger } from "../core/ledger.ts";
 import {
+  CONTRACTS_VERSION,
   GLASS_ANY_PREFIX,
   MODE_RULES,
   PAGE_TEMPLATES,
@@ -36,24 +37,28 @@ import {
   type AirlockCrossing,
   type LinkAction,
   type OutgoingPage,
+  type PageView,
   type ProofResult,
   type ProofCheck,
   type PageSlots,
   type RoleId,
   type SignedLinkPayload,
+  type SpriteInfo,
   type TemplateId,
+  type TimelineEvent,
   type UiViewer,
 } from "../shared/contracts.ts";
 import type { DoorPager } from "./pager/index.ts";
 import { runProof } from "./proof.ts";
 import { capabilityMatches, type PinGate } from "./auth.ts";
 import { buildBill, readUsage } from "./bill.ts";
-import { computerRows, phoneRows, type PhoneRegistry } from "./computers.ts";
+import { computerRows, newestFirst, phoneRows, type AccessSeen, type PhoneRegistry } from "./computers.ts";
 import { doorPaths, familyFor, renderContextOf, type DoorConfig, type Families } from "./config.ts";
 import type { Courier } from "./courier.ts";
+import { sessionBody } from "./desk.ts";
 import { isLive, liveIncidents, openIncident, summaryOf, transition } from "./incidents.ts";
 import type { IncidentRow, Ops } from "./opslog.ts";
-import { onRosterConfirm, type PageLinks, type PageSender, type RosterDeps } from "./roster.ts";
+import { currentOnCall, isRosterConfirm, onRosterConfirm, type PageLinks, type PageSender, type RosterDeps } from "./roster.ts";
 import type { Tokens } from "./tokens.ts";
 
 export const MAX_BODY_BYTES = 64 * 1024;
@@ -62,6 +67,23 @@ export const MAX_QUESTIONS = 10;
 export const DEMO_PER_IP_MS = 5 * 60_000;
 /** Live Apify runs: one per this long, across the door (BUILD_SPEC §3.7). */
 export const LIVE_LOGISTICS_MS = 10 * 60_000;
+/** The door's own logistics query ids are l-<scope>-001…899; the desk's decisions use 900–999 (W3). */
+export const MAX_DOOR_QUERY_SEQ = 899;
+/** GET /api/incidents lists at most this many (API_SCHEMAS.IncidentSummaries). */
+export const MAX_SUMMARIES = 200;
+/** fleet.list() behind GET /api/computers is reused this long (on the laptop each call is a `sprite api` spawn). */
+export const LIST_CACHE_MS = 2_000;
+
+/** A route's path with its parameters as :x, for logs: a link route's path is its signed token (I-26). */
+export function routeLabel(re: RegExp): string {
+  return re.source.replace(/\(\[[^\]]*\][^)]*\)|\([^)]*\)/g, ":x").replace(/\\\//g, "/").replace(/^\^|\$$/g, "");
+}
+
+/** The scope of an incident-less logistics query: one per UTC day, as a 4-digit id below the prod floor ("0" + day of year). */
+export function queryDayScope(now: Date): string {
+  const day = Math.floor((now.getTime() - Date.UTC(now.getUTCFullYear(), 0, 1)) / 86_400_000) + 1;
+  return `0${String(day).padStart(3, "0")}`;
+}
 
 /**
  * The client a request came from, for the demo rate limit: the last X-Forwarded-For entry (the nearest proxy's,
@@ -70,6 +92,12 @@ export const LIVE_LOGISTICS_MS = 10 * 60_000;
 export function clientOf(req: Request): string {
   const xff = req.headers.get("x-forwarded-for");
   return xff ? xff.split(",").at(-1)!.trim() || "direct" : "direct";
+}
+
+/** Seconds until the next UTC midnight (when an incident-less logistics scope starts again). */
+function secondsToUtcMidnight(now: Date): number {
+  const next = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1);
+  return Math.max(1, Math.ceil((next - now.getTime()) / 1000));
 }
 
 function sameText(a: string, b: string): boolean {
@@ -96,6 +124,16 @@ export interface DoorContext {
   rosterDeps(incident: IncidentRow): RosterDeps;
   /** The resolve flow (background; the route answers 202). */
   resolve(incident: IncidentRow, reason: "resolved" | "aborted", by: RoleId | null): Promise<unknown>;
+  /** A timeline event: ops.db, the UI and (once the glass is up) glass_in (§3.4). */
+  timeline(incident: IncidentRow, type: TimelineEvent["type"], fields?: Partial<TimelineEvent>): void;
+  /** One person's ack: the page, and that role's earlier unacked ack pages of the incident with it. */
+  ack(pageId: string, at: Date): Promise<boolean>;
+  /** The UI copies of an incident's pages (the pager's while live, ops.db's after). */
+  views(incidentId: string): PageView[];
+  /** Access probes for an incident at a phase (off the path; rows go to the ledger and the UI). */
+  probe(incident: IncidentRow, phase: "before" | "during" | "after"): Promise<void>;
+  /** The latest access probe made from a computer, for the computers panel. */
+  accessSeen(computer: string): AccessSeen | null;
 }
 
 type Handler = (req: Request, url: URL, params: string[]) => Promise<Response>;
@@ -123,8 +161,11 @@ async function bodyOf<T>(req: Request, schema: ApiSchemaName): Promise<T | Respo
   return issues.length ? fail(400, "bad_request", { issues: sanitizeIssues(issues) }) : (value as T);
 }
 
-/** Pages with their own signed links (one ack link per page, one verdict link per ASK and role), rendered and sent. */
-export function createPageSender(ctx: Pick<DoorContext, "cfg" | "ops" | "families" | "tokens" | "pager">): PageSender & { build(incident: IncidentRow, to: RoleId, template: TemplateId, slots: PageSlots, link?: PageLinks): OutgoingPage } {
+/**
+ * Pages with their own signed links (one ack link per page, one verdict link per ASK and role), rendered and sent.
+ * A page with yes/no links names its decision (OutgoingPage.decision_id), so an on-page phone can answer it.
+ */
+export function createPageSender(ctx: Pick<DoorContext, "cfg" | "ops" | "families" | "tokens" | "pager" | "emit">): PageSender & { build(incident: IncidentRow, to: RoleId, template: TemplateId, slots: PageSlots, link?: PageLinks): OutgoingPage } {
   const base = ctx.cfg.doorUrl;
   const build = (incident: IncidentRow, to: RoleId, template: TemplateId, slots: PageSlots, link: PageLinks = {}): OutgoingPage => {
     const family = familyFor(ctx.families, incident.mode);
@@ -150,13 +191,20 @@ export function createPageSender(ctx: Pick<DoorContext, "cfg" | "ops" | "familie
     const text = renderPage(template, slots, { ...renderContextOf(family, incident.mode, i), urls });
     const drill = MODE_RULES[incident.mode].drill;
     const priority = !drill && PAGE_TEMPLATES[template].priority === "emergency" ? 2 : 0;
-    return { page_id, incident_id: i, role: to, template_id: template, text, priority, drill, url: urls.ack_url ?? null };
+    const decision = urls.yes_url ? { decision_id: link.decision_id! } : {};
+    return { page_id, incident_id: i, role: to, template_id: template, text, priority, drill, url: urls.ack_url ?? null, ...decision };
   };
   return {
     build,
     async send(incident, to, template, slots, link) {
       const page = build(incident, to, template, slots, link);
-      await ctx.pager.send(page);
+      try {
+        await ctx.pager.send(page);
+      } catch (err) {
+        // The cap, or Pushover refusing it: the UI copy may still show; the rest of the flow goes on (onEvent logs a 4xx).
+        console.error(`door: page ${page.page_id} (${template}): ${(err as Error).name}: ${(err as Error).message.slice(0, 160)}`);
+        ctx.emit("banner", { text: `page ${page.page_id} could not be sent`, level: "warn" }, audienceFor(incident.mode, incident.incident_id));
+      }
       return page.page_id;
     },
   };
@@ -185,32 +233,49 @@ export function createDoorApi(ctx: DoorContext) {
   const canSee = (row: IncidentRow, viewer: UiViewer) => MODE_RULES[row.mode].audience === "public" || viewer.incident_id === row.incident_id;
   const demoByClient = new Map<string, number>();
   /** Open an incident, page every on-call role, then start the birth (I-14: pages never wait on the birth). */
+  const summary = (row: IncidentRow) => summaryOf(row, familyFor(ctx.families, row.mode)?.tz);
+  /**
+   * Open an incident: the timeline's first event, the desk's session, every on-call role paged at once, the access
+   * probe "before" (off the path), then the birth (I-14: pages never wait on the birth).
+   */
   const open = async (mode: IncidentRow["mode"], situation: IncidentRow["situation"]): Promise<IncidentRow> => {
     const family = familyFor(ctx.families, mode)!;
     const row = openIncident(ctx.ops, { mode, familyId: family.family_id, situation, kind: ctx.cfg.idKind, now: ctx.now(), demoMaxAgeS: ctx.cfg.demoMaxAgeS });
     const paging = transition(ctx.ops, row.incident_id, "paging");
     ledger().record({ kind: "incident", actor: "door", summary: `${mode} incident ${row.incident_id} opened`, data: ledgerData(ledgerScopeFor(mode), { incident_id: row.incident_id, mode, event: "opened", situation, t_ms: 0 }) });
-    ctx.emit("incident", { incident: summaryOf(paging) }, audienceFor(mode, row.incident_id));
+    ctx.emit("incident", { incident: summary(paging) }, audienceFor(mode, row.incident_id));
+    ctx.timeline(paging, "incident_opened");
+    void ctx.courier.writeDesk("session", paging.incident_id, sessionBody(paging, family, currentOnCall(ctx.ops, paging, family)));
     const place = family.places.find((p) => p.kind === "hosp")?.id ?? family.places[0]!.id;
     const local_time = localTime(paging.opened_at, family.tz);
     const ranked = family.roster.filter((m) => m.rank !== null).sort((a, b) => a.rank! - b.rank!);
     await Promise.allSettled(ranked.map((m) => pages.send(paging, m.role, "incident_open", { rank: m.rank!, place, local_time })));
+    void ctx.probe(paging, "before").catch((err: unknown) => console.error(`door: access probe before ${paging.incident_id}: ${(err as Error).message}`));
     ctx.startBirth(paging);
     return paging;
   };
-  /** An answer to an ASK (or a roster confirm): the first answer wins; yes sends the ASK's action page; the desk learns the verdict. */
+  /** Seconds since the page an ASK was last sent on (0 if the pager no longer knows it). */
+  const latencyS = (incidentId: string, pageId: string): number => {
+    const sent = ctx.views(incidentId).find((v) => v.page_id === pageId)?.sent_at;
+    return sent ? Math.min(86_400, Math.max(0, Math.round((ctx.now().getTime() - Date.parse(sent)) / 1000))) : 0;
+  };
+  /**
+   * An answer to an ASK or to one of the door's roster confirms (d-<id>-9NN, D36): the first answer wins; yes sends the
+   * ASK's action page; the desk learns the verdict (queued, so a desk outage never fails the answer).
+   */
   const answer = async (incident: IncidentRow, decisionId: string, verdict: "yes" | "no", by: RoleId | null): Promise<Response> => {
-    const confirm = await onRosterConfirm(incident, decisionId, verdict, ctx.rosterDeps(incident));
-    if (confirm !== null) return json(200, { ok: true });
+    if (isRosterConfirm(decisionId)) return (await onRosterConfirm(incident, decisionId, verdict, ctx.rosterDeps(incident))) === null ? fail(404, "not_found") : json(200, { ok: true });
     const ask = ctx.ops.ask(decisionId);
     if (!ask || ask.incident_id !== incident.incident_id) return fail(404, "not_found");
     if (!ctx.ops.answerAsk(decisionId, verdict)) return fail(409, "busy");
+    const role = by ?? currentOnCall(ctx.ops, incident, familyFor(ctx.families, incident.mode)!)[0]!;
+    ctx.timeline(incident, "ask_answered", { role, step: ask.step, verdict });
     if (verdict === "yes" && ask.decision.on_yes) {
       const y = ask.decision.on_yes;
       const links = ask.decision.query_id ? { query_id: ask.decision.query_id } : {};
-      await Promise.allSettled(y.to.map((role) => pages.send(incident, role, y.template_id, y.slots, links)));
+      await Promise.allSettled(y.to.map((to) => pages.send(incident, to, y.template_id, y.slots, links)));
     }
-    const body: BodiesByDirection["desk_in"]["verdict"] = { decision_id: ask.decision_id, step: ask.step, verdict, by, latency_s: 0 };
+    const body: BodiesByDirection["desk_in"]["verdict"] = { decision_id: ask.decision_id, step: ask.step, verdict, by, latency_s: latencyS(incident.incident_id, ask.page_id) };
     await ctx.courier.writeDesk("verdict", incident.incident_id, body);
     return json(200, { ok: true });
   };
@@ -237,7 +302,7 @@ export function createDoorApi(ctx: DoorContext) {
   };
 
   on("GET", /^\/health$/, async () =>
-    json(200, { ok: true, role: "door", mode: ctx.cfg.mode, version: "2.0.0", uptime_s: Math.floor((ctx.now().getTime() - started) / 1000), ledger_ok: ledger().verifyChain().ok, backends: ctx.cfg.backends }),
+    json(200, { ok: true, role: "door", mode: ctx.cfg.mode, version: CONTRACTS_VERSION, uptime_s: Math.floor((ctx.now().getTime() - started) / 1000), ledger_ok: ledger().verifyChain().ok, backends: ctx.cfg.backends }),
   );
 
   on("OPTIONS", /^\/api\/scan$/, async (req) => new Response(null, { status: 204, headers: corsFor(req) }));
@@ -280,8 +345,7 @@ export function createDoorApi(ctx: DoorContext) {
   on("POST", /^\/a\/([^/]+)$/, async (_req, _url, [token]) => {
     const p = tokenFor(token, ["ack"]);
     if (p instanceof Response) return p;
-    const status = await ctx.pager.ack(p.p!, ctx.now());
-    return status ? json(200, { ok: true }) : fail(404, "not_found");
+    return (await ctx.ack(p.p!, ctx.now())) ? json(200, { ok: true }) : fail(404, "not_found");
   });
 
   on("POST", /^\/q\/([^/]+)$/, async (req, _url, [token]) => {
@@ -309,7 +373,7 @@ export function createDoorApi(ctx: DoorContext) {
     const s = sessionIncident(body.token, id!, ["demo"]);
     if (s instanceof Response) return s;
     if (!body.page_id.startsWith(`p-${id}-`)) return fail(404, "not_found");
-    return (await ctx.pager.ack(body.page_id, ctx.now())) ? json(200, { ok: true }) : fail(404, "not_found");
+    return (await ctx.ack(body.page_id, ctx.now())) ? json(200, { ok: true }) : fail(404, "not_found");
   });
 
   on("POST", /^\/api\/incidents\/([0-9]{4,6})\/verdict$/, async (req, _url, [id]) => {
@@ -330,17 +394,27 @@ export function createDoorApi(ctx: DoorContext) {
     return json(200, { ok: true });
   });
 
-  on("GET", /^\/api\/computers$/, async (_req, url) => {
+  let listed: { at: number; value: Promise<[SpriteInfo[], SpriteInfo | null]> } | null = null;
+  const computersNow = (): Promise<[SpriteInfo[], SpriteInfo | null]> => {
+    const t = ctx.now().getTime();
+    if (listed && t - listed.at < LIST_CACHE_MS) return listed.value;
     const desk = ctx.cfg.backends.desk;
-    const [glasses, deskInfo] = await Promise.all([ctx.fleet.list(GLASS_ANY_PREFIX), desk.startsWith("local:") ? null : ctx.fleet.get(desk).catch(() => null)]);
-    return json(200, computerRows({ cfg: ctx.cfg, incidents: ctx.ops.incidents(), glasses, deskStatus: deskInfo?.status ?? null, viewer: viewerOf(url), now: ctx.now() }));
+    const value = Promise.all([ctx.fleet.list(GLASS_ANY_PREFIX), desk.startsWith("local:") ? null : ctx.fleet.get(desk).catch(() => null)]);
+    listed = { at: t, value };
+    value.catch(() => (listed = null));
+    return value;
+  };
+  on("GET", /^\/api\/computers$/, async (_req, url) => {
+    const [glasses, deskInfo] = await computersNow();
+    return json(200, computerRows({ cfg: ctx.cfg, incidents: ctx.ops.incidents(), glasses, deskStatus: deskInfo?.status ?? null, viewer: viewerOf(url), now: ctx.now(), access: ctx.accessSeen }));
   });
 
   on("GET", /^\/api\/phones$/, async (_req, url) => {
     const viewer = viewerOf(url);
     const row = (viewer.incident_id ? ctx.ops.incident(viewer.incident_id) : null) ?? liveIncidents(ctx.ops).find((r) => r.mode === "demo") ?? null;
     const family = row ? familyFor(ctx.families, row.mode)! : ctx.families.demo;
-    return json(200, row ? phoneRows(family, ctx.pager.views(row.incident_id), ctx.phones.joined(row.incident_id)) : phoneRows(family, [], []));
+    const onCall = row ? currentOnCall(ctx.ops, row, family) : family.roster.filter((m) => m.rank !== null).sort((a, b) => a.rank! - b.rank!).map((m) => m.role);
+    return json(200, phoneRows(family, row ? ctx.views(row.incident_id) : [], row ? ctx.phones.joined(row.incident_id) : [], onCall));
   });
 
   on("POST", /^\/api\/phones\/join$/, async (req) => {
@@ -359,9 +433,9 @@ export function createDoorApi(ctx: DoorContext) {
     if (p instanceof Response) return p;
     const body = await bodyOf<{ page_id: string }>(req, "PhoneAckRequest");
     if (body instanceof Response) return body;
-    const page = ctx.pager.views(p.i!).find((v) => v.page_id === body.page_id);
+    const page = ctx.views(p.i!).find((v) => v.page_id === body.page_id);
     if (!page || page.role !== p.r) return fail(404, "not_found");
-    return (await ctx.pager.ack(body.page_id, ctx.now())) ? json(200, { ok: true }) : fail(404, "not_found");
+    return (await ctx.ack(body.page_id, ctx.now())) ? json(200, { ok: true }) : fail(404, "not_found");
   });
 
   on("POST", /^\/api\/incidents\/([0-9]{4,6})\/proof$/, async (req, _url, [id]) => {
@@ -403,9 +477,9 @@ export function createDoorApi(ctx: DoorContext) {
     const t = ctx.now().getTime();
     if (body.live && t - lastLiveMs < LIVE_LOGISTICS_MS) return fail(429, "rate_limited", { retry_after_s: Math.ceil((LIVE_LOGISTICS_MS - (t - lastLiveMs)) / 1000) });
     if (body.live) lastLiveMs = t;
-    const scope = incident?.incident_id ?? "0000";
+    const scope = incident?.incident_id ?? queryDayScope(ctx.now());
     const n = ctx.ops.nextSeq(`logistics:${scope}`);
-    if (n > 999) return fail(429, "rate_limited", { retry_after_s: 0 });
+    if (n > MAX_DOOR_QUERY_SEQ) return fail(429, "rate_limited", { retry_after_s: incident ? 3600 : secondsToUtcMidnight(ctx.now()) });
     const query_id = `l-${scope}-${String(n).padStart(3, "0")}`;
     await ctx.courier.writeDesk("logistics_query", incident?.incident_id ?? null, { query_id, need: body.need, place: body.place, live_ok: body.live });
     return json(200, { query_id });
@@ -439,7 +513,8 @@ export function createDoorApi(ctx: DoorContext) {
   on("GET", /^\/api\/bill$/, async () => {
     const usageText = await Bun.file(doorPaths(ctx.cfg.doorHome).usage).text().catch(() => null);
     const since = `${ctx.now().toISOString().slice(0, 10)}T00:00:00Z`;
-    return json(200, buildBill({ ledger: ledger(), since, usage: readUsage(usageText), estimateUsd: ctx.ops.totalCost(), glassToProvidersBytes: ctx.ops.totalProviderBytes(), now: ctx.now() }));
+    // Public: demos' costs and bytes only (I-27). W5's report reads the family's totals from ops.db and ledger.db.
+    return json(200, buildBill({ ledger: ledger(), since, usage: readUsage(usageText), estimateUsd: ctx.ops.totalCost("demo"), glassToProvidersBytes: ctx.ops.totalProviderBytes("demo"), now: ctx.now() }));
   });
 
   on("GET", /^\/api\/metrics$/, async () => {
@@ -453,7 +528,7 @@ export function createDoorApi(ctx: DoorContext) {
 
   on("GET", /^\/api\/incidents$/, async (_req, url) => {
     const viewer = viewerOf(url);
-    return json(200, ctx.ops.incidents().filter((r) => canSee(r, viewer)).map(summaryOf));
+    return json(200, newestFirst(ctx.ops.incidents().filter((r) => canSee(r, viewer))).slice(0, MAX_SUMMARIES).map(summary));
   });
   /** This incident's ledger payloads of one kind (public or family scope), oldest first. */
   const payloadsOf = <T>(kind: "airlock" | "proof" | "access", id: string, max: number): T[] =>
@@ -471,8 +546,8 @@ export function createDoorApi(ctx: DoorContext) {
     const family = familyFor(ctx.families, row.mode)!;
     const rctx = renderContextOf(family, row.mode, row.incident_id);
     return json(200, {
-      ...summaryOf(row),
-      pages: ctx.pager.views(row.incident_id),
+      ...summary(row),
+      pages: ctx.views(row.incident_id),
       decisions: ctx.ops.decisions(row.incident_id).slice(0, 64),
       timeline: ctx.ops.events(row.incident_id).slice(0, 999).map((event) => ({ event, text: renderEventText(event, rctx) })),
       airlock: payloadsOf<AirlockCrossing>("airlock", row.incident_id, 1000),
@@ -480,7 +555,15 @@ export function createDoorApi(ctx: DoorContext) {
       proofs: payloadsOf<Omit<ProofResult, "transcript">>("proof", row.incident_id, 64).map((p) => ({ ...p, transcript: "" })),
       access: payloadsOf<AccessRow>("access", row.incident_id, 64),
       answers: ctx.ops.answersReady(row.incident_id).map((a) => ({ q_id: a.q_id, ok: a.ok, ms: a.ms, version: a.version, box_file_id: a.box_file_id })),
+      postmortem: ctx.ops.postmortem(row.incident_id),
+      lessons: ctx.ops.lessons(row.incident_id),
     });
+  });
+
+  on("GET", /^\/api\/incidents\/([0-9]{4,6})\/replay$/, async (_req, _url, [id]) => {
+    const row = ctx.ops.incident(id!);
+    if (!row || row.mode !== "demo") return fail(404, "not_found");
+    return json(200, { v: 1, incident_id: row.incident_id, recorded_at: row.resolved_at ?? ctx.now().toISOString(), label: `Replay of demo ${row.incident_id} (recorded events, not live)`, events: ctx.ops.replayEvents(row.incident_id) });
   });
 
   on("POST", /^\/api\/incidents\/([0-9]{4,6})\/ask$/, async (req, _url, [id]) => {
@@ -494,6 +577,7 @@ export function createDoorApi(ctx: DoorContext) {
     if (n > MAX_QUESTIONS) return fail(429, "rate_limited", { retry_after_s: 0 });
     const q_id = `q${String(n).padStart(2, "0")}`;
     await ctx.courier.writeGlass(row.incident_id, "question", { q_id, text: body.question, asked_by: p.r });
+    ctx.timeline(row, "question_asked");
     return json(202, { q_id });
   });
 
@@ -508,7 +592,7 @@ export function createDoorApi(ctx: DoorContext) {
           try {
             return await r.handler(req, url, m.slice(1));
           } catch (err) {
-            console.error(`door: ${req.method} ${url.pathname} failed: ${(err as Error).name}`);
+            console.error(`door: ${req.method} ${routeLabel(r.re)} failed: ${(err as Error).name}`);
             return fail(500, "internal");
           }
         }

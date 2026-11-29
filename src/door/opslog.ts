@@ -4,13 +4,32 @@
  * cursors, glass_out counts for the covert-channel caps, page-id counters, the ASKs sent and their verdicts, the
  * adopted on-call order of each incident, its latest needs (for allow_auto), the desk's logistics answers and decks.
  *
- * It never holds a question, a page's text, a token or anything from the binder (I-8). Family-scoped facts (who is
- * on call) are role ids only.
+ * It never holds a question, a token, a signed link or anything from the binder (I-8). Family-scoped facts (who is on
+ * call) are role ids. Pages are kept only as their UI copy (PageView: every link replaced, I-26), so a reload after
+ * resolve still shows them. Demos also keep their public UI events, for the replay export.
  */
 import { Database } from "bun:sqlite";
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
-import type { AnswerReady, Cursor, DeckBody, DecisionRecord, GlassStatus, IncidentMode, IncidentState, LogisticsAnswer, NeedsBody, RoleId, Situation, StepId, TimelineEvent } from "../shared/contracts.ts";
+import type {
+  AnswerReady,
+  Cursor,
+  DeckBody,
+  DecisionRecord,
+  GlassStatus,
+  IncidentMode,
+  IncidentState,
+  LessonsStored,
+  LogisticsAnswer,
+  NeedsBody,
+  PageView,
+  PostmortemReady,
+  RoleId,
+  Situation,
+  StepId,
+  TimelineEvent,
+  UiEvent,
+} from "../shared/contracts.ts";
 import type { PinStore } from "./auth.ts";
 
 export interface IncidentRow {
@@ -67,13 +86,28 @@ export interface Ops extends PinStore {
   putAnswer(answer: LogisticsAnswer): void;
   /** Label decks from the desk (served blind: GET /api/decks/:id drops p). */
   deck(deckId: string): DeckBody | null;
+  decks(): DeckBody[];
   putDeck(deck: DeckBody): void;
   /** Keep the largest provider_bytes_out a glass reported; totalProviderBytes() sums them (the bill, I-19). */
   noteProviderBytes(incidentId: string, bytes: number): void;
-  totalProviderBytes(): number;
+  providerBytes(incidentId: string): number | null;
+  /** Summed over incidents of `mode` (the public bill passes "demo", I-27), or over all of them. */
+  totalProviderBytes(mode?: IncidentMode): number;
   /** The cpu.stat cost estimate of a deleted glass (USD); totalCost() sums them, null if none. */
   putCost(incidentId: string, usd: number): void;
-  totalCost(): number | null;
+  totalCost(mode?: IncidentMode): number | null;
+  putPostmortem(incidentId: string, body: PostmortemReady): void;
+  postmortem(incidentId: string): PostmortemReady | null;
+  putLessons(incidentId: string, body: LessonsStored): void;
+  lessons(incidentId: string): LessonsStored | null;
+  /** The UI copies of an incident's pages, saved when the pager forgets the incident. */
+  putPageViews(incidentId: string, views: readonly PageView[]): void;
+  pageViews(incidentId: string): PageView[];
+  /** A demo's public UI events, in order (GET /api/incidents/:id/replay). Bounded per incident. */
+  putReplayEvent(incidentId: string, event: UiEvent): void;
+  replayEvents(incidentId: string): UiEvent[];
+  /** A counter's value without bumping it (0 if never bumped). */
+  count(scope: string): number;
   /** What GET /api/incidents/:id shows after a reload: the timeline, decisions, the last glass status, the answers. */
   putEvent(incidentId: string, event: TimelineEvent): void;
   events(incidentId: string): TimelineEvent[];
@@ -89,6 +123,8 @@ export interface Ops extends PinStore {
   nextSeq(scope: string): number;
   putAsk(row: AskRow): void;
   ask(decisionId: string): AskRow | null;
+  /** Every ASK of an incident (answered or not). */
+  asks(incidentId: string): AskRow[];
   openAsks(incidentId: string): AskRow[];
   answerAsk(decisionId: string, verdict: "yes" | "no"): boolean;
   readdressAsk(decisionId: string, role: RoleId, pageId: string): void;
@@ -119,7 +155,13 @@ CREATE TABLE IF NOT EXISTS events (incident_id TEXT NOT NULL, n INTEGER NOT NULL
 CREATE TABLE IF NOT EXISTS decisions (decision_id TEXT PRIMARY KEY, incident_id TEXT NOT NULL, body TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS statuses (incident_id TEXT PRIMARY KEY, body TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS answers_ready (incident_id TEXT NOT NULL, q_id TEXT NOT NULL, body TEXT NOT NULL, PRIMARY KEY (incident_id, q_id));
+CREATE TABLE IF NOT EXISTS postmortems (incident_id TEXT PRIMARY KEY, body TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS lessons (incident_id TEXT PRIMARY KEY, body TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS page_views (incident_id TEXT PRIMARY KEY, body TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS replay (incident_id TEXT NOT NULL, n INTEGER NOT NULL, body TEXT NOT NULL, PRIMARY KEY (incident_id, n));
 `;
+/** Replay events kept per demo (API_SCHEMAS.ReplayFile allows 5000). */
+export const REPLAY_MAX_EVENTS = 5000;
 
 const INCIDENT_COLS = ["mode", "family_id", "situation", "state", "opened_at", "resolved_at", "glass", "max_age_s", "t_er_sheet_ms"] as const;
 
@@ -135,6 +177,7 @@ export function openOps(path: string): Ops {
     run("INSERT INTO counters (scope, n) VALUES (?, 1) ON CONFLICT(scope) DO UPDATE SET n = n + 1", scope);
     return one<{ n: number }>("SELECT n FROM counters WHERE scope = ?", scope)!.n;
   });
+  const parsed = <T>(r: { body: string } | null): T | null => (r ? (JSON.parse(r.body) as T) : null);
   const askOf = (r: { decision_id: string; incident_id: string; step: string; to_role: string; page_id: string; verdict: string | null; decision: string }): AskRow => ({
     decision_id: r.decision_id,
     incident_id: r.incident_id,
@@ -202,12 +245,32 @@ export function openOps(path: string): Ops {
       const r = one<{ body: string }>("SELECT body FROM decks WHERE deck_id = ?", deckId);
       return r ? (JSON.parse(r.body) as DeckBody) : null;
     },
+    decks: () => all<{ body: string }>("SELECT body FROM decks ORDER BY deck_id").map((r) => JSON.parse(r.body) as DeckBody),
     putDeck: (d) => void run("INSERT INTO decks (deck_id, body) VALUES (?, ?) ON CONFLICT(deck_id) DO UPDATE SET body = excluded.body", d.deck_id, JSON.stringify(d)),
     noteProviderBytes: (incidentId, bytes) =>
       void run("INSERT INTO provider_bytes (incident_id, bytes) VALUES (?, ?) ON CONFLICT(incident_id) DO UPDATE SET bytes = MAX(bytes, excluded.bytes)", incidentId, bytes),
-    totalProviderBytes: () => one<{ n: number | null }>("SELECT SUM(bytes) AS n FROM provider_bytes")?.n ?? 0,
+    providerBytes: (incidentId) => one<{ bytes: number }>("SELECT bytes FROM provider_bytes WHERE incident_id = ?", incidentId)?.bytes ?? null,
+    totalProviderBytes: (mode) =>
+      (mode
+        ? one<{ n: number | null }>("SELECT SUM(p.bytes) AS n FROM provider_bytes p JOIN incidents i USING (incident_id) WHERE i.mode = ?", mode)
+        : one<{ n: number | null }>("SELECT SUM(bytes) AS n FROM provider_bytes"))?.n ?? 0,
     putCost: (incidentId, usd) => void run("INSERT INTO costs (incident_id, usd) VALUES (?, ?) ON CONFLICT(incident_id) DO UPDATE SET usd = excluded.usd", incidentId, usd),
-    totalCost: () => one<{ n: number | null }>("SELECT SUM(usd) AS n FROM costs")?.n ?? null,
+    totalCost: (mode) =>
+      (mode
+        ? one<{ n: number | null }>("SELECT SUM(c.usd) AS n FROM costs c JOIN incidents i USING (incident_id) WHERE i.mode = ?", mode)
+        : one<{ n: number | null }>("SELECT SUM(usd) AS n FROM costs"))?.n ?? null,
+    putPostmortem: (id, body) => void run("INSERT INTO postmortems (incident_id, body) VALUES (?, ?) ON CONFLICT(incident_id) DO UPDATE SET body = excluded.body", id, JSON.stringify(body)),
+    postmortem: (id) => parsed<PostmortemReady>(one<{ body: string }>("SELECT body FROM postmortems WHERE incident_id = ?", id)),
+    putLessons: (id, body) => void run("INSERT INTO lessons (incident_id, body) VALUES (?, ?) ON CONFLICT(incident_id) DO UPDATE SET body = excluded.body", id, JSON.stringify(body)),
+    lessons: (id) => parsed<LessonsStored>(one<{ body: string }>("SELECT body FROM lessons WHERE incident_id = ?", id)),
+    putPageViews: (id, views) => void run("INSERT INTO page_views (incident_id, body) VALUES (?, ?) ON CONFLICT(incident_id) DO UPDATE SET body = excluded.body", id, JSON.stringify(views)),
+    pageViews: (id) => parsed<PageView[]>(one<{ body: string }>("SELECT body FROM page_views WHERE incident_id = ?", id)) ?? [],
+    putReplayEvent(id, event) {
+      const n = bump(`replay:${id}`);
+      if (n <= REPLAY_MAX_EVENTS) run("INSERT INTO replay (incident_id, n, body) VALUES (?, ?, ?)", id, n, JSON.stringify(event));
+    },
+    replayEvents: (id) => all<{ body: string }>("SELECT body FROM replay WHERE incident_id = ? ORDER BY n", id).map((r) => JSON.parse(r.body) as UiEvent),
+    count: (scope) => one<{ n: number }>("SELECT n FROM counters WHERE scope = ?", scope)?.n ?? 0,
     putEvent: (id, ev) => void run("INSERT INTO events (incident_id, n, body) VALUES (?, ?, ?) ON CONFLICT(incident_id, n) DO NOTHING", id, ev.n, JSON.stringify(ev)),
     events: (id) => all<{ body: string }>("SELECT body FROM events WHERE incident_id = ? ORDER BY n", id).map((r) => JSON.parse(r.body) as TimelineEvent),
     putDecision: (id, d) => void run("INSERT INTO decisions (decision_id, incident_id, body) VALUES (?, ?, ?) ON CONFLICT(decision_id) DO UPDATE SET body = excluded.body", d.decision_id, id, JSON.stringify(d)),
@@ -236,6 +299,7 @@ export function openOps(path: string): Ops {
       const r = one<Parameters<typeof askOf>[0]>("SELECT * FROM asks WHERE decision_id = ?", decisionId);
       return r ? askOf(r) : null;
     },
+    asks: (incidentId) => all<Parameters<typeof askOf>[0]>("SELECT * FROM asks WHERE incident_id = ? ORDER BY decision_id", incidentId).map(askOf),
     openAsks: (incidentId) => all<Parameters<typeof askOf>[0]>("SELECT * FROM asks WHERE incident_id = ? AND verdict IS NULL ORDER BY decision_id", incidentId).map(askOf),
     /** The first answer wins: false if the ASK was already answered (or is unknown). */
     answerAsk: (decisionId, verdict) => run("UPDATE asks SET verdict = ? WHERE decision_id = ? AND verdict IS NULL", verdict, decisionId).changes === 1,

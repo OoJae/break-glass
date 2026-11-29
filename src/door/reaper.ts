@@ -8,21 +8,15 @@
  * Strays, deleted only when older than STRAY_MIN_AGE_MS:
  *   any bgx-glass- name that is not a valid glass name, or a valid name in this door's own id range (dev 8xxxxx, prod
  *   the rest) with no incident in ops.db.
- * Never touched: test glasses (TEST_INCIDENT_RE ids), valid names in another door's id range (bg-door and a laptop
- * door both see every bgx-glass- Sprite, and one must never reap the other's 8-hour real incident), and anything whose
- * age cannot be told. Every deletion is a `reap` ledger row; the caller shows a banner.
+ * Never touched: test glasses (TEST_INCIDENT_RE ids), valid names in another door's id range (incidentIdKind: bg-door
+ * and a laptop door both see every bgx-glass- Sprite, and one must never reap the other's 8-hour real incident), and
+ * anything whose age cannot be told. Every deletion is a `reap` ledger row (and birth/delete + birth/confirm_404 rows
+ * for this door's own incidents); the caller shows a banner. A live incident past its max age is handed to `expire`
+ * (the resolve flow), so its cpu.stat is read before the delete.
  */
 import { ledger } from "../core/ledger.ts";
-import {
-  DEV_INCIDENT_RE,
-  GLASS_ANY_PREFIX,
-  TEST_INCIDENT_RE,
-  ledgerData,
-  ledgerScopeFor,
-  parseGlassName,
-  type Fleet,
-  type SpriteInfo,
-} from "../shared/contracts.ts";
+import { GLASS_ANY_PREFIX, incidentIdKind, ledgerData, ledgerScopeFor, parseGlassName, type Fleet, type SpriteInfo } from "../shared/contracts.ts";
+import { recordBirthRow } from "./birth.ts";
 import { isLive } from "./incidents.ts";
 import type { Ops } from "./opslog.ts";
 
@@ -47,10 +41,6 @@ function ageMs(g: SpriteInfo, now: Date): number | null {
   return Number.isFinite(t) ? Math.max(0, now.getTime() - t) : null;
 }
 
-function ownRange(id: string, idKind: "prod" | "dev"): boolean {
-  return idKind === "dev" ? DEV_INCIDENT_RE.test(id) : !DEV_INCIDENT_RE.test(id) && !TEST_INCIDENT_RE.test(id);
-}
-
 /** What the reaper would delete now, and why. Pure: reads ops.db, deletes nothing. */
 export function reapPlan(glasses: readonly SpriteInfo[], ops: Ops, idKind: "prod" | "dev", now: Date): ReapPlanItem[] {
   const plan: ReapPlanItem[] = [];
@@ -58,7 +48,7 @@ export function reapPlan(glasses: readonly SpriteInfo[], ops: Ops, idKind: "prod
     if (!g.name.startsWith(GLASS_ANY_PREFIX)) continue;
     const age = ageMs(g, now);
     const name = parseGlassName(g.name);
-    if (name && TEST_INCIDENT_RE.test(name.incident_id)) continue;
+    if (name && incidentIdKind(name.incident_id) === "test") continue;
     if (age === null) continue;
     const item = (reason: ReapReason, incidentId: string | null) => plan.push({ sprite: g.name, reason, age_s: Math.floor(age / 1000), incident_id: incidentId });
     if (!name) {
@@ -67,7 +57,7 @@ export function reapPlan(glasses: readonly SpriteInfo[], ops: Ops, idKind: "prod
     }
     const row = ops.incident(name.incident_id);
     if (!row) {
-      if (ownRange(name.incident_id, idKind) && age >= STRAY_MIN_AGE_MS) item("stray", null);
+      if (incidentIdKind(name.incident_id) === idKind && age >= STRAY_MIN_AGE_MS) item("stray", null);
       continue;
     }
     const incidentAgeMs = now.getTime() - Date.parse(row.opened_at);
@@ -78,14 +68,36 @@ export function reapPlan(glasses: readonly SpriteInfo[], ops: Ops, idKind: "prod
   return plan;
 }
 
+export interface ReapDeps {
+  fleet: Fleet;
+  ops: Ops;
+  idKind: "prod" | "dev";
+  now?: () => Date;
+  /** Resolve a live incident past its max age (it reads cpu.stat, deletes and confirms); true if the 404 was confirmed. */
+  expire?: (incidentId: string) => Promise<boolean>;
+}
+
+async function destroyOne(o: ReapDeps, item: ReapPlanItem, now: () => Date): Promise<boolean> {
+  const t0 = now().getTime();
+  const gone = await o.fleet.destroy(item.sprite).catch(() => null);
+  const confirmed404 = gone?.confirmed404 ?? false;
+  const row = item.incident_id ? o.ops.incident(item.incident_id) : null;
+  if (row) {
+    const base = { incident_id: row.incident_id, sprite: item.sprite, attempt: parseGlassName(item.sprite)?.attempt ?? 1, t_ms: Math.max(0, now().getTime() - Date.parse(row.opened_at)) };
+    recordBirthRow(row.mode, { ...base, step: "delete", ms: gone ? gone.ms : now().getTime() - t0, ok: gone !== null, error: gone ? null : "delete_failed" });
+    recordBirthRow(row.mode, { ...base, step: "confirm_404", ms: gone ? gone.ms : 0, ok: confirmed404, error: confirmed404 ? null : "delete_failed" });
+  }
+  return confirmed404;
+}
+
 /** Delete what reapPlan() lists, confirming each 404, with one `reap` ledger row per glass. */
-export async function reapOnce(o: { fleet: Fleet; ops: Ops; idKind: "prod" | "dev"; now?: () => Date }): Promise<ReapAction[]> {
+export async function reapOnce(o: ReapDeps): Promise<ReapAction[]> {
   const now = o.now ?? (() => new Date());
   const glasses = await o.fleet.list(GLASS_ANY_PREFIX);
   const actions: ReapAction[] = [];
   for (const item of reapPlan(glasses, o.ops, o.idKind, now())) {
-    const gone = await o.fleet.destroy(item.sprite).catch(() => null);
-    const confirmed404 = gone?.confirmed404 ?? false;
+    const expire = item.reason === "max_age" && item.incident_id && o.expire ? o.expire : null;
+    const confirmed404 = expire ? await expire(item.incident_id!).catch(() => false) : await destroyOne(o, item, now);
     const mode = item.incident_id ? (o.ops.incident(item.incident_id)?.mode ?? null) : parseGlassName(item.sprite)?.letter === "r" ? "real" : null;
     const scope = ledgerScopeFor(mode);
     ledger().record({
@@ -103,7 +115,7 @@ export async function reapOnce(o: { fleet: Fleet; ops: Ops; idKind: "prod" | "de
  * Run reapOnce now and then every REAP_INTERVAL_MS while any glass exists (the door calls start() again when it
  * creates one). `onReap` gets each pass's actions (banners, incident updates).
  */
-export function startReaper(o: { fleet: Fleet; ops: Ops; idKind: "prod" | "dev"; now?: () => Date; intervalMs?: number; onReap: (a: ReapAction[]) => void; onError: (err: unknown) => void }) {
+export function startReaper(o: ReapDeps & { intervalMs?: number; onReap: (a: ReapAction[]) => void; onError: (err: unknown) => void }) {
   let timer: ReturnType<typeof setTimeout> | null = null;
   let stopped = false;
   const pass = async () => {

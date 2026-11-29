@@ -1,8 +1,9 @@
 /**
  * startDoor() end to end over HTTP (src/door/main.ts with W4's startServer): synthetic family files, a local desk,
- * the fake Fleet and webphones. /health answers, a demo births a -d- glass in the background with the desk lease
- * taken, /api/computers shows it, a second door on the same BG_DOOR_HOME is refused (door.lock, I-34), and stop()
- * releases everything.
+ * the fake Fleet and webphones built through the pager option. /health answers, a demo births a -d- glass in the
+ * background with the desk lease taken, /api/computers shows it, its public events are kept for the replay export,
+ * the reaper (poked by the create) deletes it past its max age, a second door on the same BG_DOOR_HOME is refused
+ * (door.lock, I-34), and stop() releases everything. The glass bundle is injected, so no build output is needed.
  */
 import { describe, expect, test } from "bun:test";
 import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
@@ -10,14 +11,23 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { validate } from "../src/core/schema.ts";
 import { startDoor } from "../src/door/main.ts";
-import { API_SCHEMAS } from "../src/shared/contracts.ts";
+import { createPager } from "../src/door/pager/index.ts";
+import { API_SCHEMAS, validateReplay } from "../src/shared/contracts.ts";
 import { demoFamily, testFamily } from "./fixtures/door/families.ts";
 import { fakeFleet } from "./fixtures/door/fake-fleet.ts";
 
 process.env.AGENT_HOME ??= mkdtempSync(join(tmpdir(), "bg-main-ledger-"));
 
+async function until(what: string, ms: number, ok: () => boolean): Promise<void> {
+  const deadline = Date.now() + ms;
+  while (!ok()) {
+    if (Date.now() > deadline) throw new Error(`${what}: not within ${ms} ms`);
+    await Bun.sleep(20);
+  }
+}
+
 describe("startDoor", () => {
-  test("serves health, births a demo glass, lists it, refuses a second door, and stops cleanly", async () => {
+  test("serves health, births a demo glass, lists it, keeps its replay, reaps it past max age, refuses a second door, stops cleanly", async () => {
     const dir = mkdtempSync(join(tmpdir(), "bg-main-"));
     writeFileSync(join(dir, "family.json"), JSON.stringify(testFamily()));
     writeFileSync(join(dir, "family.demo.json"), JSON.stringify(demoFamily()));
@@ -29,21 +39,41 @@ describe("startDoor", () => {
       BG_DESK: `local:${join(dir, "desk")}`,
       BG_DOOR_URL: "http://door.test",
     };
-    const fake = fakeFleet();
-    const door = await startDoor({ env, fleet: fake.fleet, port: 0 });
+    let nowMs = Date.now();
+    const now = () => new Date(nowMs);
+    const fake = fakeFleet({ now });
+    const pagers: string[] = [];
+    const door = await startDoor({
+      env,
+      fleet: fake.fleet,
+      port: 0,
+      now,
+      reapIntervalMs: 50,
+      bundle: () => new TextEncoder().encode("// stub glass for the door's tests"),
+      fakeSeed: () => new TextEncoder().encode("{}"),
+      pager: (deps) => (pagers.push("built"), createPager("webphones", deps)),
+    });
     try {
+      expect(pagers).toEqual(["built"]);
       const health = await (await fetch(`${door.url}/health`)).json();
       expect(validate(API_SCHEMAS.Health, health)).toEqual([]);
-      expect(health).toMatchObject({ ok: true, mode: "dev", backends: { transport: "cli", desk: `local:${join(dir, "desk")}` } });
+      expect(health).toMatchObject({ ok: true, mode: "dev", version: "2.1.0", backends: { transport: "cli", desk: `local:${join(dir, "desk")}` } });
       const demo = (await (await fetch(`${door.url}/api/demo`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ demo_pin: "4242" }) })).json()) as { incident_id: string };
       const glass = `bgx-glass-d-${demo.incident_id}`;
-      for (let i = 0; i < 50 && !fake.sprites.get(glass)?.services.has("glass"); i++) await Bun.sleep(20);
-      expect(fake.sprites.get(glass)?.services.has("glass")).toBe(true);
+      await until("the glass service", 5_000, () => fake.sprites.get(glass)?.services.has("glass") ?? false);
+      expect(fake.file(glass, "/home/sprite/bg/app/glass.js")).toBe("// stub glass for the door's tests");
       const rows = (await (await fetch(`${door.url}/api/computers`)).json()) as Array<{ name: string; role: string }>;
       expect(rows.map((r) => r.role)).toEqual(["door", "desk", "glass"]);
       expect(rows.at(-1)!.name).toBe(glass);
       expect(JSON.parse(readFileSync(join(dir, "desk", "in", ".lease.json"), "utf8"))).toMatchObject({ door: expect.stringMatching(/^laptop:/) });
+      const replay = await (await fetch(`${door.url}/api/incidents/${demo.incident_id}/replay`)).json();
+      expect(validateReplay(replay, () => true)).toEqual([]);
+      expect([...new Set((replay as { events: Array<{ type: string }> }).events.map((e) => e.type))]).toEqual(expect.arrayContaining(["incident", "timeline", "page", "phone", "computer", "access", "airlock"]));
       await expect(startDoor({ env, fleet: fake.fleet, port: 0 })).rejects.toThrow(/another door/);
+      nowMs += 11 * 60_000; // past the demo's 600 s max age: the reaper, poked by the create, resolves it
+      await until("the reaper", 5_000, () => !fake.sprites.has(glass));
+      const view = (await (await fetch(`${door.url}/api/incidents/${demo.incident_id}`)).json()) as { state: string };
+      expect(view.state).toBe("resolved");
     } finally {
       await door.stop();
     }
