@@ -1,0 +1,625 @@
+{
+  "banner": "SYNTHETIC: fictional people. Made up for the Break Glass demo. Not medical advice.",
+  "synthetic": true,
+  "about": "Synthetic labels for tests only, never a family's: yes with probability p (deck-01: 68 of 70). Never load them into a dial that a video or a judge sees.",
+  "labels": [
+    {
+      "deck_id": "deck-01",
+      "by": null,
+      "labels": [
+        {
+          "item_id": "i-01-001",
+          "label": "yes"
+        },
+        {
+          "item_id": "i-01-002",
+          "label": "yes"
+        },
+        {
+          "item_id": "i-01-003",
+          "label": "yes"
+        },
+        {
+          "item_id": "i-01-004",
+          "label": "yes"
+        },
+        {
+          "item_id": "i-01-005",
+          "label": "yes"
+        },
+        {
+          "item_id": "i-01-006",
+          "label": "yes"
+        },
+        {
+          "item_id": "i-01-007",
+          "label": "yes"
+        },
+        {
+          "item_id": "i-01-008",
+          "label": "yes"
+        },
+        {
+          "item_id": "i-01-009",
+          "label": "yes"
+        },
+        {
+          "item_id": "i-01-010",
+          "label": "yes"
+        },
+        {
+          "item_id": "i-01-011",
+          "label": "yes"
+        },
+        {
+          "item_id": "i-01-012",
+          "label": "yes"
+        },
+        {
+          "item_id": "i-01-013",
+          "label": "yes"
+        },
+        {
+          "item_id": "i-01-014",
+          "label": "yes"
+        },
+        {
+          "item_id": "i-01-015",
+          "label": "yes"
+        },
+        {
+          "item_id": "i-01-016",
+          "label": "yes"
+        },
+        {
+          "item_id": "i-01-017",
+          "label": "yes"
+        },
+        {
+          "item_id": "i-01-018",
+          "label": "no"
+        },
+        {
+          "item_id": "i-01-019",
+          "label": "yes"
+        },
+        {
+          "item_id": "i-01-020",
+          "label": "no"
+        },
+        {
+          "item_id": "i-01-021",
+          "label": "yes"
+        },
+        {
+          "item_id": "i-01-022",
+          "label": "yes"
+        },
+        {
+          "item_id": "i-01-023",
+          "label": "yes"
+        },
+        {
+          "item_id": "i-01-024",
+          "label": "yes"
+        },
+        {
+          "item_id": "i-01-025",
+          "label": "yes"
+        },
+        {
+          "item_id": "i-01-026",
+          "label": "yes"
+        },
+        {
+          "item_id": "i-01-027",
+          "label": "yes"
+        },
+        {
+          "item_id": "i-01-028",
+          "label": "yes"
+        },
+        {
+          "item_id": "i-01-029",
+          "label": "yes"
+        },
+        {
+          "item_id": "i-01-030",
+          "label": "yes"
+        },
+        {
+          "item_id": "i-01-031",
+          "label": "yes"
+        },
+        {
+          "item_id": "i-01-032",
+          "label": "yes"
+        },
+        {
+          "item_id": "i-01-033",
+          "label": "yes"
+        },
+        {
+          "item_id": "i-01-034",
+          "label": "yes"
+        },
+        {
+          "item_id": "i-01-035",
+          "label": "yes"
+        },
+        {
+          "item_id": "i-01-036",
+          "label": "yes"
+        },
+        {
+          "item_id": "i-01-037",
+          "label": "yes"
+        },
+        {
+          "item_id": "i-01-038",
+          "label": "yes"
+        },
+        {
+          "item_id": "i-01-039",
+          "label": "yes"
+        },
+        {
+          "item_id": "i-01-040",
+          "label": "yes"
+        },
+        {
+          "item_id": "i-01-041",
+          "label": "yes"
+        },
+        {
+          "item_id": "i-01-042",
+          "label": "yes"
+        },
+        {
+          "item_id": "i-01-043",
+          "label": "yes"
+        },
+        {
+          "item_id": "i-01-044",
+          "label": "yes"
+        },
+        {
+          "item_id": "i-01-045",
+          "label": "yes"
+        },
+        {
+          "item_id": "i-01-046",
+          "label": "yes"
+        },
+        {
+          "item_id": "i-01-047",
+          "label": "yes"
+        },
+        {
+          "item_id": "i-01-048",
+          "label": "yes"
+        },
+        {
+          "item_id": "i-01-049",
+          "label": "yes"
+        },
+        {
+          "item_id": "i-01-050",
+          "label": "yes"
+        },
+        {
+          "item_id": "i-01-051",
+          "label": "yes"
+        },
+        {
+          "item_id": "i-01-052",
+          "label": "yes"
+        },
+        {
+          "item_id": "i-01-053",
+          "label": "yes"
+        },
+        {
+          "item_id": "i-01-054",
+          "label": "yes"
+        },
+        {
+          "item_id": "i-01-055",
+          "label": "yes"
+        },
+        {
+          "item_id": "i-01-056",
+          "label": "yes"
+        },
+        {
+          "item_id": "i-01-057",
+          "label": "yes"
+        },
+        {
+          "item_id": "i-01-058",
+          "label": "yes"
+        },
+        {
+          "item_id": "i-01-059",
+          "label": "yes"
+        },
+        {
+          "item_id": "i-01-060",
+          "label": "yes"
+        },
+        {
+          "item_id": "i-01-061",
+          "label": "yes"
+        },
+        {
+          "item_id": "i-01-062",
+          "label": "yes"
+        },
+        {
+          "item_id": "i-01-063",
+          "label": "yes"
+        },
+        {
+          "item_id": "i-01-064",
+          "label": "yes"
+        },
+        {
+          "item_id": "i-01-065",
+          "label": "yes"
+        },
+        {
+          "item_id": "i-01-066",
+          "label": "yes"
+        },
+        {
+          "item_id": "i-01-067",
+          "label": "yes"
+        },
+        {
+          "item_id": "i-01-068",
+          "label": "yes"
+        },
+        {
+          "item_id": "i-01-069",
+          "label": "yes"
+        },
+        {
+          "item_id": "i-01-070",
+          "label": "yes"
+        }
+      ]
+    },
+    {
+      "deck_id": "deck-02",
+      "by": null,
+      "labels": [
+        {
+          "item_id": "i-02-001",
+          "label": "no"
+        },
+        {
+          "item_id": "i-02-002",
+          "label": "yes"
+        },
+        {
+          "item_id": "i-02-003",
+          "label": "no"
+        },
+        {
+          "item_id": "i-02-004",
+          "label": "no"
+        },
+        {
+          "item_id": "i-02-005",
+          "label": "yes"
+        },
+        {
+          "item_id": "i-02-006",
+          "label": "yes"
+        },
+        {
+          "item_id": "i-02-007",
+          "label": "yes"
+        },
+        {
+          "item_id": "i-02-008",
+          "label": "no"
+        },
+        {
+          "item_id": "i-02-009",
+          "label": "yes"
+        },
+        {
+          "item_id": "i-02-010",
+          "label": "no"
+        },
+        {
+          "item_id": "i-02-011",
+          "label": "no"
+        },
+        {
+          "item_id": "i-02-012",
+          "label": "no"
+        },
+        {
+          "item_id": "i-02-013",
+          "label": "no"
+        },
+        {
+          "item_id": "i-02-014",
+          "label": "no"
+        },
+        {
+          "item_id": "i-02-015",
+          "label": "yes"
+        },
+        {
+          "item_id": "i-02-016",
+          "label": "yes"
+        },
+        {
+          "item_id": "i-02-017",
+          "label": "no"
+        },
+        {
+          "item_id": "i-02-018",
+          "label": "no"
+        },
+        {
+          "item_id": "i-02-019",
+          "label": "no"
+        },
+        {
+          "item_id": "i-02-020",
+          "label": "yes"
+        },
+        {
+          "item_id": "i-02-021",
+          "label": "no"
+        },
+        {
+          "item_id": "i-02-022",
+          "label": "yes"
+        },
+        {
+          "item_id": "i-02-023",
+          "label": "no"
+        },
+        {
+          "item_id": "i-02-024",
+          "label": "no"
+        },
+        {
+          "item_id": "i-02-025",
+          "label": "yes"
+        },
+        {
+          "item_id": "i-02-026",
+          "label": "no"
+        },
+        {
+          "item_id": "i-02-027",
+          "label": "no"
+        },
+        {
+          "item_id": "i-02-028",
+          "label": "yes"
+        },
+        {
+          "item_id": "i-02-029",
+          "label": "no"
+        },
+        {
+          "item_id": "i-02-030",
+          "label": "no"
+        },
+        {
+          "item_id": "i-02-031",
+          "label": "no"
+        },
+        {
+          "item_id": "i-02-032",
+          "label": "no"
+        },
+        {
+          "item_id": "i-02-033",
+          "label": "yes"
+        },
+        {
+          "item_id": "i-02-034",
+          "label": "no"
+        },
+        {
+          "item_id": "i-02-035",
+          "label": "no"
+        },
+        {
+          "item_id": "i-02-036",
+          "label": "no"
+        },
+        {
+          "item_id": "i-02-037",
+          "label": "no"
+        },
+        {
+          "item_id": "i-02-038",
+          "label": "no"
+        },
+        {
+          "item_id": "i-02-039",
+          "label": "no"
+        },
+        {
+          "item_id": "i-02-040",
+          "label": "yes"
+        }
+      ]
+    },
+    {
+      "deck_id": "deck-03",
+      "by": null,
+      "labels": [
+        {
+          "item_id": "i-03-001",
+          "label": "no"
+        },
+        {
+          "item_id": "i-03-002",
+          "label": "yes"
+        },
+        {
+          "item_id": "i-03-003",
+          "label": "no"
+        },
+        {
+          "item_id": "i-03-004",
+          "label": "yes"
+        },
+        {
+          "item_id": "i-03-005",
+          "label": "no"
+        },
+        {
+          "item_id": "i-03-006",
+          "label": "yes"
+        },
+        {
+          "item_id": "i-03-007",
+          "label": "yes"
+        },
+        {
+          "item_id": "i-03-008",
+          "label": "yes"
+        },
+        {
+          "item_id": "i-03-009",
+          "label": "yes"
+        },
+        {
+          "item_id": "i-03-010",
+          "label": "yes"
+        },
+        {
+          "item_id": "i-03-011",
+          "label": "yes"
+        },
+        {
+          "item_id": "i-03-012",
+          "label": "no"
+        },
+        {
+          "item_id": "i-03-013",
+          "label": "yes"
+        },
+        {
+          "item_id": "i-03-014",
+          "label": "yes"
+        },
+        {
+          "item_id": "i-03-015",
+          "label": "no"
+        },
+        {
+          "item_id": "i-03-016",
+          "label": "no"
+        },
+        {
+          "item_id": "i-03-017",
+          "label": "yes"
+        },
+        {
+          "item_id": "i-03-018",
+          "label": "no"
+        },
+        {
+          "item_id": "i-03-019",
+          "label": "yes"
+        },
+        {
+          "item_id": "i-03-020",
+          "label": "yes"
+        },
+        {
+          "item_id": "i-03-021",
+          "label": "no"
+        },
+        {
+          "item_id": "i-03-022",
+          "label": "no"
+        },
+        {
+          "item_id": "i-03-023",
+          "label": "yes"
+        },
+        {
+          "item_id": "i-03-024",
+          "label": "no"
+        },
+        {
+          "item_id": "i-03-025",
+          "label": "no"
+        },
+        {
+          "item_id": "i-03-026",
+          "label": "yes"
+        },
+        {
+          "item_id": "i-03-027",
+          "label": "yes"
+        },
+        {
+          "item_id": "i-03-028",
+          "label": "no"
+        },
+        {
+          "item_id": "i-03-029",
+          "label": "no"
+        },
+        {
+          "item_id": "i-03-030",
+          "label": "yes"
+        },
+        {
+          "item_id": "i-03-031",
+          "label": "yes"
+        },
+        {
+          "item_id": "i-03-032",
+          "label": "yes"
+        },
+        {
+          "item_id": "i-03-033",
+          "label": "no"
+        },
+        {
+          "item_id": "i-03-034",
+          "label": "no"
+        },
+        {
+          "item_id": "i-03-035",
+          "label": "no"
+        },
+        {
+          "item_id": "i-03-036",
+          "label": "no"
+        },
+        {
+          "item_id": "i-03-037",
+          "label": "yes"
+        },
+        {
+          "item_id": "i-03-038",
+          "label": "yes"
+        },
+        {
+          "item_id": "i-03-039",
+          "label": "yes"
+        },
+        {
+          "item_id": "i-03-040",
+          "label": "yes"
+        }
+      ]
+    }
+  ]
+}

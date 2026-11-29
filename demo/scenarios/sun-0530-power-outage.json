@@ -1,0 +1,27 @@
+{
+  "playbook_hint": "power_outage",
+  "local_time": "05:30",
+  "weekday": "Sun",
+  "on_call": [
+    "child_b",
+    "child_a",
+    "spouse"
+  ],
+  "notify": [
+    "aunt"
+  ],
+  "place": "hosp_02",
+  "needs": {
+    "pet_care_by": "07:00",
+    "school_pickup_by": null,
+    "overnight_bag": true,
+    "pharmacy_tonight": true,
+    "parking": true,
+    "hotel_for": "aunt"
+  },
+  "allow_auto": [
+    "notify_relative",
+    "pharmacy_lookup"
+  ],
+  "plan_version": 5
+}

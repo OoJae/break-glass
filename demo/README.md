@@ -14,15 +14,19 @@ use 555-01xx. Medicare-style IDs start with `0`, which no real one does.
 | `binder.seed.json` | The fake Box's starting state (`V.fakeBoxSeed`), built from the history |
 | `fixtures/removed-line/` | A second binder for W2: Mom deleted the warfarin line that the verified record still lists |
 | `canaries.json` | 30 made-up facts with made-up drug names, planted in `medical/dad.md` and `medical/mom.md` |
+| `decks/deck-0{1,2,3}.json` | Label decks as `DeckBody`: deck-01 graduation (70 × `notify_relative`, p ≥ τ), deck-02 and deck-03 calibration (40 each, two per p decile). **Their p is synthetic**: it stands in until Jev judges the same states, and no graduation may count on it |
+| `decks/labels-synthetic.json` | Synthetic labels for tests only (yes with probability p; deck-01 at 68 of 70) |
+| `scenarios/*.json` | Demo Family nights as `NeedsBody`, exactly what the glass compiles from `plan.md` at that version |
 | `box-human-script.md` | The 20-minute script that makes the human versions in real Box, from people's own accounts |
 
-Rebuild or check the seeds (the check needs no git, so it runs on hg-dev):
+Rebuild or check the generated files (a check needs no git, so it runs on hg-dev):
 
 ```
 bun run src/demo/seed.ts build
 bun run src/demo/seed.ts check   # exit 0 only if every rebuild is byte-identical to the committed file
+bun run src/demo/decks.ts build | check
 ```
 
-JSON has no comments. Files whose shape is a contract (`family.demo.json`, the seeds) stay exactly in that shape, so
-every consumer validates them unchanged; their text content carries the banner instead. W6's own JSON formats lead
-with `"banner"` and `"synthetic": true`.
+JSON has no comments. Files whose shape is a contract (`family.demo.json`, the seeds, the decks, the scenarios) stay
+exactly in that shape, so every consumer validates them unchanged; the text inside the seeds carries the banner. W6's
+own JSON formats lead with `"banner"` and `"synthetic": true`.

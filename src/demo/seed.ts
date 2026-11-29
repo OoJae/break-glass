@@ -11,11 +11,12 @@
  * by following demo/box-human-script.md.
  */
 import { createHash } from "node:crypto";
-import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
-import { join, relative, resolve, sep } from "node:path";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { join, resolve, sep } from "node:path";
 import { validate, type JsonSchema } from "../core/schema.ts";
 import { BINDER_ROOTS, FAKE_EDIT_IDS, S, V, agentMayWrite, type BinderRoot, type BoxPort, type FakeBoxSeed, type FakeEditId } from "../shared/contracts.ts";
 import { fakeSeedIssues } from "./fakebox.ts";
+import { buildOrCheck } from "./generated.ts";
 
 export const DEMO_DIR = resolve(import.meta.dir, "../../demo");
 /** Every committed seed and the history it is built from, relative to demo/. */
@@ -194,37 +195,7 @@ function filesUnder(dir: string): string[] {
     .sort();
 }
 
-function main(cmd: string | undefined): number {
-  if (cmd !== "build" && cmd !== "check") {
-    console.error("usage: bun run src/demo/seed.ts build | check");
-    return 2;
-  }
-  let bad = 0;
-  for (const s of SEEDS) {
-    const file = join(DEMO_DIR, s.seed);
-    const shown = relative(process.cwd(), file);
-    let text: string;
-    try {
-      text = seedJson(buildSeed(s.history));
-    } catch (err) {
-      console.error(`error ${s.history}: ${(err as Error).message}`);
-      bad++;
-      continue;
-    }
-    const digest = createHash("sha256").update(text).digest("hex").slice(0, 16);
-    if (cmd === "build") {
-      writeFileSync(file, text);
-      console.log(`wrote ${shown} (${Buffer.byteLength(text)} bytes, sha256 ${digest}…)`);
-      continue;
-    }
-    const committed = existsSync(file) ? readFileSync(file) : null;
-    if (committed && Buffer.from(text).equals(committed)) console.log(`ok ${shown} (${committed.byteLength} bytes, sha256 ${digest}…)`);
-    else {
-      console.error(`differs ${shown}: committed ${committed ? `${committed.byteLength} bytes` : "missing"}, rebuilt ${Buffer.byteLength(text)} bytes. Run: bun run src/demo/seed.ts build`);
-      bad++;
-    }
-  }
-  return bad ? 1 : 0;
+if (import.meta.main) {
+  const usage = "usage: bun run src/demo/seed.ts build | check";
+  process.exit(buildOrCheck(process.argv[2], usage, () => SEEDS.map((s) => ({ file: join(DEMO_DIR, s.seed), text: seedJson(buildSeed(s.history)) }))));
 }
-
-if (import.meta.main) process.exit(main(process.argv[2]));
