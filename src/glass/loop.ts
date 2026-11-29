@@ -7,12 +7,16 @@
  *     changed → roster plan_edit (edited_by from the roster's box_user_id) within one poll; a plan.md change that leaves
  *     the structured order alone, with the model ready → the model's compile as roster model_proposal, which the door
  *     only adopts on the editor's yes. The model path never emits plan_edit.
+ *   - proposals (P2): a new version of the subject's medical file, with the model ready and no proposal yet for that
+ *     version → a copy-proof draft in Proposals/; a proposal whose ticked version a person made (I-32) → the record and
+ *     its verbatim source copy are written.
  * Box writes go one at a time, in arrival order, through the write guard (I-17).
  */
 import { join } from "node:path";
 import { createInbox, nodeFs } from "../shared/airlock-io.ts";
 import {
   localWeekday,
+  parseRecordMd,
   type AnswerReady,
   type BoxEntry,
   type BoxPort,
@@ -30,7 +34,10 @@ import type { GuardedWriter } from "./guard.ts";
 import type { GlassModel } from "./model.ts";
 import type { GlassOutbox } from "./outbox.ts";
 import { compileNeeds, compilePlan, compileRoster, onCallTonight, roleOfBoxUser, type CompiledPlan } from "./plan.ts";
+import { rosterNames } from "./ersheet.ts";
 import { boxWritesOutsideWindow, renderPostmortem, renderReview } from "./postmortem.ts";
+import { applyProposal, candidateSchema, nextProposalId, parseProposal, proposalApproved, PROPOSAL_SYSTEM, renderProposal, type MedicalDraft } from "./proposals.ts";
+import { localDate } from "./unverified.ts";
 import type { Shelf } from "./shelf.ts";
 import { timelineFile } from "./timeline.ts";
 
@@ -115,11 +122,53 @@ export async function runLoop(ctx: LoopContext): Promise<ResolveBody | null> {
       });
   };
 
+  const drafted = new Set<number>();
+  /** A copy-proof draft of the subject's medical file, once per version, unless a proposal already names that version. */
+  const draftProposal = () => {
+    const person = incident.subject.person;
+    const medical = binder.files.get(`medical/${person}.md`);
+    const model = ctx.shelf.model;
+    const version = medical?.entry.version_number ?? null;
+    if (!medical || !model || version === null || drafted.has(version)) return;
+    drafted.add(version);
+    const named = [...binder.files.entries()].some(([p, f]) => p.startsWith("Proposals/") && f.text.includes(`\`medical/${person}.md\` v${version} `));
+    if (named) return;
+    void model
+      .draft<MedicalDraft>(PROPOSAL_SYSTEM, `File: medical/${person}.md\n\n${medical.text}`, candidateSchema(medical.text))
+      .then(async (draft) => {
+        if (ctx.signal.aborted || binder.files.get(`medical/${person}.md`)?.entry.version_number !== version) return;
+        const recordFile = binder.files.get(`records/${person}.record.md`);
+        const id = nextProposalId(binder.files.keys());
+        const text = renderProposal({ id, incident, person, medical, record: recordFile ? parseRecordMd(recordFile.text).record : null, draft });
+        if (text) await inOrder(() => ctx.writer.write(`Proposals/${id}-${person}.md`, text));
+      })
+      .catch((err: unknown) => ctx.log(`proposal draft: ${(err as Error).message}`));
+  };
+
+  /** I-32: a proposal whose ticked version a person made is applied once, if its source version is still current. */
+  const applyApproved = async (path: string) => {
+    const file = binder.files.get(path);
+    const p = file ? parseProposal(path, file.text) : null;
+    if (!file || !p || !proposalApproved(file.entry, file.text, ctx.agentId)) return;
+    const recordPath = `records/${p.person}.record.md`;
+    const record = binder.files.get(recordPath);
+    const medical = binder.files.get(p.source.path);
+    if (!record || parseRecordMd(record.text).record?.meta.proposal === p.id) return;
+    if (!medical || medical.entry.version_number !== p.source.version) return ctx.log(`${p.id}: ${p.source.path} is no longer v${p.source.version}, so it is not applied`);
+    const by = file.entry.modified_by!;
+    const next = applyProposal(record.text, p, { text: medical.text, version: p.source.version }, rosterNames(incident).get(by.id) ?? by.name, localDate(file.entry.modified_at ?? ctx.now().toISOString(), incident.tz));
+    if (!next) return ctx.log(`${p.id}: the updated record would not parse, so it is not applied`);
+    await inOrder(() => ctx.writer.write(`records/sources/${p.person}.source.md`, medical.text));
+    await inOrder(() => ctx.writer.write(recordPath, next));
+  };
+
   const pollBinder = async () => {
     const r = await remountBinder(ctx.box, binder, { root: incident.box.root, dir: ctx.mountDir, budgetBytes: ctx.budgetBytes, essential: ctx.essential, signal: ctx.signal });
     binder = r.binder;
     const plan = planOf(binder);
     if (plan && r.changed.includes("plan.md")) await onPlan(plan);
+    for (const path of r.changed.filter((p) => p.startsWith("Proposals/"))) await applyApproved(path);
+    if (r.changed.includes(`medical/${incident.subject.person}.md`)) draftProposal();
   };
 
   const answer = async (q: QuestionBody, askedAt: string): Promise<AnswerReady> => {

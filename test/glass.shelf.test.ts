@@ -235,6 +235,7 @@ describe("registry-phase: the CPU runtime with no sudo, then the pull", () => {
       root,
       onChange: (s) => states.push(s),
       release: { url: OLLAMA_RELEASE.url, sha256: over.sha256 ?? sha(bytes) },
+      log: () => {},
       deps: { fetch: f, spawn: (argv) => (spawned.push([...argv]), { kill: () => {}, exited: new Promise(() => {}) }), warm: async () => {} },
     });
     return { root, shelf, states, spawned, calls };

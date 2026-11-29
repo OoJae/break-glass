@@ -62,6 +62,8 @@ export interface ShelfOptions {
   onChange?: (state: ModelState) => void;
   /** The registry-phase runtime archive (default OLLAMA_RELEASE). */
   release?: { url: string; sha256: string };
+  /** Progress and timings, one line each (no family text ever reaches the shelf). Default: stderr. */
+  log?: (line: string) => void;
   deps?: Partial<ShelfDeps>;
 }
 
@@ -76,14 +78,21 @@ export function createShelf(opts: ShelfOptions): Shelf {
     state = s;
     opts.onChange?.(s);
   };
+  const log = opts.log ?? ((line: string) => console.error(`glass shelf: ${line}`));
   const failed = (err: unknown) => {
-    console.error(`glass shelf: ${(err as Error).message}`);
+    log((err as Error).message);
     set("failed");
+  };
+  const timed = async <T>(what: string, f: () => Promise<T>): Promise<T> => {
+    const t0 = performance.now();
+    const v = await f();
+    log(`${what} in ${Math.round(performance.now() - t0)} ms`);
+    return v;
   };
   const serve = async (bin: string) => {
     const s = deps.spawn([bin, "serve"], serverEnv(dirs.ollama));
     server = s;
-    await waitForServer(deps.fetch, s.exited);
+    await timed("ollama serve answered", () => waitForServer(deps.fetch, s.exited));
   };
 
   return {
@@ -97,10 +106,9 @@ export function createShelf(opts: ShelfOptions): Shelf {
       if (opts.backend !== "registry-phase" || state !== "waiting") return;
       try {
         set("receiving");
-        const bin = await fetchRuntime(deps.fetch, join(dirs.ollama, "runtime"), opts.release);
+        const bin = await timed("runtime fetched and checked", () => fetchRuntime(deps.fetch, join(dirs.ollama, "runtime"), opts.release));
         await serve(bin);
-        set("receiving");
-        await pullModel(deps.fetch, opts.modelId, () => set("verifying"));
+        await timed(`pulled ${opts.modelId}`, () => pullModel(deps.fetch, opts.modelId, () => set("verifying")));
         set("loading");
       } catch (err) {
         failed(err);
@@ -110,7 +118,7 @@ export function createShelf(opts: ShelfOptions): Shelf {
       if (opts.backend !== "push" || state !== "waiting" || ready.model_id !== opts.modelId) return;
       try {
         set("verifying");
-        await joinShelf(ready.files, dirs.shelf, dirs.ollama);
+        await timed(`joined and checked ${ready.files.length} shelf files`, () => joinShelf(ready.files, dirs.shelf, dirs.ollama));
         await serve(join(dirs.ollama, "runtime", "bin", "ollama"));
         set("loading");
       } catch (err) {
@@ -120,7 +128,7 @@ export function createShelf(opts: ShelfOptions): Shelf {
     async warm() {
       if (state !== "loading") return;
       try {
-        await deps.warm(opts.modelId);
+        await timed(`warmed ${opts.modelId}`, () => deps.warm(opts.modelId));
         model = deps.model(opts.modelId);
         set("ready");
       } catch (err) {
