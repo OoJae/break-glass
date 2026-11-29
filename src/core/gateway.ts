@@ -117,6 +117,11 @@ export interface CallOptions {
   allowStatus?: number[];
   /** Override which HTTP statuses are retried (default: 408,409,425,429,500,502,503,504,529). */
   retryOn?: number[];
+  /**
+   * Retry after a network error or client-side timeout? Default: true for GET/HEAD, false otherwise,
+   * because a POST that timed out may still have been processed (and billed) upstream.
+   */
+  retryNetwork?: boolean;
   /** Small structured payload for the ledger row (e.g. units consumed). Never secrets. */
   data?: (parsed: unknown) => unknown;
 }
@@ -163,7 +168,12 @@ export async function callUrl<T = unknown>(
     res = await fetchWithRetry(
       u.toString(),
       { method, headers, body },
-      { retries: opts.retries ?? 3, timeoutMs: opts.timeoutMs ?? 110_000, retryOn: opts.retryOn },
+      {
+        retries: opts.retries ?? 3,
+        timeoutMs: opts.timeoutMs ?? 110_000,
+        retryOn: opts.retryOn,
+        retryNetwork: opts.retryNetwork ?? method === "GET",
+      },
     );
   } catch (err) {
     const ms = performance.now() - t0;
@@ -199,7 +209,7 @@ export async function callUrl<T = unknown>(
   }
 
   const text = await res.text();
-  const bytesIn = text.length;
+  const bytesIn = Buffer.byteLength(text);
   let parsed: unknown = text;
   if ((res.headers.get("content-type") ?? "").includes("json") || /^[\s]*[[{]/.test(text)) {
     try {
@@ -244,7 +254,12 @@ const RETRY_STATUS = new Set([408, 409, 425, 429, 500, 502, 503, 504, 529]);
 export async function fetchWithRetry(
   url: string,
   init: RequestInit,
-  { retries = 3, timeoutMs = 110_000, retryOn }: { retries?: number; timeoutMs?: number; retryOn?: number[] } = {},
+  {
+    retries = 3,
+    timeoutMs = 110_000,
+    retryOn,
+    retryNetwork = true,
+  }: { retries?: number; timeoutMs?: number; retryOn?: number[]; retryNetwork?: boolean } = {},
 ): Promise<Response> {
   const retrySet = retryOn ? new Set(retryOn) : RETRY_STATUS;
   let attempt = 0;
@@ -261,7 +276,7 @@ export async function fetchWithRetry(
     } catch (err) {
       clearTimeout(timer);
       lastErr = err;
-      if (attempt === retries) throw err;
+      if (attempt === retries || !retryNetwork) throw err;
       await sleep(backoff(attempt));
     }
     attempt++;
