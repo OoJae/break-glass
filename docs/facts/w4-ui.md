@@ -39,3 +39,72 @@ Chromium (Playwright), viewport 360 × 780, against `bun run src/ui/fake-door.ts
 hg-dev's `~/.agent/ledger.db` untouched: each test file uses a temporary `AGENT_HOME`.
 - SQLite's `json_type()` (used by `/api/totals` to skip `{family}` rows) works in bun:sqlite on both machines:
   3.54.0 on the laptop, 3.53.4 on hg-dev.
+
+## Pass 2 (09:52–10:45 UTC): M2, M3, M4 and the pass-1 fixes
+
+All on the laptop (Bun 1.4.5) against `bun run src/ui/fake-door.ts` on ports 18094 and 18096, so :8090 stayed free
+for W7. Chromium through Playwright, headless. Everything the fake door shows is synthetic.
+
+### The pages in a browser
+
+- `/drill` at 1920 × 1080 and at 360 × 800: all 12 panels render. At 360 px the document is 360 px wide (no
+  horizontal scroll). No console error on `/drill` (`/favicon.svg` now exists).
+- **Found and fixed: every render restarted the slide-in animations.** `sync()` re-inserted every child with
+  `replaceChildren()`, and re-inserting an element restarts its CSS animation. One second after load, kept elements
+  were still at opacity 0.41–0.45 because the 1-second clock re-render restarted them. Now only new or re-ordered
+  children are inserted and text nodes are reused; a test counts the insertions.
+- Also found and fixed in the browser:
+  - the timings chart put ms and s on one scale;
+  - a rule-order bug kept the proof buttons at 6 columns;
+  - dark mode had white text on light green and red buttons;
+  - the strip listed the desk before the door in a replay;
+  - a demo started during boot could have its new token dropped;
+  - the scan page asked the door for `config.json` (a 404).
+- Flows tried by hand:
+  - start a demo: `#t=<demo token>` stays in the URL;
+  - reload: the session survives (Resolve and Ack shown, start form hidden);
+  - a forged `#t=`: "This link has expired or is not valid", then the public page;
+  - the scan page with `#c=`, PIN and the drill box: `/drill#t=<incident token>`, the family view (no start form, no
+    on-page phone actions, no Join; the running demo was preempted);
+  - the phone page: Arm took the wake lock, and the Aunt's page arrived and rang;
+  - the label page: 5 blind items with Yes, No and Skip, then sent;
+  - the verdict confirm page: `?v=yes`, then "Answer sent: yes";
+  - the ack confirm page: "Acknowledged";
+  - the info page;
+  - `site/replay.html` from a local static server: "Skip to the end" shows the resolved demo.
+- Headless gotchas:
+  - an idle headless page can hand a screenshot a stale frame (it showed "0 s" twelve seconds after a demo started
+    while the DOM said 20 s), so interact or evaluate first;
+  - going to the same URL with the same fragment is a same-document navigation that reloads nothing, so go through
+    `about:blank`.
+- Screenshots: `docs/facts/w4-screens/`.
+  - `drill-1080-live.png`, `drill-1080-resolved.png`, `drill-1080-full-resolved.png`, `drill-1080-dark.png`
+  - `drill-360-live.png`, `drill-family-view-360.png`
+  - one `panel-<testid>.png` per panel
+  - `phone-360.png`, `label-360.png`, `verdict-360.png`, `ack-360-after-tap.png`, `info-360.png`, `scan-360.png`
+  - `replay-1080-end.png`
+
+### W7's beat checker against the fake door
+
+Command: `bun run scripts/beats.ts --door http://localhost:18096 --setup B --runs 2`, against
+`fake-door.ts --auto off`.
+
+| Run | Required beats | Events valid | Responses valid |
+|---|---|---|---|
+| 1 | 12/12 | 97 | 9 |
+| 2 | 13/13, including "lessons superseded" | 113 | 10 |
+
+Exit code 0. Between the runs the checker waited out one `429 queue_full` (30 s) while run 1's demo was still
+resolving.
+
+### The synthetic replay on site/
+
+`bun run src/ui/fake-door.ts --record site/replays/synthetic.json` produced 122 events over 33.0 s of script time
+(speed 1, so the replay keeps the script's pace). Its label is "Demo 800620 (fake door, synthetic)". It passes
+`validateReplay` and replays to `resolved` with no refusals. `replay.html` plays `replays/latest.json` first, once
+someone records a real demo there.
+
+### hg-dev acceptance
+
+Commit af1d80e, synced with `git archive HEAD` to `~/dev-w4` (Bun 1.4.4): 220 pass, 0 fail, 2857 `expect()` calls,
+tsc exit 0, at 10:35 UTC. hg-dev's `~/.agent/ledger.db` was last modified at 10:32:50, before the run.
