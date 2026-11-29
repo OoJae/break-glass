@@ -68,7 +68,10 @@ grants. This file records what exists now, so builders don't re-derive it. Nothi
 | anthropic, pinecone, apify, ollama | `{"sprite_labels":["bg-desk"]}`; hg-dev carries the label, and `bgx-desk` must be created with `--label bg-desk` | **applied 06:35 UTC** (4 × PATCH 200). From hg-dev: all four 200, all four listed. From bg-door: all four **403 `{"error":"sprite is missing required labels: bg-desk"}`**, and `/v1/gateway/list` is `[]` |
 | typesafe (`mLm0kki4JyJweTpp8Cqk6g`) | `{"sprite_labels":["bg-desk"]}` | The user added it at about 16:00 UTC, with policy `{}`. **Applied 16:01 UTC** (`connectors --patch typesafe`, PATCH 200, read back). `GET /v1/models` through the gateway: hg-dev 200 in 0.63 s (lists `jev-latest`, `jev-preview`, …); bg-door **403 `{"error":"sprite is missing required labels: bg-desk"}`** |
 | box (when added) | `{"name_prefix":"bgx-glass-"}`: only glass Sprites | waits for the connector (afternoon) |
-| pushover (when added) | `{"name_prefix":"bg-door"}`: only the door | waits for the connector (afternoon) |
+| pushover (`kR9oWlX9ihTwizjPrxFqxw`) | `{"name_prefix":"bg-door"}`: only the door | **Created 16:13 UTC** with this policy, through `POST /v1/oauth/connections/api_key` from the laptop: an application "Break Glass" on the user's Pushover account, at the user's request. `GET /1/apps/limits.json` through the gateway: bg-door 200 (limit 10,000, remaining 10,000); hg-dev **403 `{"error":"sprite name must start with 'bg-door'"}`**. The connector forwards only `POST /1/messages.json`, `POST /1/users/validate.json`, `GET /1/apps/limits.json` and `GET /1/receipts/:receipt.json`: **no receipt cancellation** |
+
+- An API-key connector created with an empty or missing policy **denies every Sprite** until a policy is set
+  (`ApiKeyConnectionRequest.access_policy` in OpenAPI 0.1.70). TypeSafe's `{}` from 16:00 to 16:01 was deny-all.
 
 - `sprite_labels` means the caller must carry **all** listed labels (AccessPolicy in OpenAPI 0.1.70).
 - Labels are set with `sprite create --label` or `sprite config update --label <l> -s <name>`; `--clear-labels` replaces them.
