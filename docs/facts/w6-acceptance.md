@@ -5,8 +5,8 @@ Measured by running W6's acceptance commands on hg-dev (Linux, Bun 1.4.4) in `~/
 - Pass 2 (between 10:13:43 and 10:15:20 UTC, the times of the two commits around it): `git archive HEAD`, so only committed files reach hg-dev. Other workstreams had uncommitted
   edits in the working tree at the time; this way they could not fail W6's run, and none of them was tested as W6's.
   The tree on hg-dev had no `.git`.
-- Fix round (11:00:25–11:01:20 UTC): `git archive HEAD` again, at `7e7dbb2`, which holds every W6 fix commit up to
-  `ff522dd` plus one later W5 commit.
+- Fix round (11:00:25–11:02:35 UTC): `git archive HEAD` again, at `7e7dbb2` (every W6 fix commit up to `ff522dd`, plus
+  one later W5 commit) and then at `3548fba`.
 
 | When, at commit | Command | Result |
 |---|---|---|
@@ -23,6 +23,7 @@ Measured by running W6's acceptance commands on hg-dev (Linux, Bun 1.4.4) in `~/
 | 11:01:08, `7e7dbb2` | `bun run src/demo/seed.ts check` | exit 0. Both seeds byte-identical, the same sizes and hashes as at 08:11 |
 | 11:01:08, `7e7dbb2` | `bun run src/demo/decks.ts check` | exit 0. deck-01 unchanged (44,235 bytes, `ea993658be0063b5…`); deck-02 25,182 (`e7b86a0bbfece0e5…`), deck-03 25,448 (`515b6a952ca35652…`), labels-synthetic 12,359 (`81d6a42dd064843f…`), rebuilt so every calibration item leaves its step's need open |
 | 11:01:08, `7e7dbb2` | `bun run src/demo/seed.ts check-family demo/family.demo.json --box gateway`, then `--box fake` | exit 1 ("3 problem(s)": Ben, Ada and Mom carry the fake Box's u-* ids), then exit 0 |
+| 11:02:30–11:02:35, `3548fba` (final; a doc and refactor commit since `7e7dbb2`) | the test and tsc command, then `seed.ts check` and `decks.ts check` | exit 0 each. 229 pass, 0 fail, 2754 `expect()` calls, 1.90 s; both seeds and all decks byte-identical. `~/dev-w6` deleted afterwards |
 
 Calibration decks before and after the fix round (laptop, Bun 1.4.5): items whose step code decides `not_needed` under
 the §3.3 rule written out in `test/demo.decks.test.ts`. Before: deck-02 pet_care 7 of 20 and overnight_bag 10 of 20,
