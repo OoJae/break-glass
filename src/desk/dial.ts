@@ -11,7 +11,8 @@
  *  - lessons: a kept lesson's fix is applied before deciding and cited in lesson_ids when it changed the record. The
  *    door's lessons (src/door/lessons.ts) are about roles that did not answer: its ack lessons (step page_on_call:
  *    no_ack, escalated, page_failed) and unanswered ASKs (ask_timeout). A role that did not answer gets a backup on
- *    the pages the desk sends it (applyLessons); a demote_step lesson keeps a graduated step asking.
+ *    the pages the desk sends it (applyLessons), drawn from tonight's on-call order (backupFor); a demote_step lesson
+ *    keeps a graduated step asking.
  */
 import {
   DIAL,
@@ -286,25 +287,28 @@ function applyLessons(step: StepId, action: Action, input: DialInput): Action {
 }
 
 /**
- * Who backs up `role`: for on_call[0], the next person on call; for anyone else, a relative who is not on call first.
- * Either way, someone not already paged, never on_call[0] or the role itself, preferring roles able to do the step and
- * roles with no lesson of their own about not answering. null when nobody is left.
+ * Who backs up `role`. Never on_call[0], the role itself or someone already paged; null when nobody qualifies (then
+ * nothing is added and nothing is cited).
+ *  - notify_relative (its recipients are relatives to inform): any family role. Relatives not on call tonight come
+ *    first (a lesson about not answering breaks the tie among them, then the config order), then tonight's on-call
+ *    roles in on-call order.
+ *  - every other step: only tonight's on-call roles (needs.on_call), in on-call order, so for on_call[0] that is
+ *    on_call[1], then on_call[2]. A notify-only relative is never paged for an on-call task (D27). A T2 step adds
+ *    only a role whose `can` covers it.
  */
 function backupFor(role: RoleId, step: StepId, to: readonly RoleId[], input: DialInput): RoleId | null {
-  const first = input.needs.on_call[0]!;
+  const onCall = input.needs.on_call;
+  const free = (r: RoleId) => r !== onCall[0] && r !== role && !to.includes(r);
+  if (step === "notify_relative") {
+    const silent = new Set(input.lessons.filter((l) => l.role !== null && UNANSWERED.has(l.issue)).map((l) => l.role));
+    const rank = (r: RoleId, i: number): number[] => (onCall.includes(r) ? [1, onCall.indexOf(r), 0, i] : [0, 0, silent.has(r) ? 1 : 0, i]);
+    const pool = input.config.roles.map((r, i) => ({ role: r.role, rank: rank(r.role, i) })).filter((r) => free(r.role));
+    pool.sort((a, b) => compareRanks(a.rank, b.rank));
+    return pool[0]?.role ?? null;
+  }
   const ability = ABILITY_FOR[step];
-  const silent = new Set(input.lessons.filter((l) => l.role !== null && UNANSWERED.has(l.issue)).map((l) => l.role));
-  const order = (r: RoleId) => (role === first ? onCallRank(r, input.needs.on_call) : input.config.roles.find((x) => x.role === r)?.on_call ? 1 : 0);
-  const rank = (r: DeskConfig["roles"][number]) => [ability && !r.can.includes(ability) ? 1 : 0, silent.has(r.role) ? 1 : 0, order(r.role)];
-  const pool = input.config.roles.filter((r) => r.role !== first && r.role !== role && !to.includes(r.role));
-  pool.sort((a, b) => compareRanks(rank(a), rank(b)));
-  return pool[0]?.role ?? null;
-}
-
-/** A role's place in tonight's on-call order; roles not on call come after everyone who is. */
-function onCallRank(role: RoleId, onCall: readonly RoleId[]): number {
-  const i = onCall.indexOf(role);
-  return i < 0 ? onCall.length : i;
+  const able = (r: RoleId) => !ability || (input.config.roles.find((x) => x.role === r)?.can.includes(ability) ?? false);
+  return onCall.find((r) => free(r) && able(r)) ?? null;
 }
 
 function compareRanks(a: readonly number[], b: readonly number[]): number {

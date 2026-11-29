@@ -32,6 +32,7 @@ import {
 import { AT, DEMO_CONFIG, NEEDS, SESSION } from "./fixtures/desk/samples.ts";
 
 const JUDGMENT = { state_hash: "a".repeat(64), spec_hash: "b".repeat(64), model: "jev-1.14.0" };
+const T2_ABILITY: Partial<Record<StepId, (typeof ABILITIES)[number]>> = { pet_care: "pets", school_pickup: "school", overnight_bag: "overnight_bag" };
 const GRAD: DialStep = { step: "notify_relative", n: 70, k: 68, drill_n: 3, drill_k: 3, graduated_at: AT };
 
 function input(over: Partial<DialInput> = {}): DialInput {
@@ -274,15 +275,74 @@ describe("lessons change decisions and are cited", () => {
     const l = (step: StepId, role: RoleId, issue: Lesson["issue"], fix: Lesson["fix"], strength = 0.6): Lesson => ({ id: lessonId({ step, role, issue }), step, role, issue, fix, strength });
     const pharmacy = (lessons: Lesson[]) => decideStep("pharmacy_lookup", input({ decision_id: "d-1207-002", p: null, judgment: null, lessons }));
     expect(pharmacy([l("page_on_call", "child_b", "slow_ack", "page_earlier"), l("pharmacy_lookup", "child_b", "ask_declined", "none")])).toMatchObject({ decision: "auto", to: ["child_b"], lesson_ids: [] });
-    // #1 did not answer and neither did child_a: #1's backup is the next person on call who did, spouse.
+    // #1 did not answer: #1's backup is the next person on call (child_a), in the family's order, even though child_a
+    // has a lesson of her own; the lesson about child_a backs up pages sent to child_a.
     const backed = pharmacy([l("page_on_call", "child_b", "no_ack", "page_next_first", 0.8), l("page_on_call", "child_a", "page_failed", "add_backup")]);
-    expect(backed).toMatchObject({ decision: "auto", to: ["child_b", "spouse"], lesson_ids: ["lesson:page_on_call:child_b:no_ack"] });
+    expect(backed).toMatchObject({ decision: "auto", to: ["child_b", "child_a"], lesson_ids: ["lesson:page_on_call:child_b:no_ack"] });
     expect(decisionIssues(backed, { allowAuto: ["pharmacy_lookup"], link: "off" })).toEqual([]);
+    // Tonight's order decides: with spouse moved up to #2, she backs up #1.
+    const reordered = decideStep("pharmacy_lookup", input({ decision_id: "d-1207-002", p: null, judgment: null, needs: { ...NEEDS, on_call: ["child_b", "spouse", "child_a"] }, lessons: [l("page_on_call", "child_b", "no_ack", "page_next_first", 0.8)] }));
+    expect(reordered.to).toEqual(["child_b", "spouse"]);
     // A T2 helper's backup can do the step: child_a carries the bag; spouse can too, the aunt cannot.
     const bag = decideStep("overnight_bag", input({ decision_id: "d-1207-006", p: 0.5, lessons: [l("page_on_call", "child_a", "no_ack", "add_backup")] }));
     expect([bag.decision, bag.on_yes?.to, bag.lesson_ids]).toEqual(["ask", ["child_a", "spouse"], ["lesson:page_on_call:child_a:no_ack"]]);
     // A lesson about someone the step does not page changes nothing.
     expect(pharmacy([l("page_on_call", "spouse", "no_ack", "add_backup")])).toMatchObject({ to: ["child_b"], lesson_ids: [] });
+  });
+
+  // V3R-01: the 8 lessons bg-lessons/demo held on hg-dev at 13:11 UTC (the runbook's script recreates them every take).
+  const L = (step: StepId, role: RoleId, issue: Lesson["issue"], fix: Lesson["fix"]): Lesson => ({ id: lessonId({ step, role, issue }), step, role, issue, fix, strength: 1 });
+  const LIVE_DEMO_LESSONS: Lesson[] = [
+    L("tell_employer", "child_a", "ask_timeout", "ask_earlier"),
+    L("tell_employer", "child_b", "ask_timeout", "ask_earlier"),
+    L("pet_care", "child_b", "ask_timeout", "ask_earlier"),
+    L("parking_info", "child_b", "ask_timeout", "ask_earlier"),
+    L("parking_info", "child_a", "ask_timeout", "ask_earlier"),
+    L("overnight_bag", "child_b", "ask_timeout", "ask_earlier"),
+    L("page_on_call", "child_a", "no_ack", "page_next_first"),
+    L("page_on_call", "spouse", "no_ack", "page_next_first"),
+  ];
+
+  test("the notify-only aunt is never a backup for an on-call task, even when every on-call role has a lesson", () => {
+    const d = (step: StepId, p: number | null, lessons: Lesson[]) => decideStep(step, input({ decision_id: decisionIdOf("1207", step), p, judgment: p === null ? null : JUDGMENT, lessons }));
+    // The rows the live run produced with the aunt as backup (parking, pet care, tell_employer), now:
+    expect(d("parking_info", null, LIVE_DEMO_LESSONS).on_yes!.to).toEqual(["child_b", "child_a"]);
+    expect(d("tell_employer", null, LIVE_DEMO_LESSONS).on_yes!.to).toEqual(["child_b", "child_a"]);
+    // pet_care's helper is child_a; nobody else on call can do pets (child_b is #1, spouse cannot): no backup, no citation.
+    expect(d("pet_care", 0.55, LIVE_DEMO_LESSONS)).toMatchObject({ on_yes: { to: ["child_a"] }, lesson_ids: [] });
+    expect(d("overnight_bag", 0.5, LIVE_DEMO_LESSONS).on_yes!.to).toEqual(["child_a", "spouse"]);
+    // Every on-call role did not answer last time: the AUTO plan-fact page at T+0 still goes only to people on call.
+    const all = (["child_b", "child_a", "spouse"] as const).map((r) => L("page_on_call", r, "no_ack", "page_next_first"));
+    const pharmacy = d("pharmacy_lookup", null, all);
+    expect(pharmacy).toMatchObject({ decision: "auto", reason: "plan_fact", to: ["child_b", "child_a"] });
+    // With nobody on call left to add, nothing is added and nothing is cited.
+    const alone = decideStep("tell_employer", input({ decision_id: "d-1207-007", p: null, judgment: null, needs: { ...NEEDS, on_call: ["child_b"] }, lessons: all }));
+    expect([alone.on_yes!.to, alone.lesson_ids]).toEqual([["child_b"], []]);
+    // notify_relative may still back the aunt up with someone on call.
+    expect(d("notify_relative", 0.5, [L("notify_relative", "aunt", "no_ack", "add_backup"), ...all]).on_yes!.to).toEqual(["aunt", "child_a"]);
+  });
+
+  test("property: a lesson-added backup is on call tonight (any role for notify_relative), and able for a T2 step", () => {
+    const r = prng(3011);
+    const bad: string[] = [];
+    for (let i = 0; i < 5_000 && bad.length < 5; i++) {
+      const c = randomCase(r);
+      // Only paging lessons are added, so the decision itself cannot change: only its recipients can.
+      const lessons = [...c.input.lessons, ...c.input.config.roles.filter(() => r() < 0.6).map((x) => L("page_on_call", x.role, "no_ack", "page_next_first"))];
+      const plain = decideStep(c.step, c.input);
+      const backed = decideStep(c.step, { ...c.input, lessons });
+      expect([backed.decision, backed.reason]).toEqual([plain.decision, plain.reason]);
+      const added = [...backed.to, ...(backed.on_yes?.to ?? [])].filter((x) => ![...plain.to, ...(plain.on_yes?.to ?? [])].includes(x));
+      const ability = T2_ABILITY[c.step];
+      for (const x of added) {
+        const role = c.input.config.roles.find((y) => y.role === x);
+        if (c.step !== "notify_relative" && !c.input.needs.on_call.includes(x)) bad.push(`${c.step}: added ${x}, not on call tonight (${c.input.needs.on_call.join(",")})`);
+        if (ability && !role?.can.includes(ability)) bad.push(`${c.step}: added ${x}, who cannot ${ability}`);
+        if (x === c.input.needs.on_call[0]) bad.push(`${c.step}: added on_call[0] ${x}`);
+      }
+      if (added.length && backed.lesson_ids.length === 0) bad.push(`${c.step}: added ${added.join(",")} but cited nothing`);
+    }
+    expect(bad).toEqual([]);
   });
 });
 
