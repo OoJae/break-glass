@@ -27,7 +27,8 @@ consent first (BUILD_SPEC §11 Q5). Otherwise the video uses the Demo Family onl
 2. **Door settings for filming.** `BG_DEMO_MAX_AGE_S=1800`, so a demo glass is not reaped mid-take.
 3. **Rehearse.** On Setup A: `bun run scripts/beats.ts --door https://bg-door-b642d.sprites.app --setup A`. On Setup B:
    `bun run scripts/beats.ts --door http://<laptop LAN ip>:8080 --setup B`. The checker plays every part. Film only after
-   it prints `PASS`. A beat it reports as `BLOCKED` waits on a contract change, not on you.
+   it prints `PASS`. A beat it reports as `BLOCKED` waits on a contract change, not on you. Add `--runs 2` to check
+   that lessons are superseded on a second run; the door allows one demo per IP per 5 minutes, so the second run waits.
 4. **Connectors.** Note which are live: Box, Pushover, TypeSafe. A connector that is not live by 16:00 UTC is mocked, and its
    shots are labeled "simulated" (`shots.md`, Setup differences).
 5. **Phones.** Charged, sound on, Do Not Disturb off, screen lock long. On-page and joined phones: tap "arm" and keep the

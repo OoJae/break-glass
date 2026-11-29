@@ -809,10 +809,24 @@ function newContext(args: BeatArgs, run: number, backends: Backends | null): Run
   };
 }
 
+/**
+ * POST /api/demo, waiting out a 429 (one demo per IP per 5 min, §3.7) when its retry_after_s fits the deadline.
+ * ctx.t0 is the moment of the request that started the demo.
+ */
+async function startDemo(api: DoorApi, args: BeatArgs, ctx: RunContext, wait: (ms: number) => number): Promise<Reply<DemoResponse>> {
+  for (;;) {
+    ctx.t0 = Date.now();
+    const r = await api.demo(args.demoPin);
+    const retryMs = r.status === 429 ? ((r.body as ApiError | null)?.retry_after_s ?? -1) * 1000 : -1;
+    if (retryMs < 0 || wait(retryMs) < retryMs) return r;
+    console.error(`POST /api/demo → 429: retrying in ${retryMs / 1000} s`);
+    await Bun.sleep(retryMs);
+  }
+}
+
 /** Demo mode: start a demo and play every part, in film order. Returns the run's context. */
 export async function driveDemo(api: DoorApi, rec: Recorder, args: BeatArgs, ctx: RunContext, wait: (ms: number) => number): Promise<RunContext> {
-  ctx.t0 = Date.now();
-  const started = await api.demo(args.demoPin);
+  const started = await startDemo(api, args, ctx, wait);
   if (!started.ok) return { ...ctx, startError: `POST /api/demo → ${failure(started)}` };
   const { incident_id: id, token, queue_position } = started.body as DemoResponse;
   ctx.incidentId = id;

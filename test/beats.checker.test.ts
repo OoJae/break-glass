@@ -70,6 +70,8 @@ interface FakeOpts {
   refuseEdit?: boolean;
   /** Page #3 only after the glass is born (an I-14 violation). */
   lateThirdPage?: boolean;
+  /** Answer the first POST /api/demo with 429 rate_limited and this retry_after_s. */
+  rateLimitS?: number;
 }
 
 function fakeDoor(opts: FakeOpts = {}) {
@@ -99,6 +101,7 @@ function fakeDoor(opts: FakeOpts = {}) {
   let n = 0;
   let p = 0;
   let bornAt: string | null = null;
+  let limited = false;
   const later = (ms: number, f: () => void) => setTimeout(f, ms);
 
   const send = (ev: UiEvent) => {
@@ -263,6 +266,10 @@ function fakeDoor(opts: FakeOpts = {}) {
         return new Response(stream, { headers: { "content-type": "text/event-stream" } });
       }
       if (path === "/api/demo") {
+        if (opts.rateLimitS !== undefined && !limited) {
+          limited = true;
+          return json({ error: "rate_limited", retry_after_s: opts.rateLimitS }, 429);
+        }
         later(5, open);
         return json({ incident_id: ID, token: tokenFor("demo"), queue_position: 0 });
       }
@@ -505,6 +512,13 @@ describe("against a fake door", () => {
     expect(r.pages_first).toMatchObject({ status: "fail", detail: "paged after the birth: spouse" });
     expect(r.rering).toMatchObject({ status: "fail", detail: "no re-ring or escalation seen" });
     expect(r.contract).toMatchObject({ status: "fail", detail: expect.stringContaining('event "banner"') });
+  });
+
+  test("a 429 on POST /api/demo is waited out when its retry_after_s fits, and refused when it does not", async () => {
+    const ok = await checkOnce(argsFor(start({ rateLimitS: 1 }).url), 1, { capMs: 3000 });
+    expect(byId(ok.results).er_sheet.status).toBe("pass");
+    const late = await checkOnce(argsFor(start({ rateLimitS: 120 }).url, ["--timeout-s", "30"]), 1, { capMs: 3000 });
+    expect(byId(late.results).er_sheet).toMatchObject({ status: "fail", detail: "no incident: POST /api/demo → 429 rate_limited" });
   });
 
   test("a refused request is named in the beat it drives, and a valid error body is not a contract issue", async () => {
