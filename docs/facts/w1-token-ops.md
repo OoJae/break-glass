@@ -1,13 +1,13 @@
 # W1 M0.5: the door's token from bg-door, push throughput, stalls, api.sock, and /dev/shm
 
-Measured 2026-11-29, 07:51–08:02 UTC. Nothing here is synthetic.
+Measured 2026-11-29, 07:51–08:09 UTC. Nothing here is synthetic.
 
 - **Door-side runs** (`scripts/w1-door-probe.ts`, bundled with `bun build --target=bun`):
   - Uploaded with `sprite api` fs/write to `/home/sprite/bg-door/spike/` and run with `sprite exec -s bg-door -- bun run …`.
   - Every call went through `createFleet(tokenTransport(), "door")`, so the guards applied.
   - The transport was wrapped only to log each attempt.
   - Two test glasses were created with the door's token: `bgx-glass-d-910001` (the full probe) and `bgx-glass-d-910002` (`--mode shm`).
-- **Laptop spikes:** three more test glasses (`bgx-glass-d-910003…910005`), created through `sprite api` (the cli transport). They do not count against the door token. Arbitrary commands ran on them with `sprite exec`, as builder spikes on test glasses.
+- **Laptop spikes:** four more test glasses (`bgx-glass-d-910003…910006`), created through `sprite api` (the cli transport). They do not count against the door token. Arbitrary commands ran on them with `sprite exec`, as builder spikes on test glasses.
 - **Cleanup:** every glass was deleted, its 404 was confirmed door-side, and the laptop read 404 too. `sprite list` ended with `bg-door` and `hg-dev`.
 - **Slot A** was held for each run and released within 4 minutes. The door token's creation count went up by 2.
 
@@ -24,9 +24,12 @@ Measured 2026-11-29, 07:51–08:02 UTC. Nothing here is synthetic.
 4. **The token file** is `sprite:sprite`, mode 0400, 113 B. bg-door's exec sessions run as `sprite` (uid 1001, NoNewPrivs 1), so `tokenTransport()` can read it, and a hardened door service running as `sprite` will be able to as well.
 5. **A hardened service can use `/.sprite/api.sock`** (keep-awake works): Tasks GET 200, POST 201, PUT 200, DELETE 204, and Bun `fetch({unix})` 200.
 6. **The first privileges POST restarts a fresh glass and wipes `/dev/shm`**, even with no service running. The POST returns in 0.2 s; the wipe followed 0.7–1.5 s later in one run and more than 5 s later in another.
-7. **After that restart, files written with fs/write into `/dev/shm` were never seen by a hardened service started afterwards, and the service's `/dev/shm` files were never seen by fs/read (2 of 2 runs).** Disk (`/home/sprite/bg`) was shared both ways.
-   - So, with the §6 birth order, `incident.json` and every `in/`/`out/` file can miss the glass service.
-   - Not yet tested: whether a glass that never gets the privileges policy, or a longer wait after it, keeps fs/write and the service on one `/dev/shm`. That spike is next, as soon as slot A is free.
+7. **For tens of seconds after that restart, fs/write and a newly started hardened service do not see the same `/dev/shm`.**
+   - In 2 of 2 door-side runs, a file written about 5 s after the POST was invisible to a service started about 10 s after it, and the service's `/dev/shm` file never became visible to fs/read in 20 s. Disk (`/home/sprite/bg`) was shared both ways.
+   - About 40 s after the POST, the round trip worked again (spike 4).
+   - **With no privileges policy at all, fs/write and a hardened service share `/dev/shm` both ways** (spike 4, about 5 s including the service start).
+   - So the §6 birth order (privileges in parallel with egress, then fs/write of `incident.json` into `/dev/shm`, then the service) loses the airlock. Setting privileges and waiting about 40 s would blow the 15 s ER-sheet budget.
+   - **The measured fix:** never set the privileges policy on a glass. It constrains exec sessions only, and the guard already limits exec to fixed commands. The glass service is hardened by `setpriv` (I-24), which is what actually holds (`NoNewPrivs 1`, `CapEff 0`, sudo refused, §6).
 
 ## 1. Every Fleet op with the restricted token (`bgx-glass-d-910001`, from bg-door)
 
@@ -113,15 +116,22 @@ Not tried with this token: restore (glasses never restore, and the door has no d
 | 910002 (door) | hardened service: `/home/sprite/bg/svc/report.txt` | fs/read | yes |
 | 910005 (laptop) | hardened service: `/dev/shm/svc-marker.txt`, `/.sprite/tmp/svc-marker.txt` | exec `ls` | yes, both |
 | hg-dev, 06:45 (BUILD_SPEC §10) | fs/write | exec `cat` | yes |
+| 910006 (laptop), **no privileges policy** | fs/write `/dev/shm/bg/in/a.txt` | hardened service `cat` | **yes** |
+| 910006 (laptop), **no privileges policy** | hardened service `/dev/shm/bg/out/a.txt` | fs/read | **yes** |
+| 910006 (laptop), privileges POST, then about 40 s | fs/write `in/b.txt` ↔ a new hardened service `out/b.txt` | both ways | **yes** |
 
 - **Mounts in both views:** `/dev/shm` is tmpfs dev 0:59 (64 MiB), `/run` 0:61, `/mnt` 0:62, and `/.sprite/tmp` is tmpfs 0:54 with `master:10` propagation.
 - **What a hardened service cannot write:** `/run` and `/mnt` (permission denied). It can write `/dev/shm` and `/.sprite/tmp`.
 - **The in-Sprite API socket has no fs routes:** `/v1/fs/list` and `/v1/sprites/<name>/fs/list` return `404 page not found`.
 - **A process started from an exec session survives the session:** `setsid nohup sleep 900 &` was still running 3 s later with PPID 1.
+- **Spike 4 (910006) after the privileges POST:**
+  - `in/a.txt` was gone 654 ms after the POST and stayed gone.
+  - `out/a.txt` (the service's) was there afterwards. Services come back after such a restart (spike-fleet §2), so it was most likely re-written by the restarted service.
+- **The earlier reading in this file, that services have a `/dev/shm` of their own, was wrong.** The split is a window after the privileges restart, not a property of services. Matching device numbers (0:59) in both views fit this.
 - **What this means for §6 (birth order):**
-  - Step 4.3 (privileges, in parallel with egress) followed by step 4.4 (fs/write of `incident.json`, events and the seed into `/dev/shm`) can lose those files to the wipe.
-  - Even after the wipe, the service did not see what fs/write put in `/dev/shm`.
-  - Disk paths are shared, so the shelf push (disk) is unaffected.
+  - Step 4.3 (privileges, in parallel with egress) followed by step 4.4 (fs/write of `incident.json`, events and the seed into `/dev/shm`) loses those files: first to the wipe, then to the window.
+  - Disk paths are shared throughout, so the shelf push (disk) is unaffected.
+  - W1's `birth.ts` therefore never sets the privileges policy on a glass (decision D-W1-1 in the W1 report).
 
 ## 5. Token file and the door's user
 
@@ -151,11 +161,10 @@ From `hardenedService("bash", …)` on `bgx-glass-d-910002` (`uid=1001`, `NoNewP
 
 ## Problems found (for their owners)
 
-- **The `/dev/shm` airlock (architect, W2, W1 birth):** see §4. Candidate fixes, to be measured first:
-  1. never set the privileges policy on glasses (it constrains exec sessions only, and the guard already limits exec to fixed commands), so nothing restarts;
-  2. set it first and wait out the restart before any write;
-  3. put `in/`, `out/` and `incident.json` on disk, at the cost of I-16;
-  4. use `/.sprite/tmp`.
+- **The privileges policy breaks the `/dev/shm` airlock (architect: I-25 and §6; W2; W5 for bgx-desk):** see §4.
+  - Measured fix: never set the privileges policy on a glass, and keep `setpriv` hardening on every service (I-24).
+  - For bgx-desk (W5 `init --prod`): set privileges before anything else, then wait about 60 s (40 s measured) before writing desk files or PUTting `bg-desk`. Or skip the policy there too.
+  - bg-door's policy was set at 06:23, before anything existed, so it has long settled.
 - **`FIXED_COMMANDS.gateway_list` (architect; W5 `runProof`):** it greps every `"provider"` in `/v1/gateway/list`, and that body also lists the `available` catalogue. On a glass it prints about 30 names (agentmail, anthropic, apify, assemblyai, blotato, box, …), so the `gateway_list` proof can never show "only box". It needs to read only `connections`.
 - **Shelf concurrency (W5 shelf manifest and push, W1 `shelf.ts`):** use 8 parallel chunk writes (§2).
 
