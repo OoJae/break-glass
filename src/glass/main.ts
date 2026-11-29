@@ -44,7 +44,7 @@ import { parseIncident, readIncident } from "./inbox.ts";
 import { createGlassOutbox, type GlassOutbox } from "./outbox.ts";
 import { proofBoxDelete } from "./proof.ts";
 import { compileNeeds, compilePlan, compileRoster } from "./plan.ts";
-import { selfCheck, systemResolver, type Resolver } from "./selfcheck.ts";
+import { awaitEgressLock, REGISTRY_LOCK_WAIT_MS, REGISTRY_RECHECK_MS, selfCheck, systemResolver, type Resolver } from "./selfcheck.ts";
 
 export { renderErSheet, type ErSheetInput } from "./ersheet.ts";
 export type { UnverifiedDiff } from "./unverified.ts";
@@ -162,7 +162,11 @@ export async function startGlass(opts: GlassOptions = {}): Promise<GlassHandle> 
     expiry = startExpiry({ deadlineMs: expiryDeadlineMs(incident), now, tickMs: Math.min(pollMs, EXPIRY_TICK_MAX_MS), onExpire: () => void expire() });
 
     state.phase = "self_check";
-    const gate = await selfCheck(opts.resolves ?? systemResolver());
+    const resolves = opts.resolves ?? systemResolver();
+    const gate =
+      incident.shelf.backend === "registry-phase"
+        ? await awaitEgressLock(resolves, { waitMs: REGISTRY_LOCK_WAIT_MS, intervalMs: REGISTRY_RECHECK_MS, stopped: () => abort.signal.aborted })
+        : await selfCheck(resolves);
     state.timings.self_check = sinceStart();
     if (abort.signal.aborted) return;
     state.egressOk = gate.ok;

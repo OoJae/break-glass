@@ -11,6 +11,7 @@ import { Ledger } from "../src/core/ledger.ts";
 import { binderFromSeed } from "../src/glass/boxmount.ts";
 import { erSheetInputFrom, renderErSheet } from "../src/glass/ersheet.ts";
 import { providerBytesOut, startGlass, type GlassHandle } from "../src/glass/main.ts";
+import { awaitEgressLock } from "../src/glass/selfcheck.ts";
 import { parseEnvelope, PATHS, type AnyEnvelope, type FakeBoxSeed, type GlassStatus, type IncidentFile } from "../src/shared/contracts.ts";
 import { loadIncident, loadSeed, withVersion } from "./fixtures/glass/fixtures.ts";
 import { memoryBox, type MemoryBox } from "./fixtures/glass/memory-box.ts";
@@ -124,6 +125,28 @@ describe("I-3: the binder gate", () => {
     await r.glass.done;
     expect(statuses(r.shm)[0]).toMatchObject({ phase: "failed", error: "egress_unlocked" });
     expect(r.box.calls).toEqual([]);
+  });
+});
+
+describe("I-3 in registry-phase (demo only): the gate waits for the door's lock", () => {
+  test("the binder stays unread while the names resolve, and is read once the lock lands", async () => {
+    let locked = false;
+    const r = await rig({ incident: { ...loadIncident(), shelf: { ...loadIncident().shelf, backend: "registry-phase" } }, resolves: async () => !locked });
+    await Bun.sleep(1_500);
+    expect(r.box.calls).toEqual([]);
+    expect(outbox(r.shm)).toEqual([]);
+    expect(r.glass.phase).toBe("self_check");
+    locked = true;
+    await until(() => statuses(r.shm).length);
+    expect(statuses(r.shm)[0]).toMatchObject({ phase: "er_sheet", egress_ok: true });
+    expect(statuses(r.shm)[0]!.timings_ms.self_check!).toBeGreaterThanOrEqual(1_000);
+  });
+
+  test("awaitEgressLock gives up after waitMs and reports what still resolves", async () => {
+    const t0 = performance.now();
+    const r = await awaitEgressLock(async (h) => h === "example.com", { waitMs: 120, intervalMs: 40, stopped: () => false });
+    expect(r).toMatchObject({ ok: false, resolved: ["example.com"] });
+    expect(performance.now() - t0).toBeLessThan(400);
   });
 });
 
