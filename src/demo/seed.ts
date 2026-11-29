@@ -5,6 +5,8 @@
  *
  *   bun run src/demo/seed.ts build   rewrite every committed seed
  *   bun run src/demo/seed.ts check   rebuild them in memory; exit 0 only if each is byte-identical (no git needed)
+ *   bun run src/demo/seed.ts check-real <dir> [--family <family.json>]
+ *                                     check a real family's binder folder before upload (realcheck.ts)
  *
  * seedBox() puts a seed's agent-owned files into a real Box through any BoxPort. Every write through a Box connection is
  * authored by the agent account, so human files (README, plan.md, medical/*) are never written here: people make them
@@ -17,6 +19,7 @@ import { validate, type JsonSchema } from "../core/schema.ts";
 import { BINDER_ROOTS, FAKE_EDIT_IDS, S, V, agentMayWrite, type BinderRoot, type BoxPort, type FakeBoxSeed, type FakeEditId } from "../shared/contracts.ts";
 import { fakeSeedIssues } from "./fakebox.ts";
 import { buildOrCheck } from "./generated.ts";
+import { checkRealCli } from "./realcheck.ts";
 
 export const DEMO_DIR = resolve(import.meta.dir, "../../demo");
 /** Every committed seed and the history it is built from, relative to demo/. */
@@ -196,6 +199,7 @@ function filesUnder(dir: string): string[] {
 }
 
 if (import.meta.main) {
-  const usage = "usage: bun run src/demo/seed.ts build | check";
-  process.exit(buildOrCheck(process.argv[2], usage, () => SEEDS.map((s) => ({ file: join(DEMO_DIR, s.seed), text: seedJson(buildSeed(s.history)) }))));
+  const [cmd, ...args] = process.argv.slice(2);
+  const usage = "usage: bun run src/demo/seed.ts build | check | check-real <dir> [--family <family.json>]";
+  process.exit(cmd === "check-real" ? checkRealCli(args) : buildOrCheck(cmd, usage, () => SEEDS.map((s) => ({ file: join(DEMO_DIR, s.seed), text: seedJson(buildSeed(s.history)) }))));
 }

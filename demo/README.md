@@ -18,6 +18,7 @@ use 555-01xx. Medicare-style IDs start with `0`, which no real one does.
 | `decks/labels-synthetic.json` | Synthetic labels for tests only (yes with probability p; deck-01 at 68 of 70) |
 | `scenarios/*.json` | Demo Family nights as `NeedsBody`, exactly what the glass compiles from `plan.md` at that version |
 | `box-human-script.md` | The 20-minute script that makes the human versions in real Box, from people's own accounts |
+| `real-family-template/` | A kit for a real family's binder: `SETUP.md` (the steps in Box), `plan.md` with the structured sections, `medical/person.md`, and a record with its verified source copy. Copy it out of the repo before filling it in |
 
 Rebuild or check the generated files (a check needs no git, so it runs on hg-dev):
 
@@ -25,6 +26,13 @@ Rebuild or check the generated files (a check needs no git, so it runs on hg-dev
 bun run src/demo/seed.ts build
 bun run src/demo/seed.ts check   # exit 0 only if every rebuild is byte-identical to the committed file
 bun run src/demo/decks.ts build | check
+```
+
+Check a real family's binder folder before anyone uploads it (plain-words problems and notes; exit 0 only with no
+problems). It reads only the local folder, never Box:
+
+```
+bun run src/demo/seed.ts check-real ~/family-binder --family <path to family.json>
 ```
 
 JSON has no comments. Files whose shape is a contract (`family.demo.json`, the seeds, the decks, the scenarios) stay
