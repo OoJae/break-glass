@@ -43,11 +43,15 @@ export interface DeployOptions {
   log: (line: string) => void;
   /** How long the service must keep its pid after the restart (serviceStatus is read before and after). */
   settleMs?: number;
+  /** Bun.sleep; tests pass a clock that does not wait. */
+  sleep?: (ms: number) => Promise<void>;
 }
 
 /** The cli transport spawns at most 4 `sprite api` processes at once (§4.1). */
 const PARALLEL = 4;
 export const SERVICE_SETTLE_MS = 3_000;
+export const SERVICE_START_MS = 10_000;
+const START_POLL_MS = 1_000;
 
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 const statusOf = (e: unknown) => (e as { status?: unknown } | null)?.status;
@@ -80,11 +84,12 @@ async function replace(fleet: Fleet, sprite: string, from: string, to: string): 
   await fleet.rename(sprite, from, to);
 }
 
+/** Stop it; a service that is not defined (404) or not running (409, MEASURED on bg-door 10:31 UTC) is already stopped. */
 async function stopService(fleet: Fleet, t: AppTarget): Promise<void> {
   try {
     await fleet.stopService(t.sprite, t.service);
   } catch (e) {
-    if (statusOf(e) !== 404) throw e;
+    if (statusOf(e) !== 404 && statusOf(e) !== 409) throw e;
   }
 }
 
@@ -109,11 +114,19 @@ async function readBack(fleet: Fleet, t: AppTarget, want: Expected): Promise<Che
   return { ok: true, detail: `bundle sha256 ${short(want.bundle)} and ${t.files.length} files read back` };
 }
 
-/** Running and hardened, twice, `settleMs` apart, with the same pid (a crash loop changes it). null: the Fleet cannot tell. */
-export async function serviceSteady(fleet: Fleet, t: AppTarget, settleMs: number): Promise<Check | null> {
+/**
+ * Running and hardened, twice, `settleMs` apart, with the same pid (a crash loop changes it). A service just PUT may
+ * read "stopped" for a moment (MEASURED on bg-door 10:31 UTC), so the first reading waits up to SERVICE_START_MS for
+ * "running". null: the Fleet cannot tell.
+ */
+export async function serviceSteady(fleet: Fleet, t: AppTarget, settleMs: number, sleep: (ms: number) => Promise<void> = Bun.sleep): Promise<Check | null> {
   if (!fleet.serviceStatus) return null;
-  const first = await fleet.serviceStatus(t.sprite, t.service);
-  await Bun.sleep(settleMs);
+  let first = await fleet.serviceStatus(t.sprite, t.service);
+  for (let waited = 0; first?.status !== "running" && waited < SERVICE_START_MS; waited += START_POLL_MS) {
+    await sleep(START_POLL_MS);
+    first = await fleet.serviceStatus(t.sprite, t.service);
+  }
+  await sleep(settleMs);
   const second = await fleet.serviceStatus(t.sprite, t.service);
   for (const s of [first, second]) {
     if (!s) return { ok: false, detail: `service ${t.service} is not defined on ${t.sprite}` };
@@ -126,7 +139,11 @@ export async function serviceSteady(fleet: Fleet, t: AppTarget, settleMs: number
 
 async function verify(fleet: Fleet, t: AppTarget, want: Expected, o: DeployOptions): Promise<Check> {
   const details: string[] = [];
-  const steps: Array<() => Promise<Check | null>> = [() => readBack(fleet, t, want), () => serviceSteady(fleet, t, o.settleMs ?? SERVICE_SETTLE_MS), async () => (t.probe ? t.probe() : null)];
+  const steps: Array<() => Promise<Check | null>> = [
+    () => readBack(fleet, t, want),
+    () => serviceSteady(fleet, t, o.settleMs ?? SERVICE_SETTLE_MS, o.sleep),
+    async () => (t.probe ? t.probe() : null),
+  ];
   for (const step of steps) {
     const c = await step();
     if (!c) continue;

@@ -14,7 +14,7 @@ const TODAY: DoorBackendChoice = { pager: "webphones", box: "fake", shelf: "off"
 const CONN = "AbCdEfGh12345678";
 const enc = (s: string) => new TextEncoder().encode(s);
 const HEALTHY = `${JSON.stringify({ ok: true, role: "door", mode: "prod", version: "2.1.0", uptime_s: 3, ledger_ok: true })}\n200`;
-const quiet = { log: () => {}, settleMs: 0 };
+const quiet = { log: () => {}, settleMs: 0, sleep: async () => {} };
 
 function sources(): DoorSources {
   const dir = mkdtempSync(join(tmpdir(), "bg-door-src-"));

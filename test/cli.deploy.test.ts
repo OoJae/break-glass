@@ -24,7 +24,7 @@ const TARGET: AppTarget = {
     { path: NEW_FILE, data: enc("NEW DECK") },
   ],
 };
-const quiet = { log: () => {}, settleMs: 0 };
+const quiet = { log: () => {}, settleMs: 0, sleep: async () => {} };
 /** A probe that answers from a list (the last answer repeats). */
 const probes = (...results: boolean[]) => {
   let i = 0;
@@ -115,6 +115,21 @@ describe("deployApp", () => {
     const ok = await deployApp(steady, TARGET, enc("NEW"), quiet);
     expect(ok.ok).toBe(true);
     expect(ok.detail).toContain("bg-desk running as pid 101, hardened");
+  });
+
+  test("a service that reads stopped right after its PUT is given time to start (MEASURED on bg-door)", async () => {
+    let reads = 0;
+    const fleet = fakeFleet({ sprites: [sprite("hg-dev")], serviceStatus: (_n, _s, def) => (def ? { status: ++reads < 3 ? "stopped" : "running", pid: 9, started_at: null, hardened: true } : null) });
+    const r = await deployApp(fleet, TARGET, enc("NEW"), quiet);
+    expect(r.ok).toBe(true);
+    expect(reads).toBe(4);
+  });
+
+  test("a stop answered 409 (not running) counts as stopped, on the deploy and on the rollback", async () => {
+    const fleet = deskWithOld({ failOps: { service_stop: 2 }, failStatus: 409 });
+    const r = await deployApp(fleet, { ...TARGET, probe: probes(false, true) }, enc("NEW"), quiet);
+    expect(r).toMatchObject({ ok: false, rolledBack: true });
+    expect(r.detail).toEndWith("restored the previous bundle (it passes the same check)");
   });
 
   test("an unhardened service is refused before anything is read or written", async () => {

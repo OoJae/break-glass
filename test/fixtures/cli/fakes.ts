@@ -68,8 +68,9 @@ export interface FakeFleetOptions {
   sprites?: SpriteInfo[];
   exec?: ExecHandler;
   policies?: Record<string, Partial<Record<PolicyKind, unknown>>>;
-  /** The next n calls of an op throw a 500 after the guard (deploy rollback tests). */
+  /** The next n calls of an op throw after the guard (deploy rollback tests), with status `failStatus` (default 500). */
   failOps?: Partial<Record<FleetOp, number>>;
+  failStatus?: number;
   /**
    * Give the fleet serviceStatus (W1's port has it optional): true reports every defined service running and hardened
    * as defined, with a pid that changes on each PUT; a function decides instead.
@@ -110,7 +111,8 @@ export function fakeFleet(opts: FakeFleetOptions = {}): FakeFleet {
     const left = failures.get(op) ?? 0;
     if (left > 0) {
       failures.set(op, left - 1);
-      throw Object.assign(new Error(`fake fleet: ${op} ${name} → 500`), { status: 500 });
+      const status = opts.failStatus ?? 500;
+      throw Object.assign(new Error(`fake fleet: ${op} ${name} → ${status}`), { status });
     }
   };
   const statusOf = (name: string, service: string): ServiceStatus | null => {
