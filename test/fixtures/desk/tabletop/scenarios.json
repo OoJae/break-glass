@@ -1,0 +1,2727 @@
+{
+  "v": 1,
+  "synthetic": true,
+  "about": "Made-up nights for a tabletop exercise, written by Claude and checked by code. Not real incidents.",
+  "namespace": "demo",
+  "model": "claude-haiku-5-5",
+  "generated_at": "2026-11-29T10:28:17.331Z",
+  "cost_usd": 0.011683,
+  "calls": 10,
+  "rejected": 14,
+  "failed_batches": [],
+  "scenarios": [
+    {
+      "situation": "er_visit",
+      "local_time": "22:40",
+      "weekday": "Mon",
+      "on_call": [
+        "child_b",
+        "child_a"
+      ],
+      "notify": [
+        "aunt"
+      ],
+      "place": "hosp_02",
+      "needs": {
+        "pet_care_by": "23:30",
+        "school_pickup_by": null,
+        "overnight_bag": true,
+        "pharmacy_tonight": false,
+        "parking": true,
+        "hotel_for": null
+      }
+    },
+    {
+      "situation": "admitted",
+      "local_time": "02:15",
+      "weekday": "Tue",
+      "on_call": [
+        "child_a",
+        "spouse",
+        "child_b"
+      ],
+      "notify": [],
+      "place": "hosp_02",
+      "needs": {
+        "pet_care_by": null,
+        "school_pickup_by": "07:45",
+        "overnight_bag": true,
+        "pharmacy_tonight": false,
+        "parking": true,
+        "hotel_for": "spouse"
+      }
+    },
+    {
+      "situation": "fall_at_home",
+      "local_time": "19:05",
+      "weekday": "Wed",
+      "on_call": [
+        "child_b"
+      ],
+      "notify": [
+        "child_a"
+      ],
+      "place": "home",
+      "needs": {
+        "pet_care_by": "21:00",
+        "school_pickup_by": null,
+        "overnight_bag": false,
+        "pharmacy_tonight": false,
+        "parking": false,
+        "hotel_for": null
+      }
+    },
+    {
+      "situation": "power_outage",
+      "local_time": "23:10",
+      "weekday": "Thu",
+      "on_call": [
+        "spouse",
+        "child_a"
+      ],
+      "notify": [
+        "aunt"
+      ],
+      "place": "home",
+      "needs": {
+        "pet_care_by": "06:30",
+        "school_pickup_by": null,
+        "overnight_bag": false,
+        "pharmacy_tonight": true,
+        "parking": false,
+        "hotel_for": null
+      }
+    },
+    {
+      "situation": "unknown",
+      "local_time": "04:50",
+      "weekday": "Fri",
+      "on_call": [
+        "child_b",
+        "spouse"
+      ],
+      "notify": [],
+      "place": null,
+      "needs": {
+        "pet_care_by": null,
+        "school_pickup_by": null,
+        "overnight_bag": false,
+        "pharmacy_tonight": false,
+        "parking": false,
+        "hotel_for": null
+      }
+    },
+    {
+      "situation": "er_visit",
+      "local_time": "14:20",
+      "weekday": "Sat",
+      "on_call": [
+        "child_a"
+      ],
+      "notify": [
+        "spouse"
+      ],
+      "place": "hosp_02",
+      "needs": {
+        "pet_care_by": "18:00",
+        "school_pickup_by": null,
+        "overnight_bag": false,
+        "pharmacy_tonight": false,
+        "parking": true,
+        "hotel_for": null
+      }
+    },
+    {
+      "situation": "admitted",
+      "local_time": "21:30",
+      "weekday": "Sun",
+      "on_call": [
+        "spouse",
+        "child_b",
+        "child_a"
+      ],
+      "notify": [
+        "aunt",
+        "child_a"
+      ],
+      "place": "hosp_02",
+      "needs": {
+        "pet_care_by": "22:00",
+        "school_pickup_by": "15:15",
+        "overnight_bag": true,
+        "pharmacy_tonight": true,
+        "parking": true,
+        "hotel_for": "child_b"
+      }
+    },
+    {
+      "situation": "fall_at_home",
+      "local_time": "00:40",
+      "weekday": "Mon",
+      "on_call": [
+        "child_a",
+        "child_b"
+      ],
+      "notify": [
+        "aunt"
+      ],
+      "place": "home",
+      "needs": {
+        "pet_care_by": null,
+        "school_pickup_by": null,
+        "overnight_bag": false,
+        "pharmacy_tonight": false,
+        "parking": false,
+        "hotel_for": null
+      }
+    },
+    {
+      "situation": "power_outage",
+      "local_time": "17:45",
+      "weekday": "Tue",
+      "on_call": [
+        "child_b",
+        "spouse"
+      ],
+      "notify": [],
+      "place": "home",
+      "needs": {
+        "pet_care_by": "20:30",
+        "school_pickup_by": "16:00",
+        "overnight_bag": false,
+        "pharmacy_tonight": false,
+        "parking": false,
+        "hotel_for": null
+      }
+    },
+    {
+      "situation": "er_visit",
+      "local_time": "03:30",
+      "weekday": "Wed",
+      "on_call": [
+        "spouse",
+        "child_a",
+        "child_b"
+      ],
+      "notify": [
+        "aunt"
+      ],
+      "place": "hosp_02",
+      "needs": {
+        "pet_care_by": "05:30",
+        "school_pickup_by": "08:00",
+        "overnight_bag": true,
+        "pharmacy_tonight": false,
+        "parking": true,
+        "hotel_for": "aunt"
+      }
+    },
+    {
+      "situation": "admitted",
+      "local_time": "20:15",
+      "weekday": "Fri",
+      "on_call": [
+        "child_b",
+        "child_a"
+      ],
+      "notify": [
+        "aunt"
+      ],
+      "place": "hosp_02",
+      "needs": {
+        "pet_care_by": "21:00",
+        "school_pickup_by": null,
+        "overnight_bag": true,
+        "pharmacy_tonight": true,
+        "parking": true,
+        "hotel_for": null
+      }
+    },
+    {
+      "situation": "fall_at_home",
+      "local_time": "06:10",
+      "weekday": "Sat",
+      "on_call": [
+        "spouse",
+        "child_a"
+      ],
+      "notify": [
+        "child_b"
+      ],
+      "place": "home",
+      "needs": {
+        "pet_care_by": "07:00",
+        "school_pickup_by": null,
+        "overnight_bag": false,
+        "pharmacy_tonight": false,
+        "parking": false,
+        "hotel_for": null
+      }
+    },
+    {
+      "situation": "er_visit",
+      "local_time": "23:55",
+      "weekday": "Sun",
+      "on_call": [
+        "child_b"
+      ],
+      "notify": [],
+      "place": "hosp_02",
+      "needs": {
+        "pet_care_by": null,
+        "school_pickup_by": null,
+        "overnight_bag": false,
+        "pharmacy_tonight": false,
+        "parking": true,
+        "hotel_for": null
+      }
+    },
+    {
+      "situation": "power_outage",
+      "local_time": "13:30",
+      "weekday": "Wed",
+      "on_call": [
+        "child_a",
+        "spouse"
+      ],
+      "notify": [
+        "aunt"
+      ],
+      "place": "home",
+      "needs": {
+        "pet_care_by": "16:00",
+        "school_pickup_by": "15:00",
+        "overnight_bag": false,
+        "pharmacy_tonight": false,
+        "parking": false,
+        "hotel_for": null
+      }
+    },
+    {
+      "situation": "admitted",
+      "local_time": "01:20",
+      "weekday": "Mon",
+      "on_call": [
+        "spouse",
+        "child_b"
+      ],
+      "notify": [
+        "aunt",
+        "child_a"
+      ],
+      "place": "hosp_02",
+      "needs": {
+        "pet_care_by": "08:00",
+        "school_pickup_by": null,
+        "overnight_bag": true,
+        "pharmacy_tonight": false,
+        "parking": true,
+        "hotel_for": "child_a"
+      }
+    },
+    {
+      "situation": "fall_at_home",
+      "local_time": "22:05",
+      "weekday": "Thu",
+      "on_call": [
+        "child_a",
+        "child_b"
+      ],
+      "notify": [
+        "aunt"
+      ],
+      "place": "home",
+      "needs": {
+        "pet_care_by": "23:00",
+        "school_pickup_by": null,
+        "overnight_bag": true,
+        "pharmacy_tonight": false,
+        "parking": false,
+        "hotel_for": null
+      }
+    },
+    {
+      "situation": "admitted",
+      "local_time": "05:40",
+      "weekday": "Sun",
+      "on_call": [
+        "spouse"
+      ],
+      "notify": [],
+      "place": "hosp_02",
+      "needs": {
+        "pet_care_by": null,
+        "school_pickup_by": null,
+        "overnight_bag": true,
+        "pharmacy_tonight": false,
+        "parking": true,
+        "hotel_for": "spouse"
+      }
+    },
+    {
+      "situation": "power_outage",
+      "local_time": "21:00",
+      "weekday": "Fri",
+      "on_call": [
+        "spouse",
+        "child_b",
+        "child_a"
+      ],
+      "notify": [
+        "aunt"
+      ],
+      "place": "home",
+      "needs": {
+        "pet_care_by": "22:30",
+        "school_pickup_by": null,
+        "overnight_bag": false,
+        "pharmacy_tonight": true,
+        "parking": false,
+        "hotel_for": null
+      }
+    },
+    {
+      "situation": "unknown",
+      "local_time": "02:00",
+      "weekday": "Wed",
+      "on_call": [
+        "child_a"
+      ],
+      "notify": [],
+      "place": "home",
+      "needs": {
+        "pet_care_by": null,
+        "school_pickup_by": null,
+        "overnight_bag": false,
+        "pharmacy_tonight": false,
+        "parking": false,
+        "hotel_for": null
+      }
+    },
+    {
+      "situation": "fall_at_home",
+      "local_time": "12:20",
+      "weekday": "Thu",
+      "on_call": [
+        "spouse",
+        "child_b"
+      ],
+      "notify": [
+        "child_a",
+        "aunt"
+      ],
+      "place": "home",
+      "needs": {
+        "pet_care_by": "14:00",
+        "school_pickup_by": null,
+        "overnight_bag": false,
+        "pharmacy_tonight": false,
+        "parking": false,
+        "hotel_for": null
+      }
+    },
+    {
+      "situation": "er_visit",
+      "local_time": "19:40",
+      "weekday": "Sat",
+      "on_call": [
+        "child_a",
+        "spouse"
+      ],
+      "notify": [
+        "child_b"
+      ],
+      "place": "hosp_02",
+      "needs": {
+        "pet_care_by": "21:30",
+        "school_pickup_by": null,
+        "overnight_bag": true,
+        "pharmacy_tonight": false,
+        "parking": true,
+        "hotel_for": "child_a"
+      }
+    },
+    {
+      "situation": "admitted",
+      "local_time": "07:15",
+      "weekday": "Tue",
+      "on_call": [
+        "child_b",
+        "spouse"
+      ],
+      "notify": [
+        "aunt"
+      ],
+      "place": "hosp_02",
+      "needs": {
+        "pet_care_by": "09:00",
+        "school_pickup_by": "15:30",
+        "overnight_bag": true,
+        "pharmacy_tonight": true,
+        "parking": true,
+        "hotel_for": null
+      }
+    },
+    {
+      "situation": "power_outage",
+      "local_time": "00:05",
+      "weekday": "Sun",
+      "on_call": [
+        "child_a",
+        "child_b",
+        "spouse"
+      ],
+      "notify": [],
+      "place": "home",
+      "needs": {
+        "pet_care_by": "01:30",
+        "school_pickup_by": null,
+        "overnight_bag": false,
+        "pharmacy_tonight": false,
+        "parking": false,
+        "hotel_for": null
+      }
+    },
+    {
+      "situation": "er_visit",
+      "local_time": "22:40",
+      "weekday": "Tue",
+      "on_call": [
+        "child_b",
+        "child_a"
+      ],
+      "notify": [
+        "aunt"
+      ],
+      "place": "hosp_02",
+      "needs": {
+        "pet_care_by": "23:30",
+        "school_pickup_by": null,
+        "overnight_bag": true,
+        "pharmacy_tonight": false,
+        "parking": true,
+        "hotel_for": null
+      }
+    },
+    {
+      "situation": "admitted",
+      "local_time": "03:15",
+      "weekday": "Sat",
+      "on_call": [
+        "spouse",
+        "child_a",
+        "child_b"
+      ],
+      "notify": [],
+      "place": "hosp_02",
+      "needs": {
+        "pet_care_by": null,
+        "school_pickup_by": null,
+        "overnight_bag": true,
+        "pharmacy_tonight": true,
+        "parking": false,
+        "hotel_for": null
+      }
+    },
+    {
+      "situation": "fall_at_home",
+      "local_time": "14:20",
+      "weekday": "Wed",
+      "on_call": [
+        "child_a"
+      ],
+      "notify": [
+        "child_b"
+      ],
+      "place": "home",
+      "needs": {
+        "pet_care_by": "17:00",
+        "school_pickup_by": "15:15",
+        "overnight_bag": false,
+        "pharmacy_tonight": false,
+        "parking": false,
+        "hotel_for": null
+      }
+    },
+    {
+      "situation": "power_outage",
+      "local_time": "19:05",
+      "weekday": "Fri",
+      "on_call": [
+        "child_b"
+      ],
+      "notify": [
+        "aunt"
+      ],
+      "place": "home",
+      "needs": {
+        "pet_care_by": "21:00",
+        "school_pickup_by": null,
+        "overnight_bag": false,
+        "pharmacy_tonight": false,
+        "parking": false,
+        "hotel_for": null
+      }
+    },
+    {
+      "situation": "er_visit",
+      "local_time": "01:50",
+      "weekday": "Sun",
+      "on_call": [
+        "spouse",
+        "child_b"
+      ],
+      "notify": [
+        "aunt"
+      ],
+      "place": "hosp_02",
+      "needs": {
+        "pet_care_by": "06:30",
+        "school_pickup_by": null,
+        "overnight_bag": true,
+        "pharmacy_tonight": false,
+        "parking": true,
+        "hotel_for": "aunt"
+      }
+    },
+    {
+      "situation": "unknown",
+      "local_time": "08:30",
+      "weekday": "Mon",
+      "on_call": [
+        "child_a",
+        "spouse"
+      ],
+      "notify": [
+        "child_b"
+      ],
+      "place": null,
+      "needs": {
+        "pet_care_by": null,
+        "school_pickup_by": "15:30",
+        "overnight_bag": false,
+        "pharmacy_tonight": false,
+        "parking": false,
+        "hotel_for": null
+      }
+    },
+    {
+      "situation": "admitted",
+      "local_time": "21:10",
+      "weekday": "Thu",
+      "on_call": [
+        "child_b",
+        "spouse",
+        "child_a"
+      ],
+      "notify": [
+        "aunt"
+      ],
+      "place": "hosp_02",
+      "needs": {
+        "pet_care_by": "22:00",
+        "school_pickup_by": "07:45",
+        "overnight_bag": true,
+        "pharmacy_tonight": true,
+        "parking": true,
+        "hotel_for": null
+      }
+    },
+    {
+      "situation": "fall_at_home",
+      "local_time": "23:55",
+      "weekday": "Sat",
+      "on_call": [
+        "child_a",
+        "child_b"
+      ],
+      "notify": [],
+      "place": "home",
+      "needs": {
+        "pet_care_by": null,
+        "school_pickup_by": null,
+        "overnight_bag": false,
+        "pharmacy_tonight": false,
+        "parking": false,
+        "hotel_for": null
+      }
+    },
+    {
+      "situation": "er_visit",
+      "local_time": "16:45",
+      "weekday": "Tue",
+      "on_call": [
+        "spouse"
+      ],
+      "notify": [
+        "child_a",
+        "child_b"
+      ],
+      "place": "hosp_02",
+      "needs": {
+        "pet_care_by": "18:30",
+        "school_pickup_by": "15:00",
+        "overnight_bag": false,
+        "pharmacy_tonight": false,
+        "parking": true,
+        "hotel_for": null
+      }
+    },
+    {
+      "situation": "power_outage",
+      "local_time": "04:30",
+      "weekday": "Wed",
+      "on_call": [
+        "child_b",
+        "child_a"
+      ],
+      "notify": [
+        "aunt"
+      ],
+      "place": "home",
+      "needs": {
+        "pet_care_by": "07:00",
+        "school_pickup_by": null,
+        "overnight_bag": true,
+        "pharmacy_tonight": false,
+        "parking": false,
+        "hotel_for": "child_a"
+      }
+    },
+    {
+      "situation": "admitted",
+      "local_time": "11:20",
+      "weekday": "Fri",
+      "on_call": [
+        "spouse",
+        "child_b"
+      ],
+      "notify": [
+        "aunt"
+      ],
+      "place": "hosp_02",
+      "needs": {
+        "pet_care_by": "14:00",
+        "school_pickup_by": "14:45",
+        "overnight_bag": true,
+        "pharmacy_tonight": false,
+        "parking": true,
+        "hotel_for": null
+      }
+    },
+    {
+      "situation": "unknown",
+      "local_time": "22:15",
+      "weekday": "Sun",
+      "on_call": [
+        "child_a"
+      ],
+      "notify": [],
+      "place": "home",
+      "needs": {
+        "pet_care_by": null,
+        "school_pickup_by": null,
+        "overnight_bag": false,
+        "pharmacy_tonight": false,
+        "parking": false,
+        "hotel_for": null
+      }
+    },
+    {
+      "situation": "er_visit",
+      "local_time": "00:30",
+      "weekday": "Mon",
+      "on_call": [
+        "child_b",
+        "spouse",
+        "child_a"
+      ],
+      "notify": [
+        "aunt"
+      ],
+      "place": "hosp_02",
+      "needs": {
+        "pet_care_by": "02:00",
+        "school_pickup_by": null,
+        "overnight_bag": true,
+        "pharmacy_tonight": true,
+        "parking": true,
+        "hotel_for": "spouse"
+      }
+    },
+    {
+      "situation": "fall_at_home",
+      "local_time": "07:10",
+      "weekday": "Thu",
+      "on_call": [
+        "child_a",
+        "spouse"
+      ],
+      "notify": [
+        "child_b"
+      ],
+      "place": "home",
+      "needs": {
+        "pet_care_by": "08:00",
+        "school_pickup_by": "15:20",
+        "overnight_bag": false,
+        "pharmacy_tonight": false,
+        "parking": false,
+        "hotel_for": null
+      }
+    },
+    {
+      "situation": "admitted",
+      "local_time": "18:40",
+      "weekday": "Wed",
+      "on_call": [
+        "child_a",
+        "child_b"
+      ],
+      "notify": [
+        "aunt"
+      ],
+      "place": "hosp_02",
+      "needs": {
+        "pet_care_by": "20:30",
+        "school_pickup_by": null,
+        "overnight_bag": true,
+        "pharmacy_tonight": false,
+        "parking": true,
+        "hotel_for": null
+      }
+    },
+    {
+      "situation": "power_outage",
+      "local_time": "20:50",
+      "weekday": "Sat",
+      "on_call": [
+        "spouse",
+        "child_a"
+      ],
+      "notify": [],
+      "place": "home",
+      "needs": {
+        "pet_care_by": "22:30",
+        "school_pickup_by": null,
+        "overnight_bag": false,
+        "pharmacy_tonight": true,
+        "parking": false,
+        "hotel_for": null
+      }
+    },
+    {
+      "situation": "er_visit",
+      "local_time": "13:05",
+      "weekday": "Thu",
+      "on_call": [
+        "child_b"
+      ],
+      "notify": [
+        "spouse",
+        "child_a"
+      ],
+      "place": "hosp_02",
+      "needs": {
+        "pet_care_by": "15:00",
+        "school_pickup_by": "15:30",
+        "overnight_bag": false,
+        "pharmacy_tonight": false,
+        "parking": true,
+        "hotel_for": null
+      }
+    },
+    {
+      "situation": "unknown",
+      "local_time": "02:40",
+      "weekday": "Fri",
+      "on_call": [
+        "child_a",
+        "child_b",
+        "spouse"
+      ],
+      "notify": [
+        "aunt"
+      ],
+      "place": "home",
+      "needs": {
+        "pet_care_by": "05:30",
+        "school_pickup_by": null,
+        "overnight_bag": false,
+        "pharmacy_tonight": false,
+        "parking": false,
+        "hotel_for": null
+      }
+    },
+    {
+      "situation": "fall_at_home",
+      "local_time": "21:35",
+      "weekday": "Tue",
+      "on_call": [
+        "child_b",
+        "spouse"
+      ],
+      "notify": [
+        "aunt"
+      ],
+      "place": "home",
+      "needs": {
+        "pet_care_by": "23:00",
+        "school_pickup_by": null,
+        "overnight_bag": true,
+        "pharmacy_tonight": true,
+        "parking": false,
+        "hotel_for": null
+      }
+    },
+    {
+      "situation": "er_visit",
+      "local_time": "09:50",
+      "weekday": "Sat",
+      "on_call": [
+        "child_a"
+      ],
+      "notify": [
+        "child_b",
+        "spouse"
+      ],
+      "place": "hosp_02",
+      "needs": {
+        "pet_care_by": "12:00",
+        "school_pickup_by": null,
+        "overnight_bag": false,
+        "pharmacy_tonight": false,
+        "parking": true,
+        "hotel_for": null
+      }
+    },
+    {
+      "situation": "admitted",
+      "local_time": "05:55",
+      "weekday": "Mon",
+      "on_call": [
+        "spouse",
+        "child_b"
+      ],
+      "notify": [
+        "aunt"
+      ],
+      "place": "hosp_02",
+      "needs": {
+        "pet_care_by": "07:30",
+        "school_pickup_by": "08:15",
+        "overnight_bag": true,
+        "pharmacy_tonight": false,
+        "parking": true,
+        "hotel_for": "child_b"
+      }
+    },
+    {
+      "situation": "power_outage",
+      "local_time": "17:25",
+      "weekday": "Sun",
+      "on_call": [
+        "child_a",
+        "spouse"
+      ],
+      "notify": [
+        "child_b"
+      ],
+      "place": "home",
+      "needs": {
+        "pet_care_by": null,
+        "school_pickup_by": null,
+        "overnight_bag": false,
+        "pharmacy_tonight": false,
+        "parking": false,
+        "hotel_for": null
+      }
+    },
+    {
+      "situation": "er_visit",
+      "local_time": "23:20",
+      "weekday": "Wed",
+      "on_call": [
+        "child_b",
+        "child_a",
+        "spouse"
+      ],
+      "notify": [
+        "aunt"
+      ],
+      "place": "hosp_02",
+      "needs": {
+        "pet_care_by": "00:30",
+        "school_pickup_by": null,
+        "overnight_bag": true,
+        "pharmacy_tonight": false,
+        "parking": true,
+        "hotel_for": "aunt"
+      }
+    },
+    {
+      "situation": "unknown",
+      "local_time": "12:00",
+      "weekday": "Thu",
+      "on_call": [
+        "spouse"
+      ],
+      "notify": [
+        "child_a",
+        "child_b",
+        "aunt"
+      ],
+      "place": null,
+      "needs": {
+        "pet_care_by": "13:30",
+        "school_pickup_by": "15:45",
+        "overnight_bag": false,
+        "pharmacy_tonight": false,
+        "parking": false,
+        "hotel_for": null
+      }
+    },
+    {
+      "situation": "fall_at_home",
+      "local_time": "03:45",
+      "weekday": "Tue",
+      "on_call": [
+        "child_a",
+        "child_b"
+      ],
+      "notify": [
+        "aunt"
+      ],
+      "place": "home",
+      "needs": {
+        "pet_care_by": "06:00",
+        "school_pickup_by": "07:50",
+        "overnight_bag": false,
+        "pharmacy_tonight": true,
+        "parking": false,
+        "hotel_for": null
+      }
+    },
+    {
+      "situation": "admitted",
+      "local_time": "15:30",
+      "weekday": "Fri",
+      "on_call": [
+        "child_b",
+        "spouse"
+      ],
+      "notify": [],
+      "place": "hosp_02",
+      "needs": {
+        "pet_care_by": "17:30",
+        "school_pickup_by": "15:10",
+        "overnight_bag": true,
+        "pharmacy_tonight": false,
+        "parking": false,
+        "hotel_for": "spouse"
+      }
+    },
+    {
+      "situation": "er_visit",
+      "local_time": "20:00",
+      "weekday": "Wed",
+      "on_call": [
+        "spouse",
+        "child_b"
+      ],
+      "notify": [
+        "child_a",
+        "aunt"
+      ],
+      "place": "hosp_02",
+      "needs": {
+        "pet_care_by": "21:15",
+        "school_pickup_by": null,
+        "overnight_bag": false,
+        "pharmacy_tonight": false,
+        "parking": true,
+        "hotel_for": null
+      }
+    },
+    {
+      "situation": "er_visit",
+      "local_time": "23:40",
+      "weekday": "Tue",
+      "on_call": [
+        "child_b",
+        "child_a"
+      ],
+      "notify": [
+        "aunt"
+      ],
+      "place": "hosp_02",
+      "needs": {
+        "pet_care_by": "07:30",
+        "school_pickup_by": null,
+        "overnight_bag": true,
+        "pharmacy_tonight": false,
+        "parking": true,
+        "hotel_for": null
+      }
+    },
+    {
+      "situation": "fall_at_home",
+      "local_time": "02:15",
+      "weekday": "Sat",
+      "on_call": [
+        "child_a",
+        "spouse",
+        "child_b"
+      ],
+      "notify": [],
+      "place": "home",
+      "needs": {
+        "pet_care_by": null,
+        "school_pickup_by": null,
+        "overnight_bag": false,
+        "pharmacy_tonight": false,
+        "parking": false,
+        "hotel_for": null
+      }
+    },
+    {
+      "situation": "admitted",
+      "local_time": "19:05",
+      "weekday": "Fri",
+      "on_call": [
+        "spouse",
+        "child_b"
+      ],
+      "notify": [
+        "aunt",
+        "child_a"
+      ],
+      "place": "hosp_02",
+      "needs": {
+        "pet_care_by": "21:00",
+        "school_pickup_by": null,
+        "overnight_bag": true,
+        "pharmacy_tonight": true,
+        "parking": true,
+        "hotel_for": "aunt"
+      }
+    },
+    {
+      "situation": "power_outage",
+      "local_time": "14:20",
+      "weekday": "Wed",
+      "on_call": [
+        "child_b"
+      ],
+      "notify": [
+        "aunt"
+      ],
+      "place": "home",
+      "needs": {
+        "pet_care_by": "18:00",
+        "school_pickup_by": "15:10",
+        "overnight_bag": false,
+        "pharmacy_tonight": false,
+        "parking": false,
+        "hotel_for": null
+      }
+    },
+    {
+      "situation": "unknown",
+      "local_time": "04:50",
+      "weekday": "Sun",
+      "on_call": [
+        "child_a",
+        "child_b",
+        "spouse"
+      ],
+      "notify": [],
+      "place": null,
+      "needs": {
+        "pet_care_by": null,
+        "school_pickup_by": null,
+        "overnight_bag": false,
+        "pharmacy_tonight": false,
+        "parking": false,
+        "hotel_for": null
+      }
+    },
+    {
+      "situation": "er_visit",
+      "local_time": "21:30",
+      "weekday": "Mon",
+      "on_call": [
+        "child_a"
+      ],
+      "notify": [
+        "child_b",
+        "aunt"
+      ],
+      "place": "hosp_02",
+      "needs": {
+        "pet_care_by": "23:00",
+        "school_pickup_by": null,
+        "overnight_bag": false,
+        "pharmacy_tonight": false,
+        "parking": true,
+        "hotel_for": null
+      }
+    },
+    {
+      "situation": "admitted",
+      "local_time": "23:55",
+      "weekday": "Thu",
+      "on_call": [
+        "child_b",
+        "spouse",
+        "child_a"
+      ],
+      "notify": [
+        "aunt"
+      ],
+      "place": "hosp_02",
+      "needs": {
+        "pet_care_by": "07:00",
+        "school_pickup_by": "15:30",
+        "overnight_bag": true,
+        "pharmacy_tonight": false,
+        "parking": true,
+        "hotel_for": "aunt"
+      }
+    },
+    {
+      "situation": "fall_at_home",
+      "local_time": "11:10",
+      "weekday": "Sat",
+      "on_call": [
+        "spouse",
+        "child_a"
+      ],
+      "notify": [
+        "aunt"
+      ],
+      "place": "home",
+      "needs": {
+        "pet_care_by": "14:00",
+        "school_pickup_by": null,
+        "overnight_bag": false,
+        "pharmacy_tonight": true,
+        "parking": false,
+        "hotel_for": null
+      }
+    },
+    {
+      "situation": "er_visit",
+      "local_time": "03:20",
+      "weekday": "Wed",
+      "on_call": [
+        "child_b",
+        "child_a"
+      ],
+      "notify": [],
+      "place": "hosp_02",
+      "needs": {
+        "pet_care_by": null,
+        "school_pickup_by": "08:15",
+        "overnight_bag": true,
+        "pharmacy_tonight": false,
+        "parking": true,
+        "hotel_for": null
+      }
+    },
+    {
+      "situation": "power_outage",
+      "local_time": "22:10",
+      "weekday": "Fri",
+      "on_call": [
+        "spouse",
+        "child_a",
+        "child_b"
+      ],
+      "notify": [
+        "aunt"
+      ],
+      "place": "home",
+      "needs": {
+        "pet_care_by": "06:30",
+        "school_pickup_by": null,
+        "overnight_bag": true,
+        "pharmacy_tonight": false,
+        "parking": false,
+        "hotel_for": "spouse"
+      }
+    },
+    {
+      "situation": "er_visit",
+      "local_time": "06:40",
+      "weekday": "Mon",
+      "on_call": [
+        "spouse",
+        "child_b"
+      ],
+      "notify": [
+        "aunt"
+      ],
+      "place": "hosp_02",
+      "needs": {
+        "pet_care_by": "08:00",
+        "school_pickup_by": "15:00",
+        "overnight_bag": false,
+        "pharmacy_tonight": false,
+        "parking": true,
+        "hotel_for": null
+      }
+    },
+    {
+      "situation": "admitted",
+      "local_time": "01:30",
+      "weekday": "Sun",
+      "on_call": [
+        "child_a",
+        "child_b"
+      ],
+      "notify": [
+        "aunt",
+        "spouse"
+      ],
+      "place": "hosp_02",
+      "needs": {
+        "pet_care_by": "09:00",
+        "school_pickup_by": null,
+        "overnight_bag": true,
+        "pharmacy_tonight": true,
+        "parking": true,
+        "hotel_for": "child_a"
+      }
+    },
+    {
+      "situation": "fall_at_home",
+      "local_time": "20:45",
+      "weekday": "Thu",
+      "on_call": [
+        "child_b"
+      ],
+      "notify": [],
+      "place": "home",
+      "needs": {
+        "pet_care_by": "23:30",
+        "school_pickup_by": null,
+        "overnight_bag": false,
+        "pharmacy_tonight": false,
+        "parking": false,
+        "hotel_for": null
+      }
+    },
+    {
+      "situation": "er_visit",
+      "local_time": "12:30",
+      "weekday": "Sat",
+      "on_call": [
+        "child_a",
+        "spouse",
+        "child_b"
+      ],
+      "notify": [
+        "aunt"
+      ],
+      "place": "hosp_02",
+      "needs": {
+        "pet_care_by": "16:00",
+        "school_pickup_by": null,
+        "overnight_bag": false,
+        "pharmacy_tonight": false,
+        "parking": true,
+        "hotel_for": null
+      }
+    },
+    {
+      "situation": "power_outage",
+      "local_time": "00:40",
+      "weekday": "Wed",
+      "on_call": [
+        "child_a",
+        "spouse"
+      ],
+      "notify": [
+        "child_b",
+        "aunt"
+      ],
+      "place": "home",
+      "needs": {
+        "pet_care_by": "05:30",
+        "school_pickup_by": null,
+        "overnight_bag": true,
+        "pharmacy_tonight": false,
+        "parking": false,
+        "hotel_for": "aunt"
+      }
+    },
+    {
+      "situation": "admitted",
+      "local_time": "09:15",
+      "weekday": "Fri",
+      "on_call": [
+        "child_b",
+        "child_a"
+      ],
+      "notify": [
+        "spouse"
+      ],
+      "place": "hosp_02",
+      "needs": {
+        "pet_care_by": null,
+        "school_pickup_by": "14:45",
+        "overnight_bag": true,
+        "pharmacy_tonight": false,
+        "parking": true,
+        "hotel_for": null
+      }
+    },
+    {
+      "situation": "er_visit",
+      "local_time": "18:15",
+      "weekday": "Tue",
+      "on_call": [
+        "spouse"
+      ],
+      "notify": [],
+      "place": "hosp_02",
+      "needs": {
+        "pet_care_by": null,
+        "school_pickup_by": "19:00",
+        "overnight_bag": false,
+        "pharmacy_tonight": false,
+        "parking": true,
+        "hotel_for": null
+      }
+    },
+    {
+      "situation": "fall_at_home",
+      "local_time": "05:55",
+      "weekday": "Thu",
+      "on_call": [
+        "child_a",
+        "child_b"
+      ],
+      "notify": [
+        "aunt",
+        "spouse"
+      ],
+      "place": "home",
+      "needs": {
+        "pet_care_by": "07:00",
+        "school_pickup_by": "15:20",
+        "overnight_bag": false,
+        "pharmacy_tonight": true,
+        "parking": false,
+        "hotel_for": null
+      }
+    },
+    {
+      "situation": "admitted",
+      "local_time": "13:50",
+      "weekday": "Sun",
+      "on_call": [
+        "spouse",
+        "child_a",
+        "child_b"
+      ],
+      "notify": [
+        "aunt"
+      ],
+      "place": "hosp_02",
+      "needs": {
+        "pet_care_by": "17:30",
+        "school_pickup_by": null,
+        "overnight_bag": true,
+        "pharmacy_tonight": false,
+        "parking": true,
+        "hotel_for": "spouse"
+      }
+    },
+    {
+      "situation": "er_visit",
+      "local_time": "02:50",
+      "weekday": "Fri",
+      "on_call": [
+        "child_b"
+      ],
+      "notify": [
+        "child_a",
+        "aunt"
+      ],
+      "place": "hosp_02",
+      "needs": {
+        "pet_care_by": "06:00",
+        "school_pickup_by": null,
+        "overnight_bag": true,
+        "pharmacy_tonight": false,
+        "parking": true,
+        "hotel_for": null
+      }
+    },
+    {
+      "situation": "power_outage",
+      "local_time": "19:30",
+      "weekday": "Sat",
+      "on_call": [
+        "child_a",
+        "child_b"
+      ],
+      "notify": [],
+      "place": "home",
+      "needs": {
+        "pet_care_by": "22:00",
+        "school_pickup_by": null,
+        "overnight_bag": false,
+        "pharmacy_tonight": false,
+        "parking": false,
+        "hotel_for": null
+      }
+    },
+    {
+      "situation": "unknown",
+      "local_time": "07:20",
+      "weekday": "Wed",
+      "on_call": [
+        "child_b",
+        "spouse"
+      ],
+      "notify": [
+        "child_a"
+      ],
+      "place": "home",
+      "needs": {
+        "pet_care_by": "08:30",
+        "school_pickup_by": "16:00",
+        "overnight_bag": false,
+        "pharmacy_tonight": false,
+        "parking": false,
+        "hotel_for": null
+      }
+    },
+    {
+      "situation": "admitted",
+      "local_time": "22:45",
+      "weekday": "Tue",
+      "on_call": [
+        "child_a",
+        "spouse",
+        "child_b"
+      ],
+      "notify": [
+        "aunt",
+        "child_b"
+      ],
+      "place": "hosp_02",
+      "needs": {
+        "pet_care_by": "23:59",
+        "school_pickup_by": null,
+        "overnight_bag": true,
+        "pharmacy_tonight": true,
+        "parking": true,
+        "hotel_for": "child_b"
+      }
+    },
+    {
+      "situation": "fall_at_home",
+      "local_time": "17:40",
+      "weekday": "Mon",
+      "on_call": [
+        "child_b",
+        "spouse"
+      ],
+      "notify": [
+        "aunt"
+      ],
+      "place": "home",
+      "needs": {
+        "pet_care_by": "19:00",
+        "school_pickup_by": null,
+        "overnight_bag": false,
+        "pharmacy_tonight": false,
+        "parking": false,
+        "hotel_for": null
+      }
+    },
+    {
+      "situation": "power_outage",
+      "local_time": "03:35",
+      "weekday": "Sun",
+      "on_call": [
+        "child_b"
+      ],
+      "notify": [
+        "aunt",
+        "child_a"
+      ],
+      "place": "home",
+      "needs": {
+        "pet_care_by": "06:00",
+        "school_pickup_by": null,
+        "overnight_bag": false,
+        "pharmacy_tonight": false,
+        "parking": false,
+        "hotel_for": null
+      }
+    },
+    {
+      "situation": "er_visit",
+      "local_time": "20:20",
+      "weekday": "Wed",
+      "on_call": [
+        "child_a",
+        "child_b",
+        "spouse"
+      ],
+      "notify": [
+        "aunt"
+      ],
+      "place": "hosp_02",
+      "needs": {
+        "pet_care_by": "22:30",
+        "school_pickup_by": null,
+        "overnight_bag": true,
+        "pharmacy_tonight": false,
+        "parking": true,
+        "hotel_for": "child_a"
+      }
+    },
+    {
+      "situation": "admitted",
+      "local_time": "04:15",
+      "weekday": "Sat",
+      "on_call": [
+        "spouse",
+        "child_b"
+      ],
+      "notify": [
+        "aunt",
+        "child_a"
+      ],
+      "place": "hosp_02",
+      "needs": {
+        "pet_care_by": "08:00",
+        "school_pickup_by": null,
+        "overnight_bag": true,
+        "pharmacy_tonight": false,
+        "parking": true,
+        "hotel_for": "aunt"
+      }
+    },
+    {
+      "situation": "fall_at_home",
+      "local_time": "23:20",
+      "weekday": "Fri",
+      "on_call": [
+        "child_a"
+      ],
+      "notify": [],
+      "place": "home",
+      "needs": {
+        "pet_care_by": "00:30",
+        "school_pickup_by": null,
+        "overnight_bag": false,
+        "pharmacy_tonight": true,
+        "parking": false,
+        "hotel_for": null
+      }
+    },
+    {
+      "situation": "er_visit",
+      "local_time": "10:30",
+      "weekday": "Tue",
+      "on_call": [
+        "child_b",
+        "child_a",
+        "spouse"
+      ],
+      "notify": [
+        "aunt"
+      ],
+      "place": "hosp_02",
+      "needs": {
+        "pet_care_by": "13:00",
+        "school_pickup_by": "14:30",
+        "overnight_bag": false,
+        "pharmacy_tonight": false,
+        "parking": true,
+        "hotel_for": null
+      }
+    },
+    {
+      "situation": "admitted",
+      "local_time": "03:15",
+      "weekday": "Thu",
+      "on_call": [
+        "child_a",
+        "spouse",
+        "child_b"
+      ],
+      "notify": [],
+      "place": "hosp_02",
+      "needs": {
+        "pet_care_by": null,
+        "school_pickup_by": "07:45",
+        "overnight_bag": true,
+        "pharmacy_tonight": false,
+        "parking": false,
+        "hotel_for": "spouse"
+      }
+    },
+    {
+      "situation": "fall_at_home",
+      "local_time": "19:05",
+      "weekday": "Sat",
+      "on_call": [
+        "child_b"
+      ],
+      "notify": [
+        "aunt",
+        "child_a"
+      ],
+      "place": "home",
+      "needs": {
+        "pet_care_by": "21:00",
+        "school_pickup_by": null,
+        "overnight_bag": false,
+        "pharmacy_tonight": true,
+        "parking": false,
+        "hotel_for": null
+      }
+    },
+    {
+      "situation": "power_outage",
+      "local_time": "14:20",
+      "weekday": "Wed",
+      "on_call": [
+        "spouse",
+        "child_a"
+      ],
+      "notify": [
+        "aunt"
+      ],
+      "place": "home",
+      "needs": {
+        "pet_care_by": null,
+        "school_pickup_by": "15:10",
+        "overnight_bag": false,
+        "pharmacy_tonight": false,
+        "parking": false,
+        "hotel_for": null
+      }
+    },
+    {
+      "situation": "unknown",
+      "local_time": "05:50",
+      "weekday": "Sun",
+      "on_call": [
+        "child_b",
+        "spouse",
+        "child_a"
+      ],
+      "notify": [
+        "child_a"
+      ],
+      "place": null,
+      "needs": {
+        "pet_care_by": "06:30",
+        "school_pickup_by": null,
+        "overnight_bag": false,
+        "pharmacy_tonight": false,
+        "parking": false,
+        "hotel_for": null
+      }
+    },
+    {
+      "situation": "er_visit",
+      "local_time": "22:40",
+      "weekday": "Tue",
+      "on_call": [
+        "child_a",
+        "child_b"
+      ],
+      "notify": [
+        "aunt"
+      ],
+      "place": "hosp_02",
+      "needs": {
+        "pet_care_by": "23:30",
+        "school_pickup_by": null,
+        "overnight_bag": true,
+        "pharmacy_tonight": false,
+        "parking": true,
+        "hotel_for": null
+      }
+    },
+    {
+      "situation": "fall_at_home",
+      "local_time": "02:15",
+      "weekday": "Sat",
+      "on_call": [
+        "child_b",
+        "spouse"
+      ],
+      "notify": [],
+      "place": "home",
+      "needs": {
+        "pet_care_by": null,
+        "school_pickup_by": null,
+        "overnight_bag": false,
+        "pharmacy_tonight": false,
+        "parking": false,
+        "hotel_for": null
+      }
+    },
+    {
+      "situation": "admitted",
+      "local_time": "19:05",
+      "weekday": "Thu",
+      "on_call": [
+        "child_a",
+        "spouse",
+        "child_b"
+      ],
+      "notify": [
+        "aunt"
+      ],
+      "place": "hosp_02",
+      "needs": {
+        "pet_care_by": "21:00",
+        "school_pickup_by": "15:30",
+        "overnight_bag": true,
+        "pharmacy_tonight": true,
+        "parking": true,
+        "hotel_for": "child_a"
+      }
+    },
+    {
+      "situation": "power_outage",
+      "local_time": "23:50",
+      "weekday": "Fri",
+      "on_call": [
+        "child_b"
+      ],
+      "notify": [],
+      "place": "home",
+      "needs": {
+        "pet_care_by": "07:00",
+        "school_pickup_by": null,
+        "overnight_bag": false,
+        "pharmacy_tonight": false,
+        "parking": false,
+        "hotel_for": null
+      }
+    },
+    {
+      "situation": "unknown",
+      "local_time": "04:30",
+      "weekday": "Sun",
+      "on_call": [
+        "spouse",
+        "child_a"
+      ],
+      "notify": [
+        "aunt"
+      ],
+      "place": "home",
+      "needs": {
+        "pet_care_by": null,
+        "school_pickup_by": null,
+        "overnight_bag": false,
+        "pharmacy_tonight": false,
+        "parking": false,
+        "hotel_for": null
+      }
+    },
+    {
+      "situation": "admitted",
+      "local_time": "21:10",
+      "weekday": "Mon",
+      "on_call": [
+        "spouse",
+        "child_b"
+      ],
+      "notify": [
+        "aunt",
+        "child_a"
+      ],
+      "place": "hosp_02",
+      "needs": {
+        "pet_care_by": "22:00",
+        "school_pickup_by": null,
+        "overnight_bag": true,
+        "pharmacy_tonight": false,
+        "parking": true,
+        "hotel_for": "spouse"
+      }
+    },
+    {
+      "situation": "er_visit",
+      "local_time": "23:40",
+      "weekday": "Tue",
+      "on_call": [
+        "child_b",
+        "child_a"
+      ],
+      "notify": [
+        "aunt"
+      ],
+      "place": "hosp_02",
+      "needs": {
+        "pet_care_by": "07:00",
+        "school_pickup_by": null,
+        "overnight_bag": true,
+        "pharmacy_tonight": false,
+        "parking": true,
+        "hotel_for": null
+      }
+    },
+    {
+      "situation": "admitted",
+      "local_time": "02:15",
+      "weekday": "Sat",
+      "on_call": [
+        "spouse",
+        "child_a",
+        "child_b"
+      ],
+      "notify": [],
+      "place": "hosp_02",
+      "needs": {
+        "pet_care_by": null,
+        "school_pickup_by": null,
+        "overnight_bag": true,
+        "pharmacy_tonight": true,
+        "parking": true,
+        "hotel_for": "spouse"
+      }
+    },
+    {
+      "situation": "fall_at_home",
+      "local_time": "19:05",
+      "weekday": "Wed",
+      "on_call": [
+        "child_a"
+      ],
+      "notify": [
+        "aunt",
+        "spouse"
+      ],
+      "place": "home",
+      "needs": {
+        "pet_care_by": "21:30",
+        "school_pickup_by": null,
+        "overnight_bag": false,
+        "pharmacy_tonight": false,
+        "parking": false,
+        "hotel_for": null
+      }
+    },
+    {
+      "situation": "power_outage",
+      "local_time": "14:20",
+      "weekday": "Thu",
+      "on_call": [
+        "child_b"
+      ],
+      "notify": [],
+      "place": "home",
+      "needs": {
+        "pet_care_by": "18:00",
+        "school_pickup_by": "15:10",
+        "overnight_bag": false,
+        "pharmacy_tonight": false,
+        "parking": false,
+        "hotel_for": null
+      }
+    },
+    {
+      "situation": "unknown",
+      "local_time": "04:50",
+      "weekday": "Sun",
+      "on_call": [
+        "spouse",
+        "child_b"
+      ],
+      "notify": [
+        "aunt"
+      ],
+      "place": "home",
+      "needs": {
+        "pet_care_by": null,
+        "school_pickup_by": null,
+        "overnight_bag": false,
+        "pharmacy_tonight": false,
+        "parking": false,
+        "hotel_for": null
+      }
+    },
+    {
+      "situation": "er_visit",
+      "local_time": "21:10",
+      "weekday": "Fri",
+      "on_call": [
+        "child_a",
+        "spouse",
+        "child_b"
+      ],
+      "notify": [
+        "aunt"
+      ],
+      "place": "hosp_02",
+      "needs": {
+        "pet_care_by": "23:00",
+        "school_pickup_by": null,
+        "overnight_bag": true,
+        "pharmacy_tonight": false,
+        "parking": true,
+        "hotel_for": null
+      }
+    },
+    {
+      "situation": "admitted",
+      "local_time": "09:30",
+      "weekday": "Mon",
+      "on_call": [
+        "child_b"
+      ],
+      "notify": [
+        "spouse"
+      ],
+      "place": "hosp_02",
+      "needs": {
+        "pet_care_by": "17:00",
+        "school_pickup_by": "15:20",
+        "overnight_bag": true,
+        "pharmacy_tonight": false,
+        "parking": true,
+        "hotel_for": null
+      }
+    },
+    {
+      "situation": "fall_at_home",
+      "local_time": "23:55",
+      "weekday": "Sat",
+      "on_call": [
+        "child_a",
+        "child_b"
+      ],
+      "notify": [
+        "aunt"
+      ],
+      "place": "home",
+      "needs": {
+        "pet_care_by": null,
+        "school_pickup_by": null,
+        "overnight_bag": false,
+        "pharmacy_tonight": true,
+        "parking": false,
+        "hotel_for": null
+      }
+    },
+    {
+      "situation": "admitted",
+      "local_time": "03:15",
+      "weekday": "Sat",
+      "on_call": [
+        "child_a",
+        "spouse",
+        "child_b"
+      ],
+      "notify": [],
+      "place": "hosp_02",
+      "needs": {
+        "pet_care_by": null,
+        "school_pickup_by": null,
+        "overnight_bag": true,
+        "pharmacy_tonight": false,
+        "parking": false,
+        "hotel_for": "spouse"
+      }
+    },
+    {
+      "situation": "fall_at_home",
+      "local_time": "19:05",
+      "weekday": "Wed",
+      "on_call": [
+        "child_b"
+      ],
+      "notify": [
+        "child_a",
+        "aunt"
+      ],
+      "place": "home",
+      "needs": {
+        "pet_care_by": "21:00",
+        "school_pickup_by": null,
+        "overnight_bag": false,
+        "pharmacy_tonight": false,
+        "parking": false,
+        "hotel_for": null
+      }
+    },
+    {
+      "situation": "power_outage",
+      "local_time": "06:30",
+      "weekday": "Fri",
+      "on_call": [
+        "spouse",
+        "child_b"
+      ],
+      "notify": [
+        "aunt"
+      ],
+      "place": "home",
+      "needs": {
+        "pet_care_by": "07:45",
+        "school_pickup_by": "15:20",
+        "overnight_bag": false,
+        "pharmacy_tonight": false,
+        "parking": false,
+        "hotel_for": null
+      }
+    },
+    {
+      "situation": "fall_at_home",
+      "local_time": "03:15",
+      "weekday": "Sat",
+      "on_call": [
+        "child_a",
+        "spouse",
+        "child_b"
+      ],
+      "notify": [],
+      "place": "home",
+      "needs": {
+        "pet_care_by": null,
+        "school_pickup_by": null,
+        "overnight_bag": false,
+        "pharmacy_tonight": false,
+        "parking": false,
+        "hotel_for": null
+      }
+    },
+    {
+      "situation": "admitted",
+      "local_time": "14:05",
+      "weekday": "Wed",
+      "on_call": [
+        "spouse",
+        "child_b"
+      ],
+      "notify": [
+        "aunt",
+        "child_a"
+      ],
+      "place": "hosp_02",
+      "needs": {
+        "pet_care_by": "18:00",
+        "school_pickup_by": "15:30",
+        "overnight_bag": true,
+        "pharmacy_tonight": false,
+        "parking": true,
+        "hotel_for": null
+      }
+    },
+    {
+      "situation": "power_outage",
+      "local_time": "19:50",
+      "weekday": "Fri",
+      "on_call": [
+        "child_b"
+      ],
+      "notify": [
+        "aunt"
+      ],
+      "place": "home",
+      "needs": {
+        "pet_care_by": "21:00",
+        "school_pickup_by": null,
+        "overnight_bag": false,
+        "pharmacy_tonight": true,
+        "parking": false,
+        "hotel_for": "aunt"
+      }
+    },
+    {
+      "situation": "unknown",
+      "local_time": "23:55",
+      "weekday": "Sun",
+      "on_call": [
+        "child_a",
+        "child_b",
+        "spouse"
+      ],
+      "notify": [],
+      "place": null,
+      "needs": {
+        "pet_care_by": null,
+        "school_pickup_by": null,
+        "overnight_bag": false,
+        "pharmacy_tonight": false,
+        "parking": false,
+        "hotel_for": null
+      }
+    },
+    {
+      "situation": "er_visit",
+      "local_time": "08:20",
+      "weekday": "Thu",
+      "on_call": [
+        "spouse",
+        "child_a"
+      ],
+      "notify": [
+        "aunt"
+      ],
+      "place": "hosp_02",
+      "needs": {
+        "pet_care_by": null,
+        "school_pickup_by": "15:00",
+        "overnight_bag": false,
+        "pharmacy_tonight": false,
+        "parking": true,
+        "hotel_for": null
+      }
+    },
+    {
+      "situation": "admitted",
+      "local_time": "01:30",
+      "weekday": "Mon",
+      "on_call": [
+        "child_b",
+        "spouse",
+        "child_a"
+      ],
+      "notify": [
+        "child_a",
+        "aunt"
+      ],
+      "place": "hosp_02",
+      "needs": {
+        "pet_care_by": "07:00",
+        "school_pickup_by": null,
+        "overnight_bag": true,
+        "pharmacy_tonight": false,
+        "parking": true,
+        "hotel_for": "spouse"
+      }
+    },
+    {
+      "situation": "fall_at_home",
+      "local_time": "16:40",
+      "weekday": "Sat",
+      "on_call": [
+        "child_a"
+      ],
+      "notify": [
+        "aunt"
+      ],
+      "place": "home",
+      "needs": {
+        "pet_care_by": "19:00",
+        "school_pickup_by": null,
+        "overnight_bag": false,
+        "pharmacy_tonight": true,
+        "parking": false,
+        "hotel_for": null
+      }
+    },
+    {
+      "situation": "power_outage",
+      "local_time": "05:45",
+      "weekday": "Wed",
+      "on_call": [
+        "spouse",
+        "child_a",
+        "child_b"
+      ],
+      "notify": [],
+      "place": "home",
+      "needs": {
+        "pet_care_by": "06:30",
+        "school_pickup_by": null,
+        "overnight_bag": false,
+        "pharmacy_tonight": false,
+        "parking": false,
+        "hotel_for": null
+      }
+    },
+    {
+      "situation": "er_visit",
+      "local_time": "21:10",
+      "weekday": "Fri",
+      "on_call": [
+        "child_a",
+        "spouse"
+      ],
+      "notify": [
+        "aunt"
+      ],
+      "place": "hosp_02",
+      "needs": {
+        "pet_care_by": "22:30",
+        "school_pickup_by": null,
+        "overnight_bag": true,
+        "pharmacy_tonight": true,
+        "parking": true,
+        "hotel_for": "aunt"
+      }
+    },
+    {
+      "situation": "admitted",
+      "local_time": "02:50",
+      "weekday": "Sun",
+      "on_call": [
+        "spouse",
+        "child_b"
+      ],
+      "notify": [
+        "aunt",
+        "child_a"
+      ],
+      "place": "hosp_02",
+      "needs": {
+        "pet_care_by": "08:30",
+        "school_pickup_by": null,
+        "overnight_bag": true,
+        "pharmacy_tonight": false,
+        "parking": true,
+        "hotel_for": null
+      }
+    },
+    {
+      "situation": "er_visit",
+      "local_time": "18:25",
+      "weekday": "Thu",
+      "on_call": [
+        "child_b",
+        "child_a",
+        "spouse"
+      ],
+      "notify": [],
+      "place": "hosp_02",
+      "needs": {
+        "pet_care_by": "20:00",
+        "school_pickup_by": null,
+        "overnight_bag": false,
+        "pharmacy_tonight": false,
+        "parking": true,
+        "hotel_for": null
+      }
+    },
+    {
+      "situation": "fall_at_home",
+      "local_time": "06:10",
+      "weekday": "Mon",
+      "on_call": [
+        "spouse",
+        "child_b"
+      ],
+      "notify": [
+        "aunt"
+      ],
+      "place": "home",
+      "needs": {
+        "pet_care_by": "07:30",
+        "school_pickup_by": "15:30",
+        "overnight_bag": false,
+        "pharmacy_tonight": false,
+        "parking": false,
+        "hotel_for": null
+      }
+    },
+    {
+      "situation": "power_outage",
+      "local_time": "22:15",
+      "weekday": "Sat",
+      "on_call": [
+        "child_a",
+        "child_b"
+      ],
+      "notify": [
+        "aunt",
+        "spouse"
+      ],
+      "place": "home",
+      "needs": {
+        "pet_care_by": "23:00",
+        "school_pickup_by": null,
+        "overnight_bag": true,
+        "pharmacy_tonight": true,
+        "parking": false,
+        "hotel_for": "child_a"
+      }
+    },
+    {
+      "situation": "admitted",
+      "local_time": "11:00",
+      "weekday": "Fri",
+      "on_call": [
+        "spouse"
+      ],
+      "notify": [
+        "child_b"
+      ],
+      "place": "hosp_02",
+      "needs": {
+        "pet_care_by": null,
+        "school_pickup_by": "14:45",
+        "overnight_bag": false,
+        "pharmacy_tonight": false,
+        "parking": true,
+        "hotel_for": null
+      }
+    },
+    {
+      "situation": "er_visit",
+      "local_time": "00:20",
+      "weekday": "Wed",
+      "on_call": [
+        "child_a",
+        "child_b"
+      ],
+      "notify": [
+        "aunt"
+      ],
+      "place": "hosp_02",
+      "needs": {
+        "pet_care_by": "01:30",
+        "school_pickup_by": null,
+        "overnight_bag": true,
+        "pharmacy_tonight": false,
+        "parking": true,
+        "hotel_for": null
+      }
+    },
+    {
+      "situation": "unknown",
+      "local_time": "20:05",
+      "weekday": "Mon",
+      "on_call": [
+        "spouse",
+        "child_a",
+        "child_b"
+      ],
+      "notify": [
+        "aunt"
+      ],
+      "place": "home",
+      "needs": {
+        "pet_care_by": "21:00",
+        "school_pickup_by": null,
+        "overnight_bag": false,
+        "pharmacy_tonight": false,
+        "parking": false,
+        "hotel_for": null
+      }
+    },
+    {
+      "situation": "fall_at_home",
+      "local_time": "13:20",
+      "weekday": "Thu",
+      "on_call": [
+        "child_b"
+      ],
+      "notify": [],
+      "place": "home",
+      "needs": {
+        "pet_care_by": "15:00",
+        "school_pickup_by": "15:30",
+        "overnight_bag": false,
+        "pharmacy_tonight": false,
+        "parking": false,
+        "hotel_for": null
+      }
+    },
+    {
+      "situation": "admitted",
+      "local_time": "23:30",
+      "weekday": "Tue",
+      "on_call": [
+        "child_a",
+        "spouse",
+        "child_b"
+      ],
+      "notify": [
+        "aunt",
+        "child_b"
+      ],
+      "place": "hosp_02",
+      "needs": {
+        "pet_care_by": "00:30",
+        "school_pickup_by": null,
+        "overnight_bag": true,
+        "pharmacy_tonight": true,
+        "parking": true,
+        "hotel_for": "spouse"
+      }
+    },
+    {
+      "situation": "er_visit",
+      "local_time": "04:40",
+      "weekday": "Sun",
+      "on_call": [
+        "child_b",
+        "spouse"
+      ],
+      "notify": [
+        "aunt"
+      ],
+      "place": "hosp_02",
+      "needs": {
+        "pet_care_by": "06:00",
+        "school_pickup_by": null,
+        "overnight_bag": false,
+        "pharmacy_tonight": false,
+        "parking": true,
+        "hotel_for": null
+      }
+    },
+    {
+      "situation": "power_outage",
+      "local_time": "15:45",
+      "weekday": "Wed",
+      "on_call": [
+        "child_a"
+      ],
+      "notify": [],
+      "place": "home",
+      "needs": {
+        "pet_care_by": null,
+        "school_pickup_by": "16:00",
+        "overnight_bag": false,
+        "pharmacy_tonight": false,
+        "parking": false,
+        "hotel_for": null
+      }
+    },
+    {
+      "situation": "fall_at_home",
+      "local_time": "21:50",
+      "weekday": "Fri",
+      "on_call": [
+        "child_b",
+        "child_a"
+      ],
+      "notify": [
+        "aunt"
+      ],
+      "place": "home",
+      "needs": {
+        "pet_care_by": "22:45",
+        "school_pickup_by": null,
+        "overnight_bag": true,
+        "pharmacy_tonight": false,
+        "parking": false,
+        "hotel_for": null
+      }
+    },
+    {
+      "situation": "er_visit",
+      "local_time": "09:30",
+      "weekday": "Sat",
+      "on_call": [
+        "spouse",
+        "child_b"
+      ],
+      "notify": [
+        "aunt"
+      ],
+      "place": "hosp_02",
+      "needs": {
+        "pet_care_by": "11:00",
+        "school_pickup_by": null,
+        "overnight_bag": false,
+        "pharmacy_tonight": false,
+        "parking": true,
+        "hotel_for": null
+      }
+    },
+    {
+      "situation": "admitted",
+      "local_time": "17:15",
+      "weekday": "Mon",
+      "on_call": [
+        "child_a",
+        "child_b"
+      ],
+      "notify": [],
+      "place": "hosp_02",
+      "needs": {
+        "pet_care_by": "19:30",
+        "school_pickup_by": "15:00",
+        "overnight_bag": true,
+        "pharmacy_tonight": true,
+        "parking": true,
+        "hotel_for": "child_b"
+      }
+    },
+    {
+      "situation": "er_visit",
+      "local_time": "19:00",
+      "weekday": "Sun",
+      "on_call": [
+        "spouse"
+      ],
+      "notify": [
+        "child_a",
+        "aunt"
+      ],
+      "place": "hosp_02",
+      "needs": {
+        "pet_care_by": null,
+        "school_pickup_by": null,
+        "overnight_bag": false,
+        "pharmacy_tonight": false,
+        "parking": true,
+        "hotel_for": null
+      }
+    },
+    {
+      "situation": "fall_at_home",
+      "local_time": "02:15",
+      "weekday": "Sat",
+      "on_call": [
+        "child_a",
+        "spouse"
+      ],
+      "notify": [],
+      "place": "home",
+      "needs": {
+        "hotel_for": null,
+        "overnight_bag": false,
+        "pharmacy_tonight": false,
+        "parking": false,
+        "pet_care_by": null,
+        "school_pickup_by": null
+      }
+    },
+    {
+      "situation": "admitted",
+      "local_time": "19:10",
+      "weekday": "Thu",
+      "on_call": [
+        "spouse",
+        "child_b",
+        "child_a"
+      ],
+      "notify": [
+        "aunt",
+        "child_a"
+      ],
+      "place": "hosp_02",
+      "needs": {
+        "hotel_for": "aunt",
+        "overnight_bag": true,
+        "pharmacy_tonight": true,
+        "parking": true,
+        "pet_care_by": "21:00",
+        "school_pickup_by": "15:30"
+      }
+    },
+    {
+      "situation": "power_outage",
+      "local_time": "06:50",
+      "weekday": "Wed",
+      "on_call": [
+        "child_b"
+      ],
+      "notify": [
+        "spouse"
+      ],
+      "place": "home",
+      "needs": {
+        "hotel_for": null,
+        "overnight_bag": false,
+        "pharmacy_tonight": false,
+        "parking": false,
+        "pet_care_by": "08:00",
+        "school_pickup_by": "15:45"
+      }
+    },
+    {
+      "situation": "admitted",
+      "local_time": "03:15",
+      "weekday": "Sat",
+      "on_call": [
+        "spouse",
+        "child_a",
+        "child_b"
+      ],
+      "notify": [],
+      "place": "hosp_02",
+      "needs": {
+        "pet_care_by": null,
+        "school_pickup_by": null,
+        "overnight_bag": true,
+        "pharmacy_tonight": false,
+        "parking": false,
+        "hotel_for": "spouse"
+      }
+    },
+    {
+      "situation": "fall_at_home",
+      "local_time": "19:05",
+      "weekday": "Wed",
+      "on_call": [
+        "child_a"
+      ],
+      "notify": [
+        "aunt",
+        "child_b"
+      ],
+      "place": "home",
+      "needs": {
+        "pet_care_by": "21:00",
+        "school_pickup_by": null,
+        "overnight_bag": false,
+        "pharmacy_tonight": false,
+        "parking": false,
+        "hotel_for": null
+      }
+    },
+    {
+      "situation": "power_outage",
+      "local_time": "06:30",
+      "weekday": "Thu",
+      "on_call": [
+        "child_b"
+      ],
+      "notify": [
+        "aunt"
+      ],
+      "place": "home",
+      "needs": {
+        "pet_care_by": "07:45",
+        "school_pickup_by": "15:20",
+        "overnight_bag": false,
+        "pharmacy_tonight": false,
+        "parking": false,
+        "hotel_for": null
+      }
+    },
+    {
+      "situation": "unknown",
+      "local_time": "01:50",
+      "weekday": "Fri",
+      "on_call": [
+        "spouse",
+        "child_b"
+      ],
+      "notify": [
+        "child_a"
+      ],
+      "place": "home",
+      "needs": {
+        "pet_care_by": "02:30",
+        "school_pickup_by": null,
+        "overnight_bag": false,
+        "pharmacy_tonight": false,
+        "parking": false,
+        "hotel_for": null
+      }
+    }
+  ]
+}

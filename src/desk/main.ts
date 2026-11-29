@@ -6,6 +6,8 @@
  *   bun run src/desk/main.ts audit [--root <dir>] [--canaries <file>]     (live Pinecone; writes <root>/reports/audit.json)
  *   bun run src/desk/main.ts prep  [--root <dir>] [--namespace demo] [--place <id>] [--kinds a,b] [--page <url>]…
  *                                  [--budget 0.05]   (live Apify + Pinecone, local Ollama for --page; reports/prep.json)
+ *   bun run src/desk/main.ts tabletop [--root <dir>] [--namespace demo] [--n 200]   (Claude writes tabletop/scenarios.json)
+ *   bun run src/desk/main.ts tabletop --judge [--scenarios <file>] [--jev …] [--record]   (Jev → decks/deck-1N.json)
  *
  * Defaults: Jev and Link from backendsFromEnv() (Setup B: fixtures, off); Jev fixtures from BG_JEV_FIXTURES or
  * <root>/fixtures/jev; city memory and lessons from Pinecone unless --city off or BG_CITY=off; the ledger in
@@ -16,7 +18,7 @@
  * file in the demo directory of the repo checkout the command runs in (read at run time, so none of it is bundled).
  * A file dropped into <root>/audit/ is deleted once read.
  */
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { ledger } from "../core/ledger.ts";
@@ -30,6 +32,7 @@ import { PLACE_KINDS, type PlaceKind } from "./places.ts";
 import { PREP_BUDGET_USD, runPrep } from "./prep.ts";
 import { openDesk, runDeskOnce, type DeskOptions } from "./runner.ts";
 import { apifyRuns, apifyStore } from "./sommelier.ts";
+import { judgeScenarios, writeScenarios, type ScenarioFile } from "./tabletop.ts";
 import { ollamaReader } from "./webreader.ts";
 
 export { rrf } from "./city.ts";
@@ -41,11 +44,26 @@ const SERVE_POLL_MS = 500;
 const SERVE_ERROR_BACKOFF_MS = 2_000;
 const SERVE_STOP_GRACE_MS = 5_000;
 /** Commands of the full desk (BUILD_SPEC §5 W3) that this version does not have yet. */
-const NOT_BUILT = ["tabletop", "probe", "metrics"];
+const NOT_BUILT = ["probe", "metrics"];
 const USAGE = "usage: desk once --root <dir> | serve [--root <dir>] | audit [--canaries <file>] | prep [--namespace <ns>] [--page <url>]\n";
 const PREP_KINDS: readonly PlaceKind[] = ["pharmacy", "parking", "hotel", "urgent_care"];
 
-type Values = { root?: string; jev?: string; fixtures?: string; record?: boolean; city?: string; canaries?: string; namespace?: string; place?: string; kinds?: string; page?: string[]; budget?: string };
+type Values = {
+  root?: string;
+  jev?: string;
+  fixtures?: string;
+  record?: boolean;
+  city?: string;
+  canaries?: string;
+  namespace?: string;
+  place?: string;
+  kinds?: string;
+  page?: string[];
+  budget?: string;
+  n?: string;
+  judge?: boolean;
+  scenarios?: string;
+};
 
 async function main(argv: readonly string[]): Promise<number> {
   const { values, positionals } = parseArgs({
@@ -63,10 +81,13 @@ async function main(argv: readonly string[]): Promise<number> {
       kinds: { type: "string" },
       page: { type: "string", multiple: true },
       budget: { type: "string" },
+      n: { type: "string" },
+      judge: { type: "boolean" },
+      scenarios: { type: "string" },
     },
   });
   const cmd = positionals[0] ?? "";
-  if (!["once", "serve", "audit", "prep"].includes(cmd)) {
+  if (!["once", "serve", "audit", "prep", "tabletop"].includes(cmd)) {
     process.stderr.write(NOT_BUILT.includes(cmd) ? `desk: "${cmd}" is not built in this desk version\n` : USAGE);
     return 2;
   }
@@ -78,6 +99,7 @@ async function main(argv: readonly string[]): Promise<number> {
   process.env.AGENT_HOME ??= join(root, "agent");
   if (cmd === "audit") return audit(root, values);
   if (cmd === "prep") return prep(root, values);
+  if (cmd === "tabletop") return tabletop(root, values);
   const opts = deskOptions(root, values);
   if (cmd === "once") {
     const r = await runDeskOnce(opts);
@@ -165,6 +187,27 @@ async function prep(root: string, v: Values): Promise<number> {
   mkdirSync(dir, { recursive: true });
   writeFileSync(join(dir, "prep.json"), `${JSON.stringify(report, null, 2)}\n`);
   process.stdout.write(`${JSON.stringify(report)}\n`);
+  return 0;
+}
+
+/** Write the tabletop nights (Claude), or judge them (Jev) into label decks in <root>/decks. Prints a summary. */
+async function tabletop(root: string, v: Values): Promise<number> {
+  const namespace = v.namespace ?? "demo";
+  const { config, issues } = loadDeskConfig(root, namespace);
+  if (!config) throw new RangeError(`tabletop: no desk config for ${namespace} in ${root}: ${issues[0] ?? "missing"}`);
+  const file = v.scenarios ?? join(root, "tabletop", "scenarios.json");
+  if (!v.judge) {
+    const out = await writeScenarios(config, Number(v.n ?? 200));
+    mkdirSync(join(root, "tabletop"), { recursive: true });
+    writeFileSync(file, `${JSON.stringify(out, null, 2)}\n`);
+    process.stdout.write(`${JSON.stringify({ file, scenarios: out.scenarios.length, rejected: out.rejected, calls: out.calls, cost_usd: out.cost_usd })}\n`);
+    return 0;
+  }
+  const scenarios = JSON.parse(readFileSync(file, "utf8")) as ScenarioFile;
+  const r = await judgeScenarios(scenarios, config, deskOptions(root, v).jev);
+  mkdirSync(join(root, "decks"), { recursive: true });
+  for (const d of r.decks) writeFileSync(join(root, "decks", `${d.deck_id}.json`), `${JSON.stringify(d)}\n`);
+  process.stdout.write(`${JSON.stringify({ decks: r.decks.map((d) => [d.deck_id, d.purpose, d.items.length]), p_source: r.p_source, models: r.models, calls: r.calls, cost_usd: r.cost_usd })}\n`);
   return 0;
 }
 
