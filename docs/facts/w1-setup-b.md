@@ -102,3 +102,21 @@ incident 800653: resolved; GET /v1/sprites/bgx-glass-d-800653 → 404
   (no Box connection yet); cpu_stat exec 103 ms; destroy 204 in 288 ms, 404 confirmed 396 ms after the DELETE.
 - No call timed out or was retried (every `call` row has one attempt).
 - The run's ledger and ops.db stay on bg-door under `/home/sprite/bg-door/spike/w1-st/run1/` for review.
+
+## 6. Door-side again, with W2's glass
+
+Same script, `--glass` = `src/glass/main.ts` bundled on the laptop at commit 688d41f (207,593 B), 10:58:15–10:58:21 UTC,
+slot A held 10:58:14–10:58:32. One door-token birth (my total today: 4 of the team's 25). Exit 0:
+
+```
+incident 800658: glass bgx-glass-d-800658, PIN → ER sheet 2519 ms
+incident 800658: resolved; GET /v1/sprites/bgx-glass-d-800658 → 404
+```
+
+- Birth rows: create 287 ms, egress_set 126, egress_readback 186, push 203, service 129; first status and er_sheet
+  1163 and 1183 ms after the service PUT (W2's glass reads the fake Box seed from RAM and renders the ER sheet).
+- postmortem_ready: ok, files postmortem and review, 11 Box writes, 0 outside the window. The ledger's
+  `incident/resolved` row carries `box_writes_outside_window: 0` and `provider_bytes_out: 0`.
+- 27 `call` rows, none retried; 9 fs/renames, all 200. Laptop check afterwards: `status=404`; `sprite list`: bg-door, hg-dev.
+- So the door-side path that Setup A will run takes about 2.5 s from the PIN to the ER sheet with the fake Box. The
+  gateway Box adds its own mount and upload (§6 budgets 2.5 s and 1.5 s); that is unmeasured until Box is connected.
