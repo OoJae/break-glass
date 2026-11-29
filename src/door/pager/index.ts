@@ -94,6 +94,15 @@ export class PageCapError extends Error {
   }
 }
 
+/**
+ * The scan's pages (escalation rule 1): every on-call role at once, each with its rank. Notify-only members (rank null)
+ * are not paged. `page` is the door's builder (page id, signed links, renderPage). One failure never hides the others.
+ */
+export async function pageOnCall(pager: Pager, family: FamilyConfig, page: (role: RoleId, rank: number) => OutgoingPage): Promise<Array<PromiseSettledResult<PageReceipt>>> {
+  const onCall = family.roster.filter((m) => m.rank !== null).sort((a, b) => a.rank! - b.rank!);
+  return Promise.allSettled(onCall.map((m) => pager.send(page(m.role, m.rank!))));
+}
+
 const SYSTEM = "sys";
 
 interface Entry {

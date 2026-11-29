@@ -32,6 +32,7 @@ import {
   createPager,
   createPushover,
   pageCopyOf,
+  pageOnCall,
   pagePriority,
   type DoorPager,
   type PagerEvent,
@@ -121,9 +122,13 @@ function door(opts: { backend?: "webphones" | "pushover"; pushover?: (path: stri
     pushover: transport,
   });
   const scan: Door["scan"] = async (incidentId) => {
-    const f = familyOf(MODES.get(incidentId)!);
-    const pages = f.roster.filter((m) => m.rank !== null).map((m) => page(incidentId, m.role, "incident_open", { rank: m.rank!, place: "hosp_02", local_time: "02:07" }));
-    await Promise.all(pages.map((p) => pager.send(p)));
+    const pages: OutgoingPage[] = [];
+    const settled = await pageOnCall(pager, familyOf(MODES.get(incidentId)!), (role, rank) => {
+      const p = page(incidentId, role, "incident_open", { rank, place: "hosp_02", local_time: "02:07" });
+      pages.push(p);
+      return p;
+    });
+    expect(settled.every((r) => r.status === "fulfilled")).toBe(true);
     return pages;
   };
   return {
@@ -381,6 +386,13 @@ describe("pushover", () => {
     await expect(client.send(msg)).rejects.toBeInstanceOf(PushoverRejectedError);
     await expect(client.send({ ...msg, message: "y" })).rejects.toThrow("HTTP 429");
     expect(calls.length).toBe(2);
+  });
+
+  test("at the scan, one page Pushover refuses does not stop the others", async () => {
+    const d = door({ backend: "pushover", pushover: (path, o) => (path === "/1/messages.json" && (o.json as { user: string }).user === key("child_b") ? status(400) : undefined) });
+    const settled = await pageOnCall(d.pager, REAL, (role, rank) => d.page("800103", role, "incident_open", { rank, place: "hosp_02", local_time: "02:07" }));
+    expect(settled.map((r) => r.status)).toEqual(["rejected", "fulfilled", "fulfilled"]);
+    expect(d.pager.views("800103").map((v) => v.role)).toEqual(["child_b", "child_a", "spouse"]);
   });
 
   test("a 5xx is not retried at once; the next 60 s re-ring tries again", async () => {
