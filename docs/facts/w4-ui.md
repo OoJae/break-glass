@@ -134,3 +134,31 @@ headless.
   the fake door's test capability nor its PIN left the page.
 - Consequence for Setup A: the Pages copy can reach the door only once the bg-door URL is public and the door itself
   answers `OPTIONS /api/scan` with the family's origin. Today the Sprites URL proxy answers the preflight first.
+
+### Fix round: the scan page's tries and phone tree (commit 45897e4)
+
+Checked at 11:24 to 11:27 UTC in Chromium (Playwright). The Pages site was assembled like `.github/workflows/pages.yml`
+and served by a scratch Bun server. Its `config.json` named a local "door" that logs each request and never answers.
+Each try (config.json or one POST) now gives up after 5 s, and the phone tree timer starts on the tap.
+
+- **config.json at once, door silent** (tap at 11:24:39.147):
+  - The door got `OPTIONS /api/scan` at +0.015, +6.014, +13.019 and +22.025 s: 5 s per try, then waits of 1, 2 and 4 s.
+  - The phone tree showed at +10.011 s.
+  - At +27.026 s the page said "The door did not answer.", hid "This page is still trying the door." and enabled
+    the button again.
+  - The page's own origin got no POST. Screenshot: `w4-screens/scan-360-door-silent.png`.
+- **config.json 404** (tap at 11:25:36.217):
+  - The tree and "This copy of the page does not know the family's door, so your PIN was not sent." showed at +12 ms.
+  - Nothing went to the door or to the page's own `/api/scan`.
+- **config.json held 25 s per request**, the verifier's case (tap at 11:25:52.550, 1.3 s after load):
+  - The tree showed at +10.004 s.
+  - The page's own config.json tries started at load, then 6.0, 13.0 and 22.0 s later. All four timed out.
+  - The service worker's install had also asked for config.json. That copy came back when the hold ended (25 s), so
+    the worker cached it.
+  - The tap's second config.json try went through the worker. Its 3 s network wait ran out and the cached copy
+    answered.
+  - The door got its first `OPTIONS` at 11:26:19.252 (+26.7 s), then +6.0, +7.0 and +9.0 s apart.
+  - "The door did not answer." came at +53.716 s. The tree was up the whole time from +10 s.
+
+The same commit on hg-dev (Bun 1.4.4, `~/dev-w4`, synced with the §0 tar at 11:23:45 UTC) gave 228 pass, 0 fail,
+2912 `expect()` calls and tsc exit 0. The laptop (Bun 1.4.5) gave the same counts.
