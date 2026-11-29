@@ -280,6 +280,11 @@ describe("pass 2: what the UI, the ledger and the desk see", () => {
     const pageRows = ledger().recent(500, "page").map((row) => (row.data as { family?: { incident_id: string } }).family).filter((d) => d?.incident_id === id);
     expect(pageRows.length).toBeGreaterThanOrEqual(5);
     for (const row of ledger().recent(500, "page")) expect(validateLedgerData("page", row.data)).toEqual([]);
+    // While the drill is live, the pager re-rings its unacked pages (priority 0: the door re-sends every 60 s).
+    const beforeRering = ofType(s.events, "page").length;
+    s.tick(61_000);
+    await s.pager.tick();
+    expect(ofType(s.events, "page").length).toBeGreaterThan(beforeRering);
     await s.runtime.resolve(s.ops.incident(id)!, "max_age", null);
     const pagesAfter = ofType(s.events, "page").length;
     for (let i = 0; i < 6; i++) {
@@ -310,6 +315,22 @@ describe("pass 2: what the UI, the ledger and the desk see", () => {
       await s.pager.tick();
     }
     expect(ofType(s.events, "page").length).toBe(pagesAfter);
+  });
+
+  test("a real incident whose glass fails keeps its pages ringing (the emergency is not over); its glass is deleted", async () => {
+    const s = setup();
+    const r = await s.post("/api/scan", { cap: TEST_CAPABILITY, pin: TEST_PIN });
+    const id = r.incident_id as string;
+    await s.runtime.pending();
+    await (await s.glassOut(`bgx-glass-r-${id}`)).write("status", id, { ...status("failed"), error: "box_unreachable" });
+    await s.courier.pollGlass(s.ops.incident(id)!);
+    await s.runtime.pending();
+    expect(s.ops.incident(id)).toMatchObject({ state: "failed" });
+    expect(s.fake.sprites.has(`bgx-glass-r-${id}`)).toBe(false);
+    // Priority 2 pages ring through Pushover's own retry; the pager still escalates to the next person after 3 min.
+    s.tick(181_000);
+    await s.pager.tick();
+    expect(s.pager.views(id).some((v) => v.template_id === "escalation")).toBe(true);
   });
 
   test("registry-phase (demo): egress is locked and read back once the model is loading", async () => {
