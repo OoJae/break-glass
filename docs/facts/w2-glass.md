@@ -12,6 +12,21 @@ Everything here was run, not assumed. Synthetic data only (the W2 fixtures and W
 - The same bytes come out of the bundle (`bun build src/glass/main.ts --target=bun`, then `bun run glass.js render …`)
   and out of a glass running on W6's fake Box with the same seed (test `glass.fakebox`).
 
+## Pass 2 (10:00–10:33 UTC)
+
+- **The sheet names editors as the family does.** `medical/dad.md` v3 is by Box user `u-mom`, whose account name in W6's
+  demo seed is "Linda Demo". The sheet now says "v3 by Mom", from incident.json's roster (`box_user_id` → display
+  name), as the on-call list and the pages do. So the render of `demo/binder.seed.json` changed:
+  - sha256 `7c2a367f5e798a4cf8e79b1013b6b620ecaa459f1b5544c0bab41a7487bb02a7`, 2,305 bytes (was `fbda0682…2189`, 2,319);
+  - the same on the laptop (Bun 1.4.5), on hg-dev (Bun 1.4.4, two renders, `cmp` equal) and from the bundle.
+- **Bundle:** 207,593 B at commit 688d41f (the loop, shelf, model and proposals added about 58 KB). W5's limit is 1 MiB.
+- **Tests on hg-dev** (`~/dev-w2`, synced at 10:31 UTC, commit 688d41f): `bun test test/glass test/box test/ollama
+  test/contracts test/airlock-io` gave 256 pass, 0 fail, 42.0 s; `bunx tsc --noEmit -p tsconfig/w2.json` was clean.
+- **The whole suite on the laptop** (`bun test`, 10:28 UTC, commit 71380db): 994 pass, 0 fail, 62.6 s. In pass 1,
+  `glass.serve` failed in the full run because `provider_bytes_out` read the process-wide ledger, which the partner
+  tests fill. Each test glass now gets its own ledger (`GlassOptions.ledger`).
+- **The registry phase on a real glass:** see `docs/facts/w2-model-on-glass.md`.
+
 ## Bundle
 
 - `bun build src/glass/main.ts --target=bun`: 147.7 KB at commit 8aaf12b, 149,415 B with `proof box-delete` (773f692).
