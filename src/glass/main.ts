@@ -2,7 +2,7 @@
  * The glass (BUILD_SPEC §5 W2): the one computer that may read the family binder, for one incident.
  *
  *   bun run glass.js serve                                              the service the door starts
- *   bun run glass.js proof box-delete                                   try to delete the ER sheet; print the refusal
+ *   bun run glass.js proof box-delete                                   try to delete a timeline file; print the refusal
  *   bun run glass.js render --seed <seed.json> --incident <incident.json> [--now <iso>]
  *                                                                       print the ER sheet a fake-Box seed gives
  *

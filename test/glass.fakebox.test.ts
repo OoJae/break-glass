@@ -12,7 +12,8 @@ import { binderFromSeed } from "../src/glass/boxmount.ts";
 import { erSheetInputFrom, renderErSheet } from "../src/glass/ersheet.ts";
 import { incidentBox, startGlass, type GlassHandle } from "../src/glass/main.ts";
 import { proofBoxDelete } from "../src/glass/proof.ts";
-import { parseEnvelope, V, type FakeBoxSeed } from "../src/shared/contracts.ts";
+import { createOutbox, nodeFs } from "../src/shared/airlock-io.ts";
+import { parseEnvelope, V, type BoxPort, type FakeBoxSeed } from "../src/shared/contracts.ts";
 import { loadIncident } from "./fixtures/glass/fixtures.ts";
 
 process.env.AGENT_HOME ??= mkdtempSync(join(tmpdir(), "glass-fakebox-agent-"));
@@ -70,17 +71,38 @@ describe("glass over W6's fake Box (Setup B)", () => {
     expect(roster!.kind === "roster" && roster!.body).toMatchObject({ source: "initial", changed_by: "human", edited_by: "child_b" });
   });
 
-  test("proof box-delete: the fake Box refuses, the line says simulated, and the sheet is still there", async () => {
+  test("proof box-delete aims at the incident's first timeline file, never the ER sheet; the fake Box refuses (simulated) and both stay", async () => {
     const { shm } = await glassOnDemoSeed();
-    const boxFor = (i: Parameters<typeof incidentBox>[0]) => incidentBox(i, shm, () => new Date());
-    expect(await proofBoxDelete({ shm, boxFor })).toEqual({ line: { refused: null, status: null, error: "no_er_sheet" }, code: 2 });
-    await until(() => out(shm).length >= 1);
+    const tried: string[] = [];
+    const boxFor = (i: Parameters<typeof incidentBox>[0]): BoxPort => {
+      const b = incidentBox(i, shm, () => new Date());
+      return new Proxy(b, {
+        get: (t, k) => {
+          if (k === "tryDelete") return (id: string) => (tried.push(id), t.tryDelete(id));
+          const v = Reflect.get(t, k) as unknown;
+          return typeof v === "function" ? (v as (...a: unknown[]) => unknown).bind(t) : v;
+        },
+      });
+    };
+    const incidentFolder = async () => {
+      const box = createFakeBox({ seed: demoSeed(), persistDir: join(shm, "fakebox") });
+      const incidents = (await box.list((await box.findRoot("Demo Family"))!.id)).find((e) => e.name === "Incidents")!;
+      const folder = (await box.list(incidents.id)).find((e) => e.name === "920001");
+      return folder ? box.list(folder.id) : [];
+    };
+    await until(() => out(shm).length >= 1); // the ER sheet is in Box, and no timeline file yet
+    expect(await proofBoxDelete({ shm, boxFor })).toEqual({ line: { refused: null, status: null, error: "no_timeline_file" }, code: 2 });
+    const inbox = await createOutbox({ fs: nodeFs(), dir: join(shm, "in"), direction: "glass_in" });
+    await inbox.write("event", "920001", { n: 1, type: "incident_opened", at: "2026-11-29T04:07:00Z" });
+    const t0 = performance.now();
+    while (!(await incidentFolder()).some((e) => e.name === "001-incident-opened.md")) {
+      if (performance.now() - t0 > 4_000) throw new Error("timed out");
+      await Bun.sleep(20);
+    }
     expect(await proofBoxDelete({ shm, boxFor })).toEqual({ line: { refused: true, status: 403, simulated: true }, code: 0 });
-    const box = createFakeBox({ seed: demoSeed(), persistDir: join(shm, "fakebox") });
-    const root = (await box.findRoot("Demo Family"))!;
-    const incidents = (await box.list(root.id)).find((e) => e.name === "Incidents")!;
-    const folder = (await box.list(incidents.id)).find((e) => e.name === "920001")!;
-    expect((await box.list(folder.id)).map((e) => e.name)).toContain("er-sheet.md");
+    const files = await incidentFolder();
+    expect(tried).toEqual([files.find((e) => e.name === "001-incident-opened.md")!.id]);
+    expect(files.map((e) => e.name)).toEqual(expect.arrayContaining(["er-sheet.md", "001-incident-opened.md"]));
     expect(await proofBoxDelete({ shm: mkdtempSync(join(tmpdir(), "glass-empty-")), boxFor })).toEqual({ line: { refused: null, status: null, error: "incident_invalid" }, code: 2 });
   });
 

@@ -13,6 +13,7 @@ import { binderFromSeed } from "../src/glass/boxmount.ts";
 import { erSheetInputFrom, renderErSheet } from "../src/glass/ersheet.ts";
 import { startGlass } from "../src/glass/main.ts";
 import { proofBoxDelete } from "../src/glass/proof.ts";
+import { createOutbox, nodeFs } from "../src/shared/airlock-io.ts";
 import { BoxNotFoundError, parseEnvelope, type BoxEntry } from "../src/shared/contracts.ts";
 import { loadIncident, loadSeed, withVersion } from "./fixtures/glass/fixtures.ts";
 import { memoryBox, type MemoryBox } from "./fixtures/glass/memory-box.ts";
@@ -245,6 +246,9 @@ describe("a glass over the gateway adapter", () => {
     const glass = await startGlass({ shm, resolves: async () => false, now: () => new Date(Date.parse(incident.opened_at) + 3_000), pollMs: 20, hold: () => ({ release: async () => {} }) });
     const t0 = performance.now();
     while (!(existsSync(join(shm, "out")) && readdirSync(join(shm, "out")).length >= 3) && performance.now() - t0 < 4_000) await Bun.sleep(10);
+    // The first timeline event, as the door pushes it at birth: the proof below aims at its file, never the sheet.
+    await (await createOutbox({ fs: nodeFs(), dir: join(shm, "in"), direction: "glass_in" })).write("event", "920001", { n: 1, type: "incident_opened", at: "2026-11-29T04:07:00Z" });
+    while (store.versionsOf("Incidents/920001/001-incident-opened.md").length === 0 && performance.now() - t0 < 6_000) await Bun.sleep(10);
     await glass.stop();
     const first = readdirSync(join(shm, "out")).sort()[0]!;
     const status = parseEnvelope("glass_out", readFileSync(join(shm, "out", first)), first);
@@ -257,8 +261,9 @@ describe("a glass over the gateway adapter", () => {
     urls.length = 0;
     const proof = await proofBoxDelete({ shm, boxFor: () => createGatewayBox({ connectionId: CONN }) });
     expect(proof).toEqual({ line: { refused: true, status: 403 }, code: 0 });
-    expect(urls.filter((u) => u.startsWith("DELETE "))).toEqual([`DELETE ${BASE}/2.0/files/${store.idOf("Incidents/920001/er-sheet.md")}`]);
+    expect(urls.filter((u) => u.startsWith("DELETE "))).toEqual([`DELETE ${BASE}/2.0/files/${store.idOf("Incidents/920001/001-incident-opened.md")}`]);
     expect(store.versionsOf("Incidents/920001/er-sheet.md").length).toBe(1);
+    expect(store.versionsOf("Incidents/920001/001-incident-opened.md").length).toBe(1);
 
     // A gateway that answers 503 proves nothing: the proof says untried (exit 2), never refused.
     deleteStatus = 503;
