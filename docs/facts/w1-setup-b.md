@@ -1,7 +1,7 @@
 # W1: Setup B live runs (laptop door, cli transport)
 
-MEASURED on Sun 29 Nov 2026, 10:24–10:28 UTC, from the laptop (Bun 1.4.5, `sprite api` transport, at most 4 spawns at
-once). Slot A was held 10:24:09–10:28:31 UTC with its owner file. Every glass was created through the laptop's
+MEASURED on Sun 29 Nov 2026, 10:24–10:36 UTC, from the laptop (Bun 1.4.5, `sprite api` transport, at most 4 spawns at
+once). Slot A was held 10:24:09–10:28:31 and 10:34:34–10:36:20 UTC with its owner file. Every glass was created through the laptop's
 `sprite api` (no door-token births), deleted by the door, and confirmed 404. `sprite list` afterwards: bg-door, hg-dev.
 Spend by the door: Anthropic $0, Apify $0, Pinecone 0 calls, no model. The desk's own calls (Jev fixtures, Pinecone
 searches) are W3's to count; its plan-fact logistics queries are `live_ok: false`, so no Apify run. The Ollama lock
@@ -20,33 +20,37 @@ incident 800624: resolved; GET /v1/sprites/bgx-glass-d-800624 → 404
   status and, on `resolve`, a `postmortem_ready`. It checks the door's path: birth, courier, resolve, delete, 404.
 - Wall time 35.0 s for the whole command (bundling the stub, door start, birth, ER sheet, resolve, 404 check).
 - Afterwards, from the laptop: `sprite api /v1/sprites/bgx-glass-d-800624` → `status=404`.
+- Again at 10:34:34, after the courier change below (commit f1f38a3): exit 0, `incident 800634: … PIN → ER sheet
+  8373 ms`, resolved, `GET … → 404`, wall time 30.4 s; the laptop's `sprite api` check also gave `status=404`.
 
 ## 2. W2's glass and hg-dev's desk (`bun run scripts/w1-setup-b.ts`)
 
 The script bundles `src/glass/main.ts` (W2, 207,395 B), starts a door with its own temporary home and `BG_DESK=hg-dev`,
 opens one demo (Demo Family, fake Box), waits for the ER sheet and the desk's first decision page, then resolves.
 
-| | Run 1 (10:25:41) | Run 2 (10:27:35) |
-|---|---|---|
-| incident · glass | 800625 · `bgx-glass-d-800625-2` | 800627 · `bgx-glass-d-800627` |
-| PIN → ER sheet | 25.0 s (one birth retry, below) | 12.6 s |
-| PIN → first desk page | 29.1 s | 19.8 s |
-| decisions from the desk | 9 (1 AUTO logistics_ready, 6 ASK, 2 skip) | 9 (1 AUTO, 5 ASK, 3 skip) |
-| desk pages | 7, all to child_b (#1) | 6, all to child_b |
-| resolve → 404 confirmed | 36.8 s | 28.7 s |
-| postmortem_ready | ok, 19 Box writes, 0 outside the window | ok, 19 Box writes, 0 outside the window |
+| | Run 1 (10:25:41) | Run 2 (10:27:35) | Run 3 (10:35:19, concurrent polling) |
+|---|---|---|---|
+| incident · glass | 800625 · `bgx-glass-d-800625-2` | 800627 · `bgx-glass-d-800627` | 800635 · `bgx-glass-d-800635` |
+| PIN → ER sheet | 25.0 s (one birth retry, below) | 12.6 s | 9.6 s |
+| PIN → first desk page | 29.1 s | 19.8 s | 21.1 s |
+| decisions from the desk | 9 (1 AUTO logistics_ready, 6 ASK, 2 skip) | 9 (1 AUTO, 5 ASK, 3 skip) | 9 (1 AUTO, 5 ASK, 3 skip) |
+| desk pages | 7, all to child_b (#1) | 6, all to child_b | 6, all to child_b |
+| resolve → 404 confirmed | 36.8 s | 28.7 s | 29.7 s |
+| postmortem_ready | ok, 19 Box writes, 0 outside the window | same | same |
 
 Birth steps of run 2 (ledger `birth` rows; ms of each step): create 1151, egress_set 684, egress_readback 682,
 push 2662 (glass.js, incident.json and the fake seed in parallel), service 997, then first_status and er_sheet 5738 ms
 after the service PUT. The glass's own timings were self_check 148, mount 159, er_sheet 197 ms (its Bun start is not
 in them), so most of those 5.7 s was probably the door's side: the courier polled the glass and the desk one after the
 other, and each `sprite api` call is 0.6–0.9 s. The courier now polls each glass and the desk concurrently (commit
-f1f38a3, after these runs).
+f1f38a3, after runs 1 and 2). In run 3 the first status came 2652 ms after the service PUT (create 1214, egress_set
+699, egress_readback 662, push 2995, service 751 ms), so PIN → ER sheet fell from 12.6 to 9.6 s. PIN → first desk page
+did not improve (21.1 s): it is the desk's decide time plus 4 `sprite api` calls per record each way.
 
 ## 3. Stalls, and what the 3 s retry did
 
 The ledger keeps a `call` row for every state-changing call and for every read that failed or was retried. Run 2:
-58 rows, no timeout. Run 1: 70 rows; **6 calls timed out on their first 3 s attempt**:
+58 rows, no timeout; run 3: 56 rows, no timeout. Run 1: 70 rows; **6 calls timed out on their first 3 s attempt**:
 
 | Call | Attempt 1 | Attempt 2 (the retry) |
 |---|---|---|
@@ -74,5 +78,5 @@ The ledger keeps a `call` row for every state-changing call and for every read t
   "open /dev/shm/bg/in: no such file or directory": the glass had wiped `/dev/shm/bg` or was already deleted. They are
   logged and dropped; nothing else is affected.
 - The desk lease on hg-dev (`/home/sprite/bg-desk/in/.lease.json`) was free at the start of each run and the door
-  took it. A door now hands the lease back when it stops (`until` = now; tested offline in test/door.desk.test.ts).
-  This was not checked live: at 10:30 UTC the lease was held by another laptop door (the one at `~/.bg/door`).
+  took it. After run 3 the file read `{"door":"laptop:…/bg-setup-b-9I5xcz/home", …, "until":"2026-11-29T10:36:13.202Z"}`:
+  the stopping door handed it back at its stop time, so the next door need not wait out the 90 s.
