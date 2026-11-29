@@ -189,6 +189,11 @@ describe("the incident flow", () => {
 });
 
 const ofType = (events: Array<{ type: string; payload: Record<string, unknown>; audience: UiAudience }>, type: string) => events.filter((e) => e.type === type);
+/** Every UI event a flow emitted passes W4's validateUiEvent (its emit drops one that does not). */
+function expectValidEvents(events: Array<{ type: string; payload: Record<string, unknown> }>): void {
+  const bad = events.map((e) => ({ type: e.type, issues: validateUiEvent({ ...e.payload, type: e.type, t: 1 }).issues })).filter((e) => e.issues.length);
+  expect(bad).toEqual([]);
+}
 /** The glass row's state changes (a probe re-sends the same state with its can_read). */
 const moves = (events: Array<{ type: string; payload: Record<string, unknown>; audience: UiAudience }>) =>
   ofType(events, "computer").map((e) => (e.payload.row as { state: string }).state).filter((st, i, all) => st !== all[i - 1]);
@@ -254,9 +259,7 @@ describe("pass 2: what the UI, the ledger and the desk see", () => {
     expect(validate(API_SCHEMAS.IncidentView, view)).toEqual([]);
     expect(view).toMatchObject({ tz: "America/Chicago", postmortem: { box_writes_outside_window: 0 }, lessons: null });
     expect(s.probes).toEqual(["before:desk", "before:door", "during:glass", "after:desk", "after:door"]);
-    // Every UI event the flow emitted passes W4's validateUiEvent (emit drops one that does not).
-    const bad = s.events.map((e) => ({ type: e.type, issues: validateUiEvent({ ...e.payload, type: e.type, t: 1 }).issues })).filter((e) => e.issues.length);
-    expect(bad).toEqual([]);
+    expectValidEvents(s.events);
   });
 
   test("pager events: page and ack ledger rows, one ack event and page_acked for an ack that covers the role's earlier page; nothing rings after resolve", async () => {
@@ -298,6 +301,7 @@ describe("pass 2: what the UI, the ledger and the desk see", () => {
       await s.pager.tick();
     }
     expect(ofType(s.events, "page").length).toBe(pagesAfter);
+    expectValidEvents(s.events);
   });
 
   test("a failed glass is deleted and its drill stops paging; a create pokes the reaper; the keep-awake is held only while a glass exists", async () => {
@@ -321,6 +325,7 @@ describe("pass 2: what the UI, the ledger and the desk see", () => {
       await s.pager.tick();
     }
     expect(ofType(s.events, "page").length).toBe(pagesAfter);
+    expectValidEvents(s.events);
   });
 
   test("a real incident whose glass fails keeps its pages ringing (the emergency is not over); its glass is deleted", async () => {
@@ -352,6 +357,7 @@ describe("pass 2: what the UI, the ledger and the desk see", () => {
     expect(s.fake.sprites.get(glass)!.policies.network).toEqual({ rules: GLASS_EGRESS });
     expect(moves(s.events)).toEqual(["born", "locked", "ready"]);
     expect(ofType(s.events, "timeline").map((e) => (e.payload.event as { type: string }).type)).toContain("egress_locked");
+    expectValidEvents(s.events);
   });
 
   test("the desk's lessons_stored after the resolve is shown on the incident; a demo-namespace one with no incident is public", async () => {
@@ -368,6 +374,7 @@ describe("pass 2: what the UI, the ledger and the desk see", () => {
     expect(s.ops.lessons(id)).toEqual(stored);
     expect(ofType(s.events, "lessons").map((e) => [e.payload.incident_id, e.audience])).toEqual([[id, `incident:${id}`], [null, "public"]]);
     expect(ofType(s.events, "timeline").at(-1)!.payload.event).toMatchObject({ type: "lessons_kept", count: 2 });
+    expectValidEvents(s.events);
   });
 });
 
