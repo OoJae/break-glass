@@ -24,6 +24,7 @@ import {
   type LessonsStored,
   type NeedsBody,
 } from "../src/shared/contracts.ts";
+import { item, runs, store } from "./fixtures/desk/apify.ts";
 import { AT, DEMO_CONFIG, NEEDS, SESSION } from "./fixtures/desk/samples.ts";
 
 const ROOT1 = join(import.meta.dir, "fixtures/desk/root1");
@@ -354,6 +355,45 @@ describe("parallel lookups", () => {
     const out = outEnvelopes(root);
     const seqOf = (kind: string) => out.filter((e) => e.kind === kind).map((e) => e.seq);
     expect(Math.max(...seqOf("logistics_answer"))).toBeLessThan(Math.min(...seqOf("decisions")));
+    rmSync(dirname(root), { recursive: true, force: true });
+  });
+});
+
+describe("live answers", () => {
+  test("a live_ok query memory cannot answer runs the sommelier once, keeps the records, and settles the cost 15 s later", async () => {
+    const root = copyRoot();
+    rmSync(join(root, "in"), { recursive: true, force: true });
+    const door = await createOutbox({ fs: nodeFs(), dir: join(root, "in"), direction: "desk_in", now: () => new Date(AT) });
+    await door.write("logistics_query", null, { query_id: "l-800001-001", need: "pharmacy_24h", place: "hosp_02", live_ok: true });
+    await door.write("logistics_query", null, { query_id: "l-800001-002", need: "pharmacy_24h", place: "hosp_02", live_ok: true });
+    await door.write("logistics_query", null, { query_id: "l-800001-003", need: "visiting_hours", place: "hosp_02", live_ok: true });
+    const apifyRuns = runs({ scraperlink: [item(), item({ placeId: "far", location: { lat: 41.87, lng: -87.65 } })] });
+    const kept: Array<[string, string, number]> = [];
+    const live = { store: store(), runs: apifyRuns, upsert: async (index: string, ns: string, recs: readonly unknown[]) => void kept.push([index, ns, recs.length]) };
+    let now = Date.parse(AT);
+    const opts = { ...options(root, countingJev(join(root, "fixtures/jev"))), live, now: () => new Date(now) };
+    await runDeskOnce(opts);
+    const answers = outEnvelopes(root).filter((e) => e.kind === "logistics_answer").map((e) => e.body as { query_id: string; source: string; actor: string | null; candidates: unknown[]; cost_usd: number; answer: { name: string } | null });
+    expect(answers.map((a) => [a.query_id, a.source])).toEqual([
+      ["l-800001-001", "live"],
+      ["l-800001-002", "none"], // one live run per 10 minutes
+      ["l-800001-003", "none"], // page facts come from the prep, never live here
+    ]);
+    expect([answers[0]!.actor, answers[0]!.answer!.name, answers[0]!.candidates.length, answers[0]!.cost_usd]).toEqual(["scraperlink/google-maps-scraper", "Night Owl Pharmacy", 3, 0.00005]);
+    expect(kept).toEqual([
+      ["bg-city-dense", "demo", 1],
+      ["bg-city-sparse", "demo", 1],
+    ]);
+    expect(apifyRuns.settled).toEqual([]);
+    now += 20_000;
+    await runDeskOnce(opts);
+    expect(apifyRuns.settled.length).toBe(1);
+    // The first writer's epoch came from the real clock, so a restarted door's must sort after it.
+    const door2 = await createOutbox({ fs: nodeFs(), dir: join(root, "in"), direction: "desk_in", epoch: newEpoch(Date.now() + 60_000), now: () => new Date(AT) });
+    await door2.write("logistics_query", null, { query_id: "l-800001-004", need: "parking", place: "hosp_02", live_ok: false });
+    await runDeskOnce(opts);
+    const status = outEnvelopes(root).filter((e) => e.kind === "desk_status").at(-1)!.body as { apify: { runs: number; cost_usd: number } };
+    expect(status.apify).toEqual({ runs: 1, cost_usd: 0.00305 });
     rmSync(dirname(root), { recursive: true, force: true });
   });
 });

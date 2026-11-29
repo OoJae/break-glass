@@ -92,6 +92,9 @@ export interface MemoryQuery {
   /** Rerank units this lookup may spend (0 = never rerank). */
   rerankBudget: number;
 }
+/** What building an answer needs from a query. */
+export type AnswerQuery = Pick<MemoryQuery, "query_id" | "need" | "place" | "now">;
+
 export interface MemoryResult {
   answer: LogisticsAnswer;
   searches: number;
@@ -138,6 +141,12 @@ export async function lookupMemory(index: CityIndex, q: MemoryQuery): Promise<Me
   return result;
 }
 
+/** The best answer among records already in hand (a live run's validated records), checked as memory's are. */
+export function answerFromRecords(q: AnswerQuery, records: ReadonlyArray<{ id: string; fields: Readonly<Record<string, MetadataValue>> }>, t0: number): LogisticsAnswer {
+  const best = pick(records.map((r) => candidate(r.id, r.fields, q)).filter((c): c is Candidate => c !== null));
+  return answerOf(q, best, best ? actorOf(best.f) : null, t0);
+}
+
 /** Runner-up / winner score in one list (1.0 is a tie); null with fewer than two hits. */
 export function margin(r: Pick<SearchResult, "hits">): number | null {
   const [a, b] = r.hits;
@@ -162,7 +171,7 @@ interface Candidate {
  * flagged closed, and a known distance within MAX_DISTANCE_M of the place (from both coordinates, else the record's
  * distance_m; unknown distance is not an answer). For a pharmacy, the counter's hours win.
  */
-function candidate(id: string, f: Readonly<Record<string, MetadataValue>>, q: MemoryQuery): Candidate | null {
+function candidate(id: string, f: Readonly<Record<string, MetadataValue>>, q: AnswerQuery): Candidate | null {
   const fetchedAt = iso(f.fetched_at);
   if (typeof f.name !== "string" || !f.name.trim() || typeof f.source_url !== "string" || !HTTPS_RE.test(f.source_url) || !fetchedAt || f.closed_flag === true) return null;
   const distanceKm = distanceKmOf(f, q.place);
@@ -186,7 +195,7 @@ function actorOf(f: Readonly<Record<string, MetadataValue>>): string | null {
   return typeof f.actor_id === "string" && ACTOR_RE.test(f.actor_id) && f.actor_id.length <= 129 ? f.actor_id : null;
 }
 
-function answerOf(q: MemoryQuery, c: Candidate | null, actor: string | null, t0: number): LogisticsAnswer {
+function answerOf(q: AnswerQuery, c: Candidate | null, actor: string | null, t0: number): LogisticsAnswer {
   return {
     query_id: q.query_id,
     need: q.need,

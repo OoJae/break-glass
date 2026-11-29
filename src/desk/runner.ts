@@ -48,6 +48,8 @@ import { notNeeded, placeOf } from "./facts.ts";
 import { openDeskInbox } from "./inbox.ts";
 import { DIAL_STEPS, DeskStore } from "./judgments.ts";
 import { retrieveLessons, storeLessons, type Lesson, type LessonIndex } from "./lessons.ts";
+import { LIVE_MIN_INTERVAL_MS, liveAnswer, type LivePort } from "./live.ts";
+import { SETTLE_AFTER_MS } from "./prep.ts";
 import { openDeskOutbox } from "./outbox.ts";
 import { hashOf, incidentQuestions, jevContent, readIncident, uncertainSteps, type IncidentReading, type JevStep } from "./questions.ts";
 
@@ -63,6 +65,8 @@ export interface DeskOptions {
   city?: CityIndex | null;
   /** The lessons index (bg-lessons); null: lessons are neither stored nor retrieved, and the desk says so. */
   lessons?: LessonIndex | null;
+  /** Live Apify answers for queries with live_ok that memory cannot answer; null: never run live. */
+  live?: LivePort | null;
   link?: LinkBackend;
   fs?: SpriteFs;
 }
@@ -85,7 +89,7 @@ export async function openDesk(opts: DeskOptions): Promise<Desk> {
   const store = new DeskStore(join(opts.root, "state", "desk.db"));
   const inbox = openDeskInbox({ fs, dir: join(opts.root, "in"), cursor: store.cursor() });
   const { outbox } = await openDeskOutbox({ fs, dir: join(opts.root, "out"), now });
-  const ctx: Ctx = { ...opts, fs, link: opts.link ?? "off", city: opts.city ?? null, lessons: opts.lessons ?? null, now, store, outbox, wrote: [], waiting: new Set() };
+  const ctx: Ctx = { ...opts, fs, link: opts.link ?? "off", city: opts.city ?? null, lessons: opts.lessons ?? null, live: opts.live ?? null, now, store, outbox, wrote: [], waiting: new Set() };
   const started = await registerDecks(ctx);
   return {
     async tick() {
@@ -98,6 +102,7 @@ export async function openDesk(opts: DeskOptions): Promise<Desk> {
       for (const a of accepted) await apply(ctx, a.envelope).catch((err: Error) => log("system", `in/${a.name}: ${a.envelope.kind} failed: ${err.message}`, { name: a.name, kind: a.envelope.kind }));
       store.setCursor(inbox.cursor());
       for (const id of store.undecided()) await decideIncident(ctx, id).catch((err: Error) => log("system", `incident ${id}: deciding failed: ${err.message}`, { incident_id: id }));
+      await settleLiveRuns(ctx);
       if (ctx.wrote.length) await write(ctx, "desk_status", null, deskStatus(ctx));
       return { processed: accepted.map((a) => a.name), dropped: dropped.map((d) => d.name), wrote: ctx.wrote };
     },
@@ -124,6 +129,7 @@ interface Ctx extends DeskOptions {
   link: LinkBackend;
   city: CityIndex | null;
   lessons: LessonIndex | null;
+  live: LivePort | null;
   now: () => Date;
   store: DeskStore;
   outbox: Outbox<"desk_out">;
@@ -163,7 +169,9 @@ async function apply(ctx: Ctx, env: AnyEnvelope<"desk_in">): Promise<void> {
       return;
     }
     case "logistics_query": {
-      const answer = await lookupAnswer(ctx, env.body, namespaceOfQuery(ctx, id), 0);
+      const ns = namespaceOfQuery(ctx, id);
+      const memory = await lookupAnswer(ctx, env.body, ns, 0);
+      const answer = (!memory || memory.source === "none") && env.body.live_ok && ns ? ((await askLive(ctx, env.body, ns)) ?? memory) : memory;
       if (answer) await write(ctx, "logistics_answer", id, answer);
       return;
     }
@@ -422,6 +430,44 @@ async function lookupAnswer(ctx: Ctx, q: LogisticsQuery, namespace: string | nul
   } catch (err) {
     log("system", `logistics ${q.query_id}: city memory failed (${(err as Error).message.slice(0, 120)})`, { query_id: q.query_id });
     return null;
+  }
+}
+
+/** A live answer when memory has none (at most one live run per LIVE_MIN_INTERVAL_MS); null when not possible. */
+async function askLive(ctx: Ctx, q: LogisticsQuery, namespace: string): Promise<LogisticsAnswer | null> {
+  const place = ctx.configs(namespace)?.places.find((p) => p.id === q.place);
+  const nowMs = ctx.now().getTime();
+  const last = ctx.store.lastLiveRunMs();
+  if (!ctx.live || !place) return null;
+  if (last !== null && nowMs - last < LIVE_MIN_INTERVAL_MS) {
+    log("system", `logistics ${q.query_id}: a live run went ${Math.round((nowMs - last) / 1000)} s ago; next one in ${Math.ceil((LIVE_MIN_INTERVAL_MS - (nowMs - last)) / 1000)} s`, { query_id: q.query_id });
+    return null;
+  }
+  try {
+    const r = await liveAnswer(ctx.live, q, place, namespace, ctx.now());
+    if (!r) return null;
+    for (const id of r.run_ids) ctx.store.putLiveRun(id, nowMs, id === r.run_ids.at(-1) ? r.answer.cost_usd : 0);
+    ctx.store.bump("apify_runs", r.run_ids.length);
+    ctx.store.bump("apify_cost_usd", r.answer.cost_usd);
+    ctx.store.bump("pinecone_upserts", r.kept * 2);
+    return r.answer;
+  } catch (err) {
+    log("system", `logistics ${q.query_id}: live run failed (${(err as Error).message.slice(0, 160)})`, { query_id: q.query_id });
+    return null;
+  }
+}
+
+/** Settle each live run's cost once, ≥ 15 s after it ended (pay-per-event charges arrive late, MEASURED). */
+async function settleLiveRuns(ctx: Ctx): Promise<void> {
+  if (!ctx.live) return;
+  for (const r of ctx.store.unsettledRuns(ctx.now().getTime(), SETTLE_AFTER_MS)) {
+    try {
+      const c = await ctx.live.runs.settle(r.run_id);
+      ctx.store.settleLiveRun(r.run_id, c.finalUsd);
+      ctx.store.bump("apify_cost_usd", c.finalUsd - r.booked_usd);
+    } catch (err) {
+      log("system", `apify run ${r.run_id}: not settled yet (${(err as Error).message.slice(0, 120)})`, { run_id: r.run_id });
+    }
   }
 }
 

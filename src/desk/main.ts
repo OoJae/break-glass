@@ -12,7 +12,8 @@
  *   bun run src/desk/main.ts metrics [--root <dir>]           (desk records → reports/metrics.json, V.metrics)
  *
  * Defaults: Jev and Link from backendsFromEnv() (Setup B: fixtures, off); Jev fixtures from BG_JEV_FIXTURES or
- * <root>/fixtures/jev; city memory and lessons from Pinecone unless --city off or BG_CITY=off; the ledger in
+ * <root>/fixtures/jev; city memory and lessons from Pinecone unless --city off or BG_CITY=off; live Apify answers for
+ * live_ok queries unless BG_LIVE_RUNS=off (or the city is off); the ledger in
  * <root>/agent unless AGENT_HOME is set. The once command prints one JSON line {processed, dropped, wrote} and exits 0
  * when the tick completes.
  *
@@ -24,6 +25,7 @@ import { mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { ledger } from "../core/ledger.ts";
+import { upsertRecords, type PineconeRecord } from "../partners/pinecone.ts";
 import { JEV_BACKENDS, PATHS, backendsFromEnv, type JevBackend } from "../shared/contracts.ts";
 import { AUDIT_REPORT, dropCanariesFile, pineconeAudit, readCanaries, runAudit, type AuditReport } from "./audit.ts";
 import { pineconeCity } from "./city.ts";
@@ -122,8 +124,9 @@ function deskOptions(root: string, v: Values): DeskOptions {
   if (city !== "pinecone" && city !== "off") throw new RangeError(`--city ${city}: expected pinecone | off`);
   const fixturesDir = v.fixtures ?? process.env.BG_JEV_FIXTURES ?? join(root, "fixtures", "jev");
   const configs = deskConfigs(root, (i) => ledger().record({ kind: "system", actor: "desk", summary: `desk config ${i.namespace}: ${i.issues[0] ?? "invalid"}`.slice(0, 240), data: { namespace: i.namespace, issues: i.issues.slice(0, 5) } }));
-  const live = city === "pinecone";
-  return { root, configs, jev: createJev(jevBackend, { fixturesDir, record: v.record ?? false }), city: live ? pineconeCity("desk") : null, lessons: live ? pineconeLessons("desk") : null, link: env.link };
+  const pinecone = city === "pinecone";
+  const live = pinecone && process.env.BG_LIVE_RUNS !== "off" ? { store: apifyStore("desk"), runs: apifyRuns("desk"), upsert: (index: string, ns: string, recs: readonly PineconeRecord[]) => upsertRecords(index, ns, recs, { actor: "desk" }).then(() => undefined) } : null;
+  return { root, configs, jev: createJev(jevBackend, { fixturesDir, record: v.record ?? false }), city: pinecone ? pineconeCity("desk") : null, lessons: pinecone ? pineconeLessons("desk") : null, live, link: env.link };
 }
 
 /**

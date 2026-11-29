@@ -62,6 +62,7 @@ CREATE TABLE IF NOT EXISTS labels (item_id TEXT NOT NULL, by TEXT NOT NULL, labe
 CREATE TABLE IF NOT EXISTS graduation (namespace TEXT NOT NULL, step TEXT NOT NULL, graduated_at TEXT NOT NULL, PRIMARY KEY (namespace, step));
 CREATE TABLE IF NOT EXISTS jev_calls (id INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT NOT NULL, incident_id TEXT, backend TEXT NOT NULL, model TEXT NOT NULL, synthetic INTEGER NOT NULL, ms REAL NOT NULL, input_tokens INTEGER NOT NULL, cost_usd REAL NOT NULL, state_hash TEXT NOT NULL, spec_hash TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS counters (name TEXT PRIMARY KEY, value REAL NOT NULL);
+CREATE TABLE IF NOT EXISTS live_runs (run_id TEXT PRIMARY KEY, at_ms INTEGER NOT NULL, booked_usd REAL NOT NULL, final_usd REAL);
 `;
 
 export class DeskStore {
@@ -254,6 +255,22 @@ export class DeskStore {
     const t = this.db.query("SELECT COALESCE(SUM(input_tokens), 0) AS tokens, COALESCE(SUM(cost_usd), 0) AS cost FROM jev_calls").get() as { tokens: number; cost: number };
     return { calls: ms.length, input_tokens: t.tokens, cost_usd: t.cost, p50_ms: nearestRank(ms, 0.5), p95_ms: nearestRank(ms, 0.95) };
   }
+  // ---- live Apify runs (settled ≥ 15 s after they end) --------------------------------------
+
+  putLiveRun(runId: string, atMs: number, bookedUsd: number): void {
+    this.db.query("INSERT OR IGNORE INTO live_runs (run_id, at_ms, booked_usd) VALUES (?, ?, ?)").run(runId, atMs, bookedUsd);
+  }
+  /** Runs not settled yet that ended at least `afterMs` before `nowMs`. */
+  unsettledRuns(nowMs: number, afterMs: number): Array<{ run_id: string; booked_usd: number }> {
+    return this.db.query("SELECT run_id, booked_usd FROM live_runs WHERE final_usd IS NULL AND at_ms <= ? ORDER BY at_ms").all(nowMs - afterMs) as Array<{ run_id: string; booked_usd: number }>;
+  }
+  settleLiveRun(runId: string, finalUsd: number): void {
+    this.db.query("UPDATE live_runs SET final_usd = ? WHERE run_id = ?").run(finalUsd, runId);
+  }
+  lastLiveRunMs(): number | null {
+    return (this.db.query("SELECT MAX(at_ms) AS t FROM live_runs").get() as { t: number | null }).t;
+  }
+
   /** Jev calls answered by the fixtures backend (their numbers are never a measurement). */
   syntheticJevCalls(): number {
     return (this.db.query("SELECT COUNT(*) AS n FROM jev_calls WHERE synthetic = 1").get() as { n: number }).n;
