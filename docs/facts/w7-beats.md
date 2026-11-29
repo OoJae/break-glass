@@ -97,6 +97,22 @@ desk courier off for 25 s, which is why the first decision came 65 s after the P
 The first start of this door did not answer `/health` within 4 s, and was stopped before it did. It left
 `~/.bg/door/state/door.lock` with its PID, and the next start (up about 8 s later) ran normally.
 
+## Live Setup B, fourth run: lessons superseded (11:00:46–11:02:08)
+
+Same export (a19d686), five minutes after the third run (one demo per client per 5 minutes). Slot taken 11:00:31Z,
+released 11:02:29Z; `GET /v1/sprites/bgx-glass-d-800660` → `{"error":"sprite not found"}`. Exit 1:
+`FAIL: 11/12 required beats passed`.
+
+- **Lessons: 6 kept, 2 superseded, 0 rejected in `demo`**, 10.8 s after Resolve, with the same audit (30 canaries,
+  max similarity 0.1996, 0 exact hits). The desk superseded two of the third run's lessons.
+- ER sheet 13.3 s after the PIN. Re-ring 60.5 s after the first page. Logistics: desk `latency_ms` 1,970, seen 17.4 s
+  after the request. Postmortem 5.0 s after Resolve, 3.4 s before the delete. 0 of 22 writes outside the window.
+  140 events and 12 responses valid.
+- **Plan edit: failed differently.** `POST /api/incidents/800660/edit` got no response within the checker's 30 s
+  request timeout, and the ledger has **no** `door>glass fake_edit` row for this incident at all: 19 timeline events
+  went to the glass, then `resolve` at 11:02:00.321. The edit never reached the glass in the 52 s between the request
+  (about 11:01:08) and Resolve.
+
 ## Where the PIN → ER sheet time went (the door's birth rows)
 
 `ms` per step and `t_ms` since the PIN, from the `birth` rows of `~/.bg/door/agent/ledger.db`:
