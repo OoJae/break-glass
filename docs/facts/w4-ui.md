@@ -109,6 +109,15 @@ someone records a real demo there.
 Commit af1d80e, synced with `git archive HEAD` to `~/dev-w4` (Bun 1.4.4): 220 pass, 0 fail, 2857 `expect()` calls,
 tsc exit 0, at 10:35 UTC. hg-dev's `~/.agent/ledger.db` was last modified at 10:32:50, before the run.
 
+The last run, at commit 52d3682 (10:42 UTC): 221 pass, 0 fail, 2868 `expect()` calls, tsc exit 0. `ledger.db` was
+last modified at 10:38:34, before that run.
+
+### Static files from a bundle in a path with a space (D4)
+
+`bun build src/ui/fake-door.ts --target=bun` went into a directory named `bundle test.XXXX`, with `src/ui/public`
+copied beside it as `public/` (as W5's door bundle does). Run from there, the bundle answered 200 for `/drill`, `/`,
+`/js/view.js`, `/css/drill.css`, `/favicon.svg` and `/phone/<token>`.
+
 ### The Pages scan page offline (site/sw.js)
 
 Checked at 10:38 UTC with `site/` on a local static server (port 18095, standing in for GitHub Pages), Chromium
