@@ -11,8 +11,8 @@
  *                   birth/confirm_404 ledger rows; the row goes gone with its cost. A delete that is not confirmed
  *                   leaves the incident failed with a banner, and the reaper retries it.
  *   resolved        ledger incident resolved / preempted / expired (with box_writes_outside_window and
- *                   provider_bytes_out), the `resolved` page to the on-call roster, then the pager forgets the incident
- *                   (no more re-rings or escalations) and the access probes run "after".
+ *                   provider_bytes_out), the access probes "after" (desk, door), the `resolved` page to the on-call
+ *                   roster, then the pager forgets the incident (no more re-rings or escalations).
  * deleteGlass() is also the cleanup of a failed incident: its glass goes, the incident stays failed.
  */
 import { ledger } from "../core/ledger.ts";
@@ -139,8 +139,8 @@ export async function resolveIncident(incident: IncidentRow, reason: ResolveBody
     summary: `incident ${id} ${event} after ${minutes} min`,
     data: ledgerData(scope, { incident_id: id, mode: incident.mode, event, situation: incident.situation, t_ms: null, ...audit }),
   });
+  await deps.probeAfter(done).catch(() => undefined);
   if (reason !== "preempted") await Promise.allSettled(deps.onCall(done).map((role) => deps.pages.send(done, role, "resolved", { minutes })));
   await deps.closePages(done);
-  await deps.probeAfter(done).catch(() => undefined);
   return { incident_id: id, confirmed404, postmortem, cpu_usec: cpu, cost_usd: cost, minutes };
 }
