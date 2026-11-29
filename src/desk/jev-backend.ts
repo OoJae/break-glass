@@ -110,7 +110,7 @@ function fixtureJev(dir: string | null): JevPort {
       endpoint: "fixtures",
       status: 200,
       ms: performance.now() - t0,
-      summary: `${o.label ?? "judge"} (fixtures, ${a.recorded ? "recorded" : "synthetic"}): ${Object.keys(questions).length} questions${decision ? ` → ${decision}` : ""}`.slice(0, 240),
+      summary: `${o.label ?? "judge"} (fixtures: ${a.model === FIXTURE_MODEL ? (a.recorded ? "synthetic file" : "synthetic, generated") : "recorded live"}): ${Object.keys(questions).length} questions${decision ? ` → ${decision}` : ""}`.slice(0, 240),
       data: { model: a.model, synthetic: a.model === FIXTURE_MODEL, stateSha: hashOf(state).slice(0, 16), decision },
     });
     return { answers, model: a.model, usage: a.usage, costUsd: 0, ms: performance.now() - t0, ...(decision !== undefined ? { decision } : {}), ledgerId: row.id };

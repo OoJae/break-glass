@@ -1,6 +1,6 @@
 /** One desk tick end to end over test/fixtures/desk/root1 (SYNTHETIC), with a counting Jev and a fake city index. */
 import { describe, expect, test } from "bun:test";
-import { cpSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, normalize, relative } from "node:path";
 import type { CityIndex } from "../src/desk/city.ts";
@@ -179,3 +179,59 @@ describe("guards", () => {
     rmSync(dirname(root), { recursive: true, force: true });
   });
 });
+
+describe("failures stay local", () => {
+  test("a record whose handling throws is logged and the next record still runs", async () => {
+    const root = copyRoot();
+    rmSync(join(root, "in"), { recursive: true, force: true });
+    const door = await createOutbox({ fs: nodeFs(), dir: join(root, "in"), direction: "desk_in", now: () => new Date(AT) });
+    await door.write("logistics_query", null, { query_id: "l-930001-001", need: "parking", place: "hosp_02", live_ok: false });
+    await door.write("verdict", "930001", { decision_id: "d-930001-004", step: "pet_care", verdict: "yes", by: "child_b", latency_s: 40 });
+    const boom = () => {
+      throw new Error("config store unavailable");
+    };
+    const r = await runDeskOnce({ ...options(root, countingJev(join(root, "fixtures/jev"))), configs: boom });
+    expect(r.processed.length).toBe(2);
+    rmSync(dirname(root), { recursive: true, force: true });
+  });
+});
+
+describe("the desk CLI", () => {
+  const desk = join(import.meta.dir, "..", "src/desk/main.ts");
+  const run = (args: string[], env: Record<string, string> = {}) => Bun.spawnSync([process.execPath, "run", desk, ...args], { env: { ...process.env, AGENT_HOME: mkdtempSync(join(tmpdir(), "desk-cli-")), ...env } });
+
+  test("once --root runs one tick and prints {processed, dropped, wrote}; bad usage and unbuilt commands exit 2", () => {
+    const root = copyRoot();
+    const ok = run(["once", "--root", root, "--city", "off"]);
+    expect(ok.exitCode).toBe(0);
+    const line = JSON.parse(ok.stdout.toString()) as { processed: string[]; dropped: string[]; wrote: string[] };
+    expect([line.processed.length, line.dropped.length, line.wrote.length]).toEqual([2, 1, 2]);
+    expect(run(["once"]).exitCode).toBe(2);
+    expect(run([]).exitCode).toBe(2);
+    const audit = run(["audit"]);
+    expect([audit.exitCode, audit.stderr.toString()]).toEqual([2, 'desk: "audit" is not built in this desk version\n']);
+    expect(run(["once", "--root", root, "--jev", "psychic"]).exitCode).toBe(1);
+    rmSync(dirname(root), { recursive: true, force: true });
+  });
+
+  test("serve decides what arrives and stops cleanly on SIGTERM", async () => {
+    const root = copyRoot();
+    const decided = () => existsSync(join(root, "out")) && readdirSync(join(root, "out")).some((n) => n.endsWith("-decisions.json"));
+    const proc = Bun.spawn([process.execPath, "run", desk, "serve", "--root", root, "--city", "off"], {
+      env: { ...process.env, AGENT_HOME: mkdtempSync(join(tmpdir(), "desk-cli-")) },
+      stdout: "ignore",
+      stderr: "ignore",
+    });
+    try {
+      const deadline = Date.now() + 15_000;
+      while (Date.now() < deadline && !decided()) await Bun.sleep(100);
+      expect(decided()).toBe(true);
+      proc.kill("SIGTERM");
+      expect(await proc.exited).toBe(0);
+    } finally {
+      proc.kill("SIGKILL");
+      rmSync(dirname(root), { recursive: true, force: true });
+    }
+  }, 20_000);
+});
+

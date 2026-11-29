@@ -68,16 +68,18 @@ export async function openDesk(opts: DeskOptions): Promise<Desk> {
   const store = new DeskStore(join(opts.root, "state", "desk.db"));
   const inbox = openDeskInbox({ fs, dir: join(opts.root, "in"), cursor: store.cursor() });
   const { outbox } = await openDeskOutbox({ fs, dir: join(opts.root, "out"), now });
-  const ctx: Ctx = { ...opts, link: opts.link ?? "off", city: opts.city ?? null, now, store, outbox, wrote: [] };
+  const ctx: Ctx = { ...opts, link: opts.link ?? "off", city: opts.city ?? null, now, store, outbox, wrote: [], waiting: new Set() };
   return {
     async tick() {
       ctx.wrote = [];
       const { accepted, dropped, gaps } = await inbox.drain();
       for (const d of dropped) log("system", `dropped in/${d.name}: ${d.issues[0] ?? "invalid"}`, { name: d.name, kind: d.kind, bytes: d.bytes, sha256: d.sha256, issues: d.issues.slice(0, 3) });
       for (const g of gaps) log("system", `in/ gap: ${g.epoch} seq ${g.seq} (${g.reason})`, g);
-      for (const a of accepted) await apply(ctx, a.envelope);
+      // Each record is attempted exactly once: the inbox's cursor has already moved past it, so a failure is logged
+      // and the next record still runs.
+      for (const a of accepted) await apply(ctx, a.envelope).catch((err: Error) => log("system", `in/${a.name}: ${a.envelope.kind} failed: ${err.message}`, { name: a.name, kind: a.envelope.kind }));
       store.setCursor(inbox.cursor());
-      for (const id of store.undecided()) await decideIncident(ctx, id);
+      for (const id of store.undecided()) await decideIncident(ctx, id).catch((err: Error) => log("system", `incident ${id}: deciding failed: ${err.message}`, { incident_id: id }));
       if (ctx.wrote.length) await write(ctx, "desk_status", null, deskStatus(ctx));
       return { processed: accepted.map((a) => a.name), dropped: dropped.map((d) => d.name), wrote: ctx.wrote };
     },
@@ -106,6 +108,8 @@ interface Ctx extends DeskOptions {
   store: DeskStore;
   outbox: Outbox<"desk_out">;
   wrote: string[];
+  /** Incidents waiting for their namespace's config (logged once each). */
+  waiting: Set<string>;
 }
 
 async function apply(ctx: Ctx, env: AnyEnvelope<"desk_in">): Promise<void> {
@@ -158,7 +162,8 @@ async function decideIncident(ctx: Ctx, incidentId: string): Promise<void> {
   const needs = { ...inc.needs!, on_call: inc.on_call ?? inc.needs!.on_call };
   const config = ctx.configs(session.namespace);
   if (!config) {
-    log("system", `incident ${incidentId}: no desk config for namespace ${session.namespace}; nothing decided`, { incident_id: incidentId, namespace: session.namespace });
+    if (!ctx.waiting.has(incidentId)) log("system", `incident ${incidentId}: no desk config for namespace ${session.namespace}; waiting`, { incident_id: incidentId, namespace: session.namespace });
+    ctx.waiting.add(incidentId);
     return;
   }
   const at = ctx.now().toISOString();
@@ -202,7 +207,14 @@ async function decideIncident(ctx: Ctx, incidentId: string): Promise<void> {
     if (bad.length) log("system", `decision ${d.decision_id} not sent: ${bad[0]}`, { decision_id: d.decision_id, issues: bad.slice(0, 3) });
     else decisions.push(d);
   }
-  await write(ctx, "decisions", incidentId, { decisions });
+  try {
+    await write(ctx, "decisions", incidentId, { decisions });
+  } catch (err) {
+    // Retrying would ask Jev again for the same incident; fail closed and say so instead.
+    log("system", `incident ${incidentId}: decisions not written (${(err as Error).message.slice(0, 160)})`, { incident_id: incidentId });
+    ctx.store.putDecisions(incidentId, session.namespace, session.mode, [], at);
+    return;
+  }
   ctx.store.putDecisions(incidentId, session.namespace, session.mode, decisions, at);
   log("decision", `incident ${incidentId}: ${summarize(decisions)}${reading ? ` · playbook ${reading.playbook.choice} p=${reading.playbook.p.toFixed(2)}` : ""}`, {
     incident_id: incidentId,
