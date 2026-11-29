@@ -78,7 +78,7 @@ describe("T2 action pages (V2S-04, R2, V2R-06)", () => {
 
   test("a plan edit with a new #1 re-sends the open desk ASK, never the helper's action page; ops_lessons stays valid", async () => {
     const s = setup();
-    const { id, out } = await liveDrill(s);
+    const { id, out, token } = await liveDrill(s);
     await fromDesk(s, id, [askFor(id, 1, "pet_care", { template_id: "pet_care", slots: { time: "07:00" }, to: ["child_a"] }), askFor(id, 2, "overnight_bag", { template_id: "overnight_bag", slots: { place: "hosp_02" }, to: ["child_a"] })]);
     await s.request(`/q/${s.tokens.issue("verdict", { i: id, d: `d-${id}-001`, r: "child_b" })}`, { v: "yes" });
     s.tick(2_500);
@@ -89,6 +89,8 @@ describe("T2 action pages (V2S-04, R2, V2R-06)", () => {
     const resolving = s.runtime.resolve(s.ops.incident(id)!, "resolved", "child_b");
     const glassIn = async () => (await createInbox({ fs: fleetFs(s.fake.fleet, `bgx-glass-r-${id}`), dir: PATHS.glass.in, direction: "glass_in" }).poll()).items.map((i) => i.kind);
     for (let i = 0; i < 200 && (await glassIn()).at(-1) !== "resolve"; i++) await Bun.sleep(5);
+    // The glass reads nothing after its resolve: a question now is refused, not lost.
+    expect((await s.request(`/api/incidents/${id}/ask`, { token, question: "Is the dog fed?" })).status).toBe(409);
     s.tick(2_000);
     await out.write("postmortem_ready", id, { ok: true, files: ["postmortem", "review"], box_writes_total: 4, box_writes_outside_window: 0, error: null });
     await s.courier.pollGlass(s.ops.incident(id)!);
@@ -272,6 +274,20 @@ describe("a door restarted mid-incident (V2-05, V2R-07)", () => {
     await door.stop();
     return { id, token: demo.body.token as string, glass, out };
   }
+
+  test("V2R-05: startDoor checks the first-status deadline on its courier polls (a silent glass fails without waiting for the timer)", async () => {
+    const h = home();
+    let nowMs = Date.now();
+    const door = await startDoor({ env: h.env, fleet: h.fake.fleet, port: 0, now: () => new Date(nowMs), reapStrays: false, bundle: () => new TextEncoder().encode("// glass"), fakeSeed: () => new TextEncoder().encode("{}"), pager: (d) => createPager("webphones", d) });
+    try {
+      const id = (await post(door.url, "/api/demo", { demo_pin: "4242" })).body.incident_id as string;
+      await until("the glass service", 5_000, () => h.fake.sprites.get(`bgx-glass-d-${id}`)?.services.has("glass") ?? false);
+      nowMs += 91_000; // past the deadline on the door's clock; the deadline's own timer is still ~60 s of real time away
+      await until("failed", 5_000, async () => (await state(door.url, id)) === "failed");
+    } finally {
+      await door.stop();
+    }
+  }, 20_000);
 
   test("live: /ask and /edit reach the glass; resolve writes in/resolve, waits for the postmortem and deletes the glass", async () => {
     const h = home();
