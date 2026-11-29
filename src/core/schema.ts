@@ -146,12 +146,14 @@ export type Checked<T> = { ok: true; value: T; issues: readonly [] } | { ok: fal
 
 /** A value failed its schema. `issues` are validate() lines. */
 export class SchemaError extends Error {
-  constructor(
-    readonly what: string,
-    readonly issues: readonly string[],
-  ) {
+  // Plain fields, not constructor parameter properties, so Node's type stripping can load this file too.
+  readonly what: string;
+  readonly issues: readonly string[];
+  constructor(what: string, issues: readonly string[]) {
     super(`${what} failed its schema: ${issues.slice(0, 5).join("; ")}${issues.length > 5 ? ` (+${issues.length - 5} more)` : ""}`);
     this.name = "SchemaError";
+    this.what = what;
+    this.issues = issues;
   }
 }
 

@@ -1,12 +1,15 @@
 /**
- * Break Glass build contracts, v1. FROZEN for the parallel build (owner: the architect).
+ * Break Glass build contracts, v2 (revision after the critiques and the measured spikes). FROZEN for the
+ * parallel build (owner: the architect).
  *
  * Every shape that crosses a process boundary (door, glass, desk, UI, CLI) or a workstream boundary
  * lives here, as a TypeScript type AND a JSON-schema object with a validator. Builders import from
  * this file and never redefine these shapes. A builder who needs a new cross-boundary field keeps it
  * inside their own module and flags it in their report; only the architect edits this file.
  *
- * Spec: docs/BUILD_SPEC.md. Tests: test/contracts.test.ts.
+ * Spec: docs/BUILD_SPEC.md (v2; §9 "Decisions from spikes" says what changed and why).
+ * Tests: test/contracts.test.ts. Shared airlock reader/writer: src/shared/airlock-io.ts.
+ * The type-only import from src/partners/jev.ts below freezes those six exported types (W3 may add, not change).
  *
  * String grades (enforced by freeTextViolations()):
  *   airlock  enum, const, or an AIRLOCK_PATTERNS pattern with maxLength ≤ 64. No free text.
@@ -21,7 +24,7 @@ import type { Content, FanoutOptions, FanoutResult, JudgeOptions, Judgment, Ques
 
 export type { Checked, JsonSchema, Validator } from "../core/schema.ts";
 
-export const CONTRACTS_VERSION = "1.0.0";
+export const CONTRACTS_VERSION = "2.0.0";
 
 // =============================================================================================
 // 1. Enumerations
@@ -30,7 +33,13 @@ export const CONTRACTS_VERSION = "1.0.0";
 export const BG_MODES = ["dev", "prod"] as const;
 export type BgMode = (typeof BG_MODES)[number];
 
-export const INCIDENT_MODES = ["real", "drill"] as const;
+/**
+ * real  a real emergency on the family's binder ("Family Binder", bgx-glass-r-, emergency pages).
+ * drill a family drill on the family's binder (bgx-glass-r-, DRILL pages at priority 0, 60 min max).
+ * demo  a public demo on the synthetic Demo Family ("Demo Family", bgx-glass-d-, DRILL pages, public UI).
+ * MODE_RULES (§4) holds everything that differs by mode.
+ */
+export const INCIDENT_MODES = ["real", "drill", "demo"] as const;
 export type IncidentMode = (typeof INCIDENT_MODES)[number];
 
 export const SIDES = ["door", "glass", "desk"] as const;
@@ -83,6 +92,7 @@ export type Decision = (typeof DECISIONS)[number];
 
 export const REASON_CODES = [
   "pre_authorized", // T0: the scan + PIN authorized it
+  "plan_fact", // T1 steps with no Jev question: plan.md states the need and the family allows the step
   "graduated", // AUTO: graduated and p ≥ τ
   "not_graduated",
   "below_tau", // hi < p < τ
@@ -178,8 +188,11 @@ export const MODEL_IDS = ["qwen3:4b-instruct", "qwen3:1.7b", "gemma3:4b", "llama
 export type ModelId = (typeof MODEL_IDS)[number];
 export const EMBED_MODEL = "nomic-embed-text";
 
-/** Scripted human edits a demo drill may trigger in the fake Box (W6 provides their content). */
-export const FAKE_EDIT_IDS = ["ada_weekdays_first", "mom_new_med_note", "ben_approves_proposal"] as const;
+/**
+ * Scripted human edits a demo may trigger in the fake Box (W6 provides their content).
+ * ada_first_tonight reorders plan.md's "## On call" list from Ben #1, Ada #2 to Ada #1, Ben #2 (the Ada beat).
+ */
+export const FAKE_EDIT_IDS = ["ada_first_tonight", "mom_new_med_note", "ben_approves_proposal"] as const;
 export type FakeEditId = (typeof FAKE_EDIT_IDS)[number];
 
 export const GLASS_PHASES = [
@@ -193,6 +206,7 @@ export const GLASS_PHASES = [
   "steady",
   "resolving",
   "resolved",
+  "expired", // the glass reached incident.limits.max_age_s: it wiped /dev/shm/bg, released its hold and exited
   "failed",
 ] as const;
 export type GlassPhase = (typeof GLASS_PHASES)[number];
@@ -216,7 +230,7 @@ export type GlassError = (typeof GLASS_ERRORS)[number];
 
 export const BINDER_ROOTS = ["Family Binder", "Demo Family"] as const;
 export type BinderRoot = (typeof BINDER_ROOTS)[number];
-export const BINDER_ROOT_FOR: Readonly<Record<IncidentMode, BinderRoot>> = { real: "Family Binder", drill: "Demo Family" };
+export const BINDER_ROOT_FOR: Readonly<Record<IncidentMode, BinderRoot>> = { real: "Family Binder", drill: "Family Binder", demo: "Demo Family" };
 
 export const PAGER_BACKENDS = ["webphones", "pushover"] as const;
 export type PagerBackend = (typeof PAGER_BACKENDS)[number];
@@ -228,6 +242,9 @@ export const SHELF_BACKENDS = ["off", "registry-phase", "push"] as const;
 export type ShelfBackend = (typeof SHELF_BACKENDS)[number];
 export const TRANSPORTS = ["cli", "token"] as const;
 export type TransportKind = (typeof TRANSPORTS)[number];
+/** Link Agent Payments: "off" until the connector is added. TM decisions then send money_ask (no Link call). */
+export const LINK_BACKENDS = ["off", "live"] as const;
+export type LinkBackend = (typeof LINK_BACKENDS)[number];
 
 // =============================================================================================
 // 2. Steps, autonomy dial constants, page templates, timeline events
@@ -251,6 +268,8 @@ export const TEMPLATE_IDS = [
   "incident_open",
   "escalation",
   "er_sheet_ready",
+  "on_call_changed",
+  "roster_confirm",
   "notify_relative",
   "ask_yes_no",
   "auto_done",
@@ -260,6 +279,7 @@ export const TEMPLATE_IDS = [
   "logistics_ready",
   "reminder",
   "link_request",
+  "money_ask",
   "resolved",
   "lockout_alert",
   "glass_lingered",
@@ -268,7 +288,10 @@ export type TemplateId = (typeof TEMPLATE_IDS)[number];
 
 export interface StepDef {
   readonly tier: Tier;
-  /** Jev noul name asked by the desk (null: no judgment, e.g. T0/T3). */
+  /**
+   * Jev noul asked by the desk. null: no judgment. For T1 steps that means plan.md states the need as a fact
+   * (pharmacy_tonight, parking) and code decides (reason "plan_fact"); Jev is kept for genuinely uncertain calls.
+   */
   readonly noul: string | null;
   /** The page the door sends when the step is performed (AUTO, or after an ASK is answered yes). */
   readonly action_template: TemplateId;
@@ -280,8 +303,8 @@ export interface StepDef {
 export const STEPS: Readonly<Record<StepId, StepDef>> = {
   page_on_call: { tier: "T0", noul: null, action_template: "incident_open", label: "page the on-call list" },
   notify_relative: { tier: "T1", noul: "notify_relative_tonight", action_template: "notify_relative", label: "tell the rest of the family tonight" },
-  pharmacy_lookup: { tier: "T1", noul: "pharmacy_needed_tonight", action_template: "logistics_ready", label: "find a 24-hour pharmacy near the hospital" },
-  parking_info: { tier: "T1", noul: "parking_needed", action_template: "logistics_ready", label: "look up parking at the hospital" },
+  pharmacy_lookup: { tier: "T1", noul: null, action_template: "logistics_ready", label: "find a 24-hour pharmacy near the hospital" },
+  parking_info: { tier: "T1", noul: null, action_template: "logistics_ready", label: "look up parking at the hospital" },
   pet_care: { tier: "T2", noul: "pet_care_needed", action_template: "pet_care", label: "ask someone to look after the pets" },
   school_pickup: { tier: "T2", noul: "school_pickup_needed", action_template: "school_pickup", label: "ask someone to do school pickup" },
   overnight_bag: { tier: "T2", noul: "overnight_stay_likely", action_template: "overnight_bag", label: "ask someone to bring an overnight bag" },
@@ -295,8 +318,9 @@ export const STEPS: Readonly<Record<StepId, StepDef>> = {
  *   p < lo → skip · lo ≤ p ≤ hi → ASK (always) · hi < p < τ → ASK · p ≥ τ → AUTO only if graduated.
  * Graduated: among family-labeled judgments of the step with p ≥ τ, n ≥ minN and
  * wilsonLowerBound(k, n) ≥ target. NOTE: at target 0.90 this needs ≥ 35 labels all "yes"
- * (35/35 → 0.901, 34/34 → 0.898), so decks must concentrate labels on the steps meant to graduate.
- * T2 also needs ≥ t2MinDrills drill verdicts of "yes". T3 and TM never run AUTO.
+ * (35/35 → 0.901, 34/34 → 0.898). One "no" in 40 kills it (39/40 → 0.871), so the graduation deck is ONE
+ * 70-item deck for notify_relative (68/70 → 0.902 still graduates); the other 80 labels calibrate.
+ * T2 also needs ≥ t2MinDrills drill verdicts of "yes" (stats.drill_k). T3 and TM never run AUTO.
  */
 export const DIAL = { lo: 0.3, hi: 0.7, tau: 0.85, target: 0.9, minN: 30, z: 1.96, t2MinDrills: 3 } as const;
 
@@ -309,7 +333,7 @@ export function wilsonLowerBound(k: number, n: number, z: number = DIAL.z): numb
   return (p + z2 / (2 * n) - z * Math.sqrt((p * (1 - p)) / n + z2 / (4 * n * n))) / (1 + z2 / n);
 }
 
-export const SLOT_NAMES = ["rank", "place", "local_time", "role", "with_role", "minutes", "step", "time", "need", "amount_usd"] as const;
+export const SLOT_NAMES = ["rank", "place", "local_time", "role", "with_role", "minutes", "step", "time", "need", "amount_usd", "order"] as const;
 export type SlotName = (typeof SLOT_NAMES)[number];
 
 /** Slot values. Every slot is airlock grade: enums, small ints, HH:MM times, role ids, place ids. */
@@ -324,6 +348,8 @@ export interface PageSlots {
   time?: string;
   need?: NeedKind;
   amount_usd?: number;
+  /** An on-call order, #1 first (roster_confirm). */
+  order?: RoleId[];
 }
 
 export interface TemplateDef {
@@ -338,14 +364,17 @@ export interface TemplateDef {
 
 /**
  * Fixed page templates. Placeholders:
- *   context  {prefix} ("DRILL · " in drills, "" otherwise), {subject}, {incident_id}, {ack_url}, {yes_url}, {no_url}, {info_url}
+ *   context  {prefix} ("DRILL · " in drills and demos, "" otherwise), {subject}, {incident_id},
+ *            links: {ack_url}, {yes_url}, {no_url}, {info_url}, {incident_url}, {sheet_url}
  *   raw slot {rank} {local_time} {minutes} {time} {amount_usd}
- *   derived  {place_name} ← place · {role_name} ← role · {with_role_name} ← with_role · {step_label} ← step · {need_label} ← need
- * Rendered text must be ≤ PAGE_MAX_CHARS (Pushover's limit).
+ *   derived  {place_name} ← place · {role_name} ← role · {with_role_name} ← with_role · {step_label} ← step ·
+ *            {need_label} ← need · {order_names} ← order
+ * Rendered text must be ≤ PAGE_MAX_CHARS (Pushover's limit). The copy shown on the UI is rendered with
+ * renderPageCopy(): every link becomes "[link]", so no signed link ever reaches a public stream (I-26).
  */
 export const PAGE_TEMPLATES: Readonly<Record<TemplateId, TemplateDef>> = {
   incident_open: {
-    text: "{prefix}{subject} → {place_name}. You're #{rank} on call ({local_time}). Ack: {ack_url}",
+    text: "{prefix}{subject} → {place_name}. You're #{rank} on call ({local_time}). Ack: {ack_url} · Incident: {incident_url}",
     slots: ["rank", "place", "local_time"],
     priority: "emergency",
     ack: true,
@@ -357,8 +386,20 @@ export const PAGE_TEMPLATES: Readonly<Record<TemplateId, TemplateDef>> = {
     ack: true,
   },
   er_sheet_ready: {
-    text: "{prefix}The ER sheet for {subject} is in Box: Incidents/{incident_id}/er-sheet.md",
+    text: "{prefix}The ER sheet for {subject} is in Box: {sheet_url}",
     slots: [],
+    priority: "normal",
+    ack: false,
+  },
+  on_call_changed: {
+    text: "{prefix}plan.md changed: you're now #{rank} on call for {subject} ({place_name}). Ack: {ack_url}",
+    slots: ["rank", "place"],
+    priority: "emergency",
+    ack: true,
+  },
+  roster_confirm: {
+    text: "{prefix}{role_name} edited plan.md. Is the on-call order now {order_names}? Yes: {yes_url} · No: {no_url}",
+    slots: ["role", "order"],
     priority: "normal",
     ack: false,
   },
@@ -386,6 +427,13 @@ export const PAGE_TEMPLATES: Readonly<Record<TemplateId, TemplateDef>> = {
     priority: "normal",
     ack: false,
   },
+  /** TM while Link is not connected (BG_LINK=off): honest, and nothing is requested. */
+  money_ask: {
+    text: "{prefix}A hotel for {role_name} (up to ${amount_usd}) may help tonight. Link isn't connected, so nothing was requested or paid.",
+    slots: ["role", "amount_usd"],
+    priority: "normal",
+    ack: false,
+  },
   resolved: {
     text: "{prefix}Resolved. The glass computer for {subject} was deleted after {minutes} min. The postmortem is in Box.",
     slots: ["minutes"],
@@ -407,8 +455,12 @@ export const PAGE_TEMPLATES: Readonly<Record<TemplateId, TemplateDef>> = {
 };
 
 export const PAGE_MAX_CHARS = 1024;
-export const PAGE_CONTEXT_KEYS = ["prefix", "subject", "incident_id", "ack_url", "yes_url", "no_url", "info_url"] as const;
+export const URL_KEYS = ["ack_url", "yes_url", "no_url", "info_url", "incident_url", "sheet_url"] as const;
+export type UrlKey = (typeof URL_KEYS)[number];
+export const PAGE_CONTEXT_KEYS = ["prefix", "subject", "incident_id", ...URL_KEYS] as const;
 export type PageContextKey = (typeof PAGE_CONTEXT_KEYS)[number];
+/** What a link placeholder becomes in the UI copy of a page (renderPageCopy). */
+export const LINK_STANDIN = "[link]";
 /** Derived placeholder → the slot it reads. */
 export const DERIVED_PLACEHOLDERS: Readonly<Record<string, SlotName>> = {
   place_name: "place",
@@ -416,12 +468,25 @@ export const DERIVED_PLACEHOLDERS: Readonly<Record<string, SlotName>> = {
   with_role_name: "with_role",
   step_label: "step",
   need_label: "need",
+  order_names: "order",
 };
 export const RAW_SLOT_PLACEHOLDERS: readonly SlotName[] = ["rank", "local_time", "minutes", "time", "amount_usd"];
 export const DRILL_PREFIX = "DRILL · ";
 
-/** Pushover parameters (VERIFIED in pushover.net/api; priority 2 through the gateway is UNVERIFIED). */
-export const PUSHOVER = { emergency: { priority: 2, retry: 60, expire: 1800 }, normal: { priority: 0 }, maxChars: 1024 } as const;
+/**
+ * Pushover parameters (VERIFIED in pushover.net/api; priority 2 through the gateway is UNVERIFIED).
+ * Priority 2 (receipts, Pushover's own retry) only for an emergency template in a REAL incident. Drill and demo pages
+ * are priority 0, which Pushover never repeats, so the door re-sends an unacked drill page itself every
+ * drillReRingS, at most drillReRings times. Every incident is capped at pageCap pages in total.
+ */
+export const PUSHOVER = {
+  emergency: { priority: 2, retry: 60, expire: 1800 },
+  normal: { priority: 0 },
+  maxChars: 1024,
+  drillReRingS: 60,
+  drillReRings: 5,
+  pageCap: 60,
+} as const;
 
 export const EVENT_TYPES = [
   "incident_opened",
@@ -474,7 +539,7 @@ export const EVENT_REQUIRED: Readonly<Record<EventType, readonly EventField[]>> 
 
 /**
  * One line per timeline event, rendered identically by the glass (into Box) and the door (for the UI).
- * Placeholders: {time} (HH:MM:SS in the family's time zone), {mode_label} ("Emergency" | "Drill"),
+ * Placeholders: {time} (HH:MM:SS in the family's time zone), {mode_label} ("Emergency" | "Drill" | "Demo drill"),
  * {role_name}, {step_label}, {need_label}, {place_name}, {latency_s}, {verdict}, {count}.
  */
 export const EVENT_TEXT: Readonly<Record<EventType, string>> = {
@@ -517,14 +582,22 @@ export const PATTERNS = {
   incidentId: "^[0-9]{4,6}$",
   placeId: "^(home|(hosp|pharm|clinic|school|work|vet|hotel|parking|transit)_[0-9]{2})$",
   qId: "^q[0-9]{2}$",
-  pageId: "^p-[0-9]{4,6}-[0-9]{3}$",
+  /** "p-<incident>-NNN", or "p-sys-NNN" for pages outside an incident (lockout_alert, glass_lingered). */
+  pageId: "^p-([0-9]{4,6}|sys)-[0-9]{3,6}$",
   decisionId: "^d-[0-9]{4,6}-[0-9]{3}$",
   queryId: "^l-[0-9]{4,6}-[0-9]{3}$",
   deckId: "^deck-[0-9]{2}$",
   itemId: "^i-[0-9]{2}-[0-9]{3}$",
   namespace: "^(demo|fam-[a-z0-9]{4,12})$",
   sha256: "^[0-9a-f]{64}$",
-  jevModel: "^(jev-[0-9]{1,2}\\.[0-9]{1,2}\\.[0-9]{1,2}|fixtures)$",
+  /** Loose on purpose: the live Jev model string is UNMEASURED (jev-1.14.0, jev-latest, dated ids…). */
+  jevModel: "^(jev-[a-z0-9][a-z0-9._-]{0,30}|fixtures)$",
+  /** Box file ids are numeric strings. ≤ 20 digits ≈ 66 bits, named in the covert-channel budget (BUILD_SPEC §3.2). */
+  boxFileId: "^[0-9]{1,20}$",
+  /** lesson:<step>:<role|any>:<issue> (BUILD_SPEC §5 W3). */
+  lessonId: "^lesson:[a-z_]{2,24}:[a-z_]{2,16}:[a-z_]{2,16}$",
+  /** Airlock writer epoch: 9 base36 chars of the writer's start time in ms + 3 random base36 chars (time-ordered). */
+  epoch: "^[0-9a-z]{12}$",
 } as const;
 export type PatternName = keyof typeof PATTERNS;
 export const AIRLOCK_PATTERNS: ReadonlySet<string> = new Set(Object.values(PATTERNS));
@@ -532,6 +605,10 @@ export const AIRLOCK_PATTERNS: ReadonlySet<string> = new Set(Object.values(PATTE
 /** Patterns for non-airlock strings (config, display, free text, tokens). */
 export const TEXT_PATTERNS = {
   display: "^[^\\u0000-\\u001F\\u007F<>]+$",
+  /** Display text that carries no link (UI copies of pages: no signed link may reach a stream). */
+  displayNoUrl: "^(?!.*://)[^\\u0000-\\u001F\\u007F<>]+$",
+  /** A connector connection id from /v1/gateway/list (config grade). */
+  connectionId: "^[A-Za-z0-9_-]{8,40}$",
   free: "^[^\\u0000-\\u0008\\u000B\\u000C\\u000E-\\u001F\\u007F]+$",
   slug: "^[a-z][a-z0-9_]{1,15}$",
   familyId: "^(demo|fam-[a-z0-9]{4,12})$",
@@ -544,6 +621,8 @@ export const TEXT_PATTERNS = {
   argon2: "^\\$argon2id\\$[A-Za-z0-9$=,+/.-]{20,200}$",
   pushoverUser: "^[A-Za-z0-9]{30}$",
   boxUserId: "^[A-Za-z0-9_-]{1,40}$",
+  /** On-page and joined phones: "ph-" + 4-12 lowercase base36 chars. */
+  phoneId: "^ph-[0-9a-z]{4,12}$",
   shelfPath: "^(runtime|models)/[A-Za-z0-9._-]+(/[A-Za-z0-9._:-]+){0,8}$",
   spriteName: "^[a-z][a-z0-9-]{1,62}$",
   apifyId: "^[A-Za-z0-9]{8,32}$",
@@ -573,6 +652,7 @@ export const S = {
     maxLength,
   }),
   display: (maxLength: number): JsonSchema => ({ type: "string", pattern: TEXT_PATTERNS.display, minLength: 1, maxLength, "x-grade": "display" }),
+  displayNoUrl: (maxLength: number): JsonSchema => ({ type: "string", pattern: TEXT_PATTERNS.displayNoUrl, minLength: 1, maxLength, "x-grade": "display" }),
   free: (maxLength: number): JsonSchema => ({ type: "string", pattern: TEXT_PATTERNS.free, minLength: 1, maxLength, "x-grade": "free" }),
   int: (minimum: number, maximum: number): JsonSchema => ({ type: "integer", minimum, maximum }),
   num: (minimum: number, maximum: number): JsonSchema => ({ type: "number", minimum, maximum }),
@@ -610,6 +690,30 @@ export const S = {
 const ROLES = (max = 8, min = 0): JsonSchema => S.arr(S.role(), max, min, true);
 const BYTES = (): JsonSchema => S.int(0, 2_000_000_000);
 
+/**
+ * Make any string display grade: control characters become spaces, < and > become ‹ and ›, runs of spaces
+ * collapse, and the result is cut to `max` characters with "…". Never returns "" (an empty input gives "-").
+ * Use it for everything that lands in a display field: validator issues, proof output, gateway error bodies.
+ */
+export function displayText(s: string, max: number): string {
+  if (!(max >= 2)) throw new RangeError(`displayText max ${max} < 2`);
+  const t = String(s)
+    .replace(/[\u0000-\u001F\u007F]+/g, " ")
+    .replaceAll("<", "‹")
+    .replaceAll(">", "›")
+    .replace(/ {2,}/g, " ")
+    .trim();
+  if (!t) return "-";
+  return t.length <= max ? t : `${t.slice(0, max - 1)}…`;
+}
+
+/** Validator issues for a display field: at most 20, each displayText(·, 300). */
+export function sanitizeIssues(issues: readonly string[]): string[] {
+  const out = issues.slice(0, 20).map((i) => displayText(i, 300));
+  if (issues.length > 20) out[19] = displayText(`(+${issues.length - 19} more) ${issues[19]}`, 300);
+  return out;
+}
+
 // =============================================================================================
 // 4. Names, paths, policies, guards
 // =============================================================================================
@@ -619,12 +723,20 @@ export const DESK_SPRITE = "bgx-desk";
 /** Dev desk host. Protected: never restored, deleted, or re-policied; its "ollama" service is never touched. */
 export const DEV_DESK_SPRITE = "hg-dev";
 export const PROTECTED_SPRITES: readonly string[] = [DEV_DESK_SPRITE];
-/** The restricted token's name prefix. The door can only touch names that start with it. */
+/**
+ * The restricted token's name prefix (MEASURED on bg-door: GET hg-dev and GET bg-door → 403 "sprite name must start
+ * with 'bgx-'"). So a door on bg-door can manage glasses and bgx-desk, but NEVER hg-dev: Setup A needs bgx-desk.
+ */
 export const TOKEN_PREFIX = "bgx-";
-export const GLASS_PREFIX: Readonly<Record<IncidentMode, string>> = { real: "bgx-glass-r-", drill: "bgx-glass-d-" };
+/** Every glass name starts with this. The Box connector grant (applied when Box is added) is name_prefix "bgx-glass-". */
+export const GLASS_ANY_PREFIX = "bgx-glass-";
+/** real and drill read the family's binder, so they share the -r- prefix; demo glasses are -d-. */
+export const GLASS_PREFIX: Readonly<Record<IncidentMode, string>> = { real: "bgx-glass-r-", drill: "bgx-glass-r-", demo: "bgx-glass-d-" };
 export const GLASS_NAME_RE = /^bgx-glass-([rd])-([0-9]{4,6})(?:-([2-9]))?$/;
-/** Test glasses created by builders: incident id "9<workstream 1-6><4 digits>", e.g. bgx-glass-d-920001 (W2). */
-export const TEST_INCIDENT_RE = /^9[1-6][0-9]{4}$/;
+/** Test glasses created by builders: incident id "9<workstream 1-7><4 digits>", e.g. bgx-glass-d-920001 (W2). */
+export const TEST_INCIDENT_RE = /^9[1-7][0-9]{4}$/;
+/** Incident ids of a dev door (laptop): 800000-899999, so they never collide with bg-door's or with test glasses. */
+export const DEV_INCIDENT_RE = /^8[0-9]{5}$/;
 
 export function glassName(mode: IncidentMode, incidentId: string, attempt = 1): string {
   if (!RE.incidentId.test(incidentId)) throw new RangeError(`incident id "${incidentId}" does not match ${PATTERNS.incidentId}`);
@@ -632,37 +744,64 @@ export function glassName(mode: IncidentMode, incidentId: string, attempt = 1): 
   return `${GLASS_PREFIX[mode]}${incidentId}${attempt > 1 ? `-${attempt}` : ""}`;
 }
 
-export function parseGlassName(name: string): { mode: IncidentMode; incident_id: string; attempt: number } | null {
+/** The letter says which binder the glass may read (r: the family's, d: the Demo Family); incident.json says the mode. */
+export function parseGlassName(name: string): { letter: "r" | "d"; root: BinderRoot; incident_id: string; attempt: number } | null {
   const m = GLASS_NAME_RE.exec(name);
   if (!m) return null;
-  return { mode: m[1] === "r" ? "real" : "drill", incident_id: m[2]!, attempt: m[3] ? Number(m[3]) : 1 };
+  const letter = m[1] as "r" | "d";
+  return { letter, root: letter === "r" ? "Family Binder" : "Demo Family", incident_id: m[2]!, attempt: m[3] ? Number(m[3]) : 1 };
 }
 
-/** Where each process keeps its files on its Sprite. The dev door lives on the laptop under $BG_DOOR_HOME (default ~/.bg/door). */
+/**
+ * The next incident id. Never reuses an id even when ops.db is new or restored (Box folders are Incidents/<id>/):
+ *   prod  max(last + 1, 1001 + minutes since 2026-11-29T00:00Z)      → 1001..799999
+ *   dev   max(last + 1, 800000 + (minutes since then) mod 99000)     → 800000..899999
+ * Ids of the other kind in `last` are ignored.
+ */
+export const INCIDENT_EPOCH_MS = Date.UTC(2026, 10, 29, 0, 0, 0);
+export function nextIncidentId(last: string | null, now: Date, kind: "prod" | "dev"): string {
+  const minutes = Math.max(0, Math.floor((now.getTime() - INCIDENT_EPOCH_MS) / 60_000));
+  const floor = kind === "prod" ? 1001 + minutes : 800_000 + (minutes % 99_000);
+  const lastN = last !== null && RE.incidentId.test(last) && (kind === "dev") === DEV_INCIDENT_RE.test(last) ? Number(last) : 0;
+  const id = Math.max(lastN + 1, floor);
+  const max = kind === "prod" ? 799_999 : 899_999;
+  if (id > max) throw new RangeError(`incident id space exhausted for ${kind} (${id} > ${max})`);
+  return String(id);
+}
+
+/**
+ * Where each process keeps its files on its Sprite. The dev door lives on the laptop under $BG_DOOR_HOME (default ~/.bg/door).
+ * Glass: everything that can hold family text (in/, out/, the binder mirror, the fake Box and its seed) is under /dev/shm
+ * (RAM). MEASURED 2026-11-29: fs/write through the API lands in the container's /dev/shm, creates sprite:sprite files
+ * (dirs 0755) that a hardened service can use, and fs/delete removes them. Only code and model weights are on disk.
+ */
 export const PATHS = {
   bun: "/.sprite/bin/bun",
   glass: {
     root: "/home/sprite/bg",
     app: "/home/sprite/bg/app",
     bundle: "/home/sprite/bg/app/glass.js",
-    fakeSeed: "/home/sprite/bg/app/fakebox.seed.json",
-    in: "/home/sprite/bg/in",
-    incident: "/home/sprite/bg/in/incident.json",
-    out: "/home/sprite/bg/out",
     shelf: "/home/sprite/bg/shelf",
     ollama: "/home/sprite/bg/ollama",
     shm: "/dev/shm/bg",
+    in: "/dev/shm/bg/in",
+    incident: "/dev/shm/bg/in/incident.json",
+    out: "/dev/shm/bg/out",
     binder: "/dev/shm/bg/binder",
     agentHome: "/dev/shm/bg/agent",
     fakebox: "/dev/shm/bg/fakebox",
+    fakeSeed: "/dev/shm/bg/seed/fakebox.seed.json",
   },
   desk: {
     root: "/home/sprite/bg-desk",
     app: "/home/sprite/bg-desk/app",
     bundle: "/home/sprite/bg-desk/app/desk.js",
-    config: "/home/sprite/bg-desk/config/desk.json",
+    /** One DeskConfig per namespace: <config>/<namespace>.json (deskConfigPath()), generated by deskConfigFromFamily(). */
+    config: "/home/sprite/bg-desk/config",
     in: "/home/sprite/bg-desk/in",
     out: "/home/sprite/bg-desk/out",
+    /** The door's lease on this desk (one door per desk at a time): {door, epoch, until}. */
+    lease: "/home/sprite/bg-desk/in/.lease.json",
     state: "/home/sprite/bg-desk/state",
     agentHome: "/home/sprite/bg-desk/agent",
     reports: "/home/sprite/bg-desk/reports",
@@ -671,14 +810,25 @@ export const PATHS = {
     root: "/home/sprite/bg-door",
     app: "/home/sprite/bg-door/app",
     state: "/home/sprite/bg-door/state",
+    /** Single-door lock for this BG_DOOR_HOME: {pid, started_at}. */
+    lock: "/home/sprite/bg-door/state/door.lock",
     agentHome: "/home/sprite/bg-door/agent",
     secrets: "/home/sprite/bg-door/secrets",
+    /** MEASURED: exists, mode 0400, 113 bytes. It must be owned by `sprite` so the hardened door service can read it. */
     token: "/home/sprite/bg-door/secrets/token",
     family: "/home/sprite/bg-door/secrets/family.json",
+    demoFamily: "/home/sprite/bg-door/secrets/family.demo.json",
     shelf: "/home/sprite/bg-door/shelf",
     metrics: "/home/sprite/bg-door/state/metrics.json",
+    /** Written by the laptop CLI (`./break-glass usage --push`): the door's token cannot read /v1/usage. */
+    usage: "/home/sprite/bg-door/state/usage.json",
   },
 } as const;
+
+export function deskConfigPath(namespace: string, root: string = PATHS.desk.root): string {
+  if (!new RegExp(PATTERNS.namespace).test(namespace)) throw new RangeError(`namespace "${namespace}" does not match ${PATTERNS.namespace}`);
+  return `${root}/config/${namespace}.json`;
+}
 
 /** Measured on hg-dev: /dev/shm is a 64 MB tmpfs. The RAM binder mirror stays under this budget. */
 export const SHM_BUDGET_BYTES = 32 * 1024 * 1024;
@@ -722,12 +872,8 @@ export const DOOR_EGRESS: readonly NetworkRule[] = GLASS_EGRESS;
  * and never change it on a live Sprite (a change restarted the environment or killed every service).
  */
 export const PRIVILEGES = { noNewPrivileges: true } as const;
-/** MEASURED: accepted and read back but NOT enforced (3 GiB allocated under a 2 GiB limit). Births skip it; never claim it. */
-export const RESOURCES = {
-  glass: { memory: { limit_mb: 6144, autoscale: false } },
-  desk: { memory: { limit_mb: 6144, autoscale: false } },
-  door: { memory: { limit_mb: 2048, autoscale: false } },
-} as const;
+// The resources (memory) policy is accepted and read back but NOT enforced (MEASURED: 3 GiB allocated under a 2 GiB
+// limit). Births skip it, nothing sets it, and nothing may claim a memory cap. (v1's RESOURCES constant is gone.)
 
 export const EGRESS_PROFILES = ["gateway_only", "gateway_and_apify", "registry_phase", "unrestricted"] as const;
 export type EgressProfile = (typeof EGRESS_PROFILES)[number];
@@ -749,9 +895,84 @@ export function networkPolicyMatches(readBack: unknown, expected: readonly Netwo
   });
 }
 
-/** Maximum glass age before the reaper deletes it. */
-export function maxAgeS(mode: IncidentMode, bg: BgMode): number {
-  return mode === "real" ? 8 * 3600 : bg === "prod" ? 5 * 60 : 10 * 60;
+/** Everything that differs by incident mode. The door reads it at the scan; incidentIssues() checks incident.json against it. */
+export interface ModeRule {
+  readonly letter: "r" | "d";
+  readonly root: BinderRoot;
+  /** Pages carry DRILL_PREFIX and every template goes out at Pushover priority 0 (the door re-rings, PUSHOVER.drillReRingS). */
+  readonly drill: boolean;
+  /** Pushover priority for "emergency" templates. */
+  readonly emergency_priority: 0 | 2;
+  /** Default glass age limit (s). The glass expires itself at this age and the reaper deletes it. */
+  readonly max_age_s: number;
+  /** The largest override allowed (BG_DEMO_MAX_AGE_S for demos, e.g. 1800 while filming). */
+  readonly max_age_cap_s: number;
+  /** Allowed shelf backends. registry-phase opens egress while the glass already holds the Box grant: demo only (I-30). */
+  readonly shelves: readonly ShelfBackend[];
+  /** Desk namespace: the family's own (fam-<id>) or "demo". Verdicts and lessons count only there. */
+  readonly namespace: "family" | "demo";
+  /** "public": anyone may watch it on /drill. "family": only holders of an incident token (I-27). */
+  readonly audience: "public" | "family";
+  /** Scripted fake-Box edits are allowed. */
+  readonly fake_edits: boolean;
+  /** The resolve flow also writes Drills/<id>/review.md. */
+  readonly review: boolean;
+  /** {mode_label} in timeline lines. */
+  readonly label: string;
+}
+export const MODE_RULES: Readonly<Record<IncidentMode, ModeRule>> = {
+  real: {
+    letter: "r",
+    root: "Family Binder",
+    drill: false,
+    emergency_priority: 2,
+    max_age_s: 8 * 3600,
+    max_age_cap_s: 8 * 3600,
+    shelves: ["off", "push"],
+    namespace: "family",
+    audience: "family",
+    fake_edits: false,
+    review: false,
+    label: "Emergency",
+  },
+  drill: {
+    letter: "r",
+    root: "Family Binder",
+    drill: true,
+    emergency_priority: 0,
+    max_age_s: 3600,
+    max_age_cap_s: 2 * 3600,
+    shelves: ["off", "push"],
+    namespace: "family",
+    audience: "family",
+    fake_edits: false,
+    review: true,
+    label: "Drill",
+  },
+  demo: {
+    letter: "d",
+    root: "Demo Family",
+    drill: true,
+    emergency_priority: 0,
+    max_age_s: 600,
+    max_age_cap_s: 3600,
+    shelves: ["off", "registry-phase", "push"],
+    namespace: "demo",
+    audience: "public",
+    fake_edits: true,
+    review: true,
+    label: "Demo drill",
+  },
+};
+
+/** Glass age limit (s) for a mode, with an optional override (120 s .. the mode's cap). */
+export function maxAgeS(mode: IncidentMode, overrideS?: number | null): number {
+  const r = MODE_RULES[mode];
+  if (overrideS === undefined || overrideS === null) return r.max_age_s;
+  if (!Number.isInteger(overrideS) || overrideS < 120 || overrideS > r.max_age_cap_s) {
+    throw new RangeError(`max age override ${overrideS} s for ${mode}: expected an integer in 120..${r.max_age_cap_s}`);
+  }
+  return overrideS;
 }
 
 export const FLEET_OPS = [
@@ -782,31 +1003,134 @@ export type Allowed = { ok: true } | { ok: false; reason: string };
 export const DEV_DESK_SERVICE = "bg-desk";
 
 /**
- * The fleet guard. Both transports MUST call it before every request (src/core/fleet.ts).
- * It mirrors the restricted token (prefix "bgx-") even in dev, where the CLI token is unrestricted,
- * and it protects hg-dev. `service` is the service name for service_* ops.
+ * The only commands our code ever runs on a glass or a desk (I-29). Fleet.exec refuses anything else.
+ * `env` lists the environment variables a command takes, each with the pattern its value must match.
+ * box_access prints "status=<code>" and then only the Box user's name (200) or the gateway's own error words.
  */
-export function fleetOpAllowed(actor: FleetActor, name: string | null, op: FleetOp, service?: string): Allowed {
+export interface FixedCommand {
+  readonly where: readonly ("glass" | "desk")[];
+  readonly argv: readonly string[];
+  readonly env?: Readonly<Record<string, string>>;
+}
+const BOX_ACCESS_SCRIPT =
+  'r=$(curl -sS -m 5 -w \'\\n%{http_code}\' "https://api.sprites.dev/v1/gateway/box/$BG_BOX_CONN/2.0/users/me" 2>&1); code="${r##*$\'\\n\'}"; body="${r%$\'\\n\'*}"; echo "status=$code"; if [ "$code" = 200 ]; then printf \'%s\' "$body" | grep -o \'"name":"[^"]*"\' | head -n 1; else printf \'%s\' "$body" | tr -d \'\\r\\n\' | head -c 160; echo; fi';
+export const FIXED_COMMANDS = {
+  dns_example: { where: ["glass"], argv: ["bash", "-c", "dig +time=2 +tries=1 example.com | grep -m1 'status:'; getent hosts example.com; echo rc=$?"] },
+  dns_registry: { where: ["glass"], argv: ["bash", "-c", "dig +time=2 +tries=1 registry.ollama.ai | grep -m1 'status:'; getent hosts registry.ollama.ai; echo rc=$?"] },
+  raw_ip: { where: ["glass"], argv: ["bash", "-c", "curl -sS -m 3 -o /dev/null https://1.1.1.1; echo rc=$?"] },
+  env_keys: { where: ["glass"], argv: ["bash", "-c", "env | grep -ciE '(key|token|secret|password)=' || true"] },
+  gateway_list: { where: ["glass"], argv: ["bash", "-c", "curl -sS -m 5 https://api.sprites.dev/v1/gateway/list | grep -o '\"provider\":\"[a-z_-]*\"' | sort -u"] },
+  box_delete: { where: ["glass"], argv: [PATHS.bun, "run", PATHS.glass.bundle, "proof", "box-delete"] },
+  ollama_ps: { where: ["glass"], argv: ["bash", "-c", "curl -sS -m 3 http://127.0.0.1:11434/api/ps"] },
+  binder_mount: {
+    where: ["glass"],
+    argv: ["bash", "-c", "du -sh /dev/shm/bg/binder 2>/dev/null | cut -f1; find /dev/shm/bg/binder -type f 2>/dev/null | wc -l; df -h /dev/shm | tail -n 1"],
+  },
+  box_access: { where: ["glass", "desk"], argv: ["bash", "-c", BOX_ACCESS_SCRIPT], env: { BG_BOX_CONN: TEXT_PATTERNS.connectionId } },
+  /** Before delete: CPU used by the glass (cost estimate = usage_usec × $0.0385 per CPU-hour; /v1/usage reads 0 tonight). */
+  cpu_stat: { where: ["glass"], argv: ["cat", "/sys/fs/cgroup/cpu.stat"] },
+  /** Demo registry-phase only, before the privileges policy (install.sh needs sudo; MEASURED 12.2 s). */
+  install_ollama: { where: ["glass"], argv: ["bash", "-c", "sudo apt-get install -y zstd >/dev/null && curl -fsSL https://ollama.com/install.sh | sh"] },
+} as const satisfies Record<string, FixedCommand>;
+export type FixedCommandId = keyof typeof FIXED_COMMANDS;
+
+/** Is `argv` (with `env`) one of the FIXED_COMMANDS allowed on this kind of Sprite? */
+export function execAllowed(where: "glass" | "desk", argv: readonly string[], env: Readonly<Record<string, string>> = {}): Allowed {
+  for (const [id, raw] of Object.entries(FIXED_COMMANDS)) {
+    const c = raw as FixedCommand;
+    if (c.argv.length !== argv.length || !c.argv.every((a, i) => a === argv[i])) continue;
+    if (!c.where.includes(where)) return { ok: false, reason: `fixed command ${id} does not run on a ${where}` };
+    const allowedEnv = c.env ?? {};
+    for (const [k, v] of Object.entries(env)) {
+      if (!Object.hasOwn(allowedEnv, k)) return { ok: false, reason: `fixed command ${id} takes no env ${k}` };
+      if (!new RegExp(allowedEnv[k]!).test(v)) return { ok: false, reason: `env ${k} for ${id} does not match ${allowedEnv[k]}` };
+    }
+    for (const k of Object.keys(allowedEnv)) if (!Object.hasOwn(env, k)) return { ok: false, reason: `fixed command ${id} needs env ${k}` };
+    return { ok: true };
+  }
+  return { ok: false, reason: `not a fixed command (argv[0]=${JSON.stringify(argv[0] ?? null)}); see FIXED_COMMANDS` };
+}
+
+/** File roots each kind of Sprite may be touched under through fs_* ops. */
+export const FS_ROOTS = {
+  glass: [PATHS.glass.root, PATHS.glass.shm],
+  desk: [PATHS.desk.root],
+  door: [PATHS.door.root],
+} as const;
+/** Absolute, normalized (no "." / ".." segments, no "//"), and under one of `roots`. */
+export function pathUnder(path: string, roots: readonly string[]): boolean {
+  if (!path.startsWith("/") || path.includes("//") || path.split("/").some((s) => s === "." || s === "..")) return false;
+  return roots.some((r) => path === r || path.startsWith(`${r}/`));
+}
+
+/** What the guard needs to know about one request. */
+export interface FleetOpContext {
+  /** service_* ops: the service name. */
+  service?: string;
+  /** fs_* ops: the absolute path (fs_rename: the source). */
+  path?: string;
+  /** fs_rename: the destination. */
+  dest?: string;
+  /** exec: the argv and env. */
+  argv?: readonly string[];
+  env?: Readonly<Record<string, string>>;
+}
+
+/**
+ * The fleet guard. Both transports MUST call it before every request (src/core/fleet.ts); a refusal throws before
+ * anything is spawned or fetched. It mirrors the restricted token (prefix "bgx-") even in dev, where the CLI token is
+ * unrestricted; protects hg-dev; confines fs ops to each Sprite's own tree; and allows only FIXED_COMMANDS on glasses
+ * and desks. A stray name under "bgx-glass-" that is not a valid glass name may only be read and deleted (cleanup).
+ */
+export function fleetOpAllowed(actor: FleetActor, name: string | null, op: FleetOp, ctx: FleetOpContext = {}): Allowed {
   if (op === "list" || op === "usage") return { ok: true };
   if (!name) return { ok: false, reason: `${op} needs a sprite name` };
   const no = (reason: string): Allowed => ({ ok: false, reason: `${actor} may not ${op} ${name}: ${reason}` });
+  const fsOk = (roots: readonly string[]): Allowed => {
+    if (!ctx.path || !pathUnder(ctx.path, roots)) return no(`path ${JSON.stringify(ctx.path ?? null)} is not under ${roots.join(" or ")}`);
+    if (op === "fs_rename" && (!ctx.dest || !pathUnder(ctx.dest, roots))) return no(`destination ${JSON.stringify(ctx.dest ?? null)} is not under ${roots.join(" or ")}`);
+    return { ok: true };
+  };
+  const execOk = (where: "glass" | "desk"): Allowed => {
+    const r = execAllowed(where, ctx.argv ?? [], ctx.env ?? {});
+    return r.ok ? r : no(r.reason);
+  };
   if (PROTECTED_SPRITES.includes(name)) {
-    if (op === "get" || op === "exec" || op === "policy_get" || op.startsWith("fs_")) return { ok: true };
-    if (op.startsWith("service_") && service === DEV_DESK_SERVICE) return { ok: true };
-    return no(`it is the protected dev Sprite (allowed: get, exec, fs_*, policy_get, and the ${DEV_DESK_SERVICE} service)`);
+    if (op === "get" || op === "policy_get") return { ok: true };
+    if (op.startsWith("fs_")) return fsOk(FS_ROOTS.desk);
+    if (op === "exec") return execOk("desk");
+    if (op.startsWith("service_") && ctx.service === DEV_DESK_SERVICE) return { ok: true };
+    return no(`it is the protected dev Sprite (allowed: get, policy_get, fs_* under ${PATHS.desk.root}, fixed desk commands, and the ${DEV_DESK_SERVICE} service)`);
   }
   if (GLASS_NAME_RE.test(name)) {
     if (op === "checkpoint" || op === "restore") return no("a glass is never checkpointed or restored");
+    if (op.startsWith("fs_")) return fsOk(FS_ROOTS.glass);
+    if (op === "exec") {
+      const install = FIXED_COMMANDS.install_ollama.argv;
+      const isInstall = ctx.argv?.length === install.length && install.every((a, i) => a === ctx.argv![i]);
+      if (isInstall && parseGlassName(name)?.letter === "r") return no("registry-phase is for demo glasses only: a -r- glass holds the binder grant (I-30)");
+      return execOk("glass");
+    }
     return { ok: true };
   }
+  if (name.startsWith(GLASS_ANY_PREFIX)) {
+    if (op === "get" || op === "destroy") return { ok: true };
+    return no("not a valid glass name: a stray under bgx-glass- may only be read and deleted");
+  }
   if (name === DESK_SPRITE) {
+    if (op.startsWith("fs_")) return fsOk(FS_ROOTS.desk);
+    if (op === "exec") return execOk("desk");
     if (actor === "cli") return { ok: true };
     if (op === "create" || op === "destroy" || op === "policy_set" || op === "checkpoint") {
       return no("the door reads, writes, runs and restores the desk; init owns its lifecycle and policies");
     }
     return { ok: true };
   }
-  if (name === DOOR_SPRITE) return actor === "cli" ? { ok: true } : no("the door cannot touch itself (it is outside the bgx- prefix)");
+  if (name === DOOR_SPRITE) {
+    if (actor !== "cli") return no("the door cannot touch itself (it is outside the bgx- prefix)");
+    if (op.startsWith("fs_")) return fsOk(FS_ROOTS.door);
+    return { ok: true };
+  }
   if (name.startsWith(TOKEN_PREFIX)) return no(`only ${DESK_SPRITE} and bgx-glass-{r,d}-<id> names are in use`);
   return no(`outside the "${TOKEN_PREFIX}" prefix`);
 }
@@ -835,13 +1159,15 @@ export interface Backends {
   box: BoxBackend;
   jev: JevBackend;
   shelf: ShelfBackend;
-  /** Where the desk runs: "hg-dev" (dev), "bgx-desk" (prod), or "local:<dir>" (tests; no Sprite). */
+  /** Where the desk runs: "hg-dev" (Setup B, cli transport only), "bgx-desk" (Setup A), or "local:<dir>" (tests; no Sprite). */
   desk: string;
+  link: LinkBackend;
 }
 
-/** Tonight: no restricted token, hg-dev present, Box/Jev/Pushover not connected. */
-export const DEV_PRESET: Readonly<Backends> = { transport: "cli", pager: "webphones", box: "fake", jev: "fixtures", shelf: "off", desk: DEV_DESK_SPRITE };
-export const PROD_PRESET: Readonly<Backends> = { transport: "token", pager: "pushover", box: "gateway", jev: "live", shelf: "push", desk: DESK_SPRITE };
+/** Setup B / offline dev: the laptop door over `sprite api`, the desk on hg-dev, fake Box, webphones, Jev fixtures. */
+export const DEV_PRESET: Readonly<Backends> = { transport: "cli", pager: "webphones", box: "fake", jev: "fixtures", shelf: "off", desk: DEV_DESK_SPRITE, link: "off" };
+/** Setup A: the door on bg-door with the restricted token, the desk on bgx-desk (needs the card: a 4th Sprite). */
+export const PROD_PRESET: Readonly<Backends> = { transport: "token", pager: "pushover", box: "gateway", jev: "live", shelf: "push", desk: DESK_SPRITE, link: "off" };
 
 export const ENV = {
   mode: "BG_MODE",
@@ -851,16 +1177,30 @@ export const ENV = {
   jev: "BG_JEV",
   shelf: "BG_SHELF",
   desk: "BG_DESK",
+  link: "BG_LINK",
   doorHome: "BG_DOOR_HOME",
+  /** The door's public base URL, used in links (e.g. https://bg-door-b642d.sprites.app or http://<laptop LAN ip>:8080). */
   doorUrl: "BG_DOOR_URL",
   tokenFile: "BG_TOKEN_FILE",
+  /** The real family's family.json. Unset: /api/scan answers 503 not_available (demos still work). */
   family: "BG_FAMILY",
+  /** The Demo Family's family.json (default demo/family.demo.json in dev, PATHS.door.demoFamily in prod). */
+  demoFamily: "BG_DEMO_FAMILY",
+  /** Demo glass age limit override, seconds (MODE_RULES.demo: default 600, cap 3600; use 1800 while filming). */
+  demoMaxAge: "BG_DEMO_MAX_AGE_S",
   glassRoot: "BG_GLASS_ROOT",
   deskRoot: "BG_DESK_ROOT",
+  /** Live glasses at once (1 until the card is added: hg-dev + bg-door leave one slot). */
+  maxGlasses: "BG_MAX_GLASSES",
+  /** Set to "1" only by the user, for admin writes (init --prod, connector PATCHes). */
+  approvedAdmin: "BG_APPROVED_ADMIN",
+  /** Ledger directory (src/core/ledger.ts). */
+  agentHome: "AGENT_HOME",
   port: "PORT",
   /**
-   * Box connection ids for the door's access probe, "binder=<id>,demo=<id>". A Sprite outside the grant's prefix does
-   * not even see the connector in /v1/gateway/list (MEASURED), so the probe calls the gateway URL with the id directly.
+   * Box connection ids, "binder=<id>,demo=<id>" (the same id twice if there is one connection). A Sprite outside the
+   * grant's prefix does not even see the connector in /v1/gateway/list (MEASURED), so access probes and the glass use
+   * the id directly; incident.json carries the one the glass must use.
    */
   boxConnections: "BG_BOX_CONNECTIONS",
 } as const;
@@ -883,14 +1223,32 @@ export function backendsFromEnv(env: Record<string, string | undefined> = proces
   if (desk !== DESK_SPRITE && desk !== DEV_DESK_SPRITE && !desk.startsWith("local:")) {
     throw new RangeError(`${ENV.desk}=${desk}: expected ${DESK_SPRITE} | ${DEV_DESK_SPRITE} | local:<dir>`);
   }
+  const transport = pick(ENV.transport, TRANSPORTS, preset.transport);
+  if (transport === "token" && desk === DEV_DESK_SPRITE) {
+    throw new RangeError(`${ENV.desk}=${DEV_DESK_SPRITE} needs ${ENV.transport}=cli: the restricted bgx- token gets 403 on hg-dev (MEASURED), so a token door needs ${DESK_SPRITE}`);
+  }
   return {
-    transport: pick(ENV.transport, TRANSPORTS, preset.transport),
+    transport,
     pager: pick(ENV.pager, PAGER_BACKENDS, preset.pager),
     box: pick(ENV.box, BOX_BACKENDS, preset.box),
     jev: pick(ENV.jev, JEV_BACKENDS, preset.jev),
     shelf: pick(ENV.shelf, SHELF_BACKENDS, preset.shelf),
     desk,
+    link: pick(ENV.link, LINK_BACKENDS, preset.link),
   };
+}
+
+/** Parse BG_BOX_CONNECTIONS ("binder=<id>,demo=<id>"). Throws on a malformed value. */
+export function parseBoxConnections(value: string | undefined): { binder: string | null; demo: string | null } {
+  const out: { binder: string | null; demo: string | null } = { binder: null, demo: null };
+  if (!value) return out;
+  const re = new RegExp(TEXT_PATTERNS.connectionId);
+  for (const part of value.split(",")) {
+    const m = /^(binder|demo)=(.+)$/.exec(part.trim());
+    if (!m || !re.test(m[2]!)) throw new RangeError(`${ENV.boxConnections}: "${part}" is not binder=<id> or demo=<id>`);
+    out[m[1] as "binder" | "demo"] = m[2]!;
+  }
+  return out;
 }
 
 // =============================================================================================
@@ -900,9 +1258,12 @@ export function backendsFromEnv(env: Record<string, string | undefined> = proces
 export interface RosterMember {
   role: RoleId;
   display_name: string;
-  rank: number;
+  /** On-call rank, 1 = first. null = notify only: never paged at the scan (e.g. the aunt). */
+  rank: number | null;
   pushover_user: string | null;
   can: Ability[];
+  /** This person's Box user id, so the glass can tell who edited plan.md (RosterBody.edited_by). */
+  box_user_id: string | null;
 }
 export interface Place {
   id: string;
@@ -911,7 +1272,10 @@ export interface Place {
   lat: number | null;
   lon: number | null;
 }
-/** The door's family config. Never committed for a real family (demo/family.demo.json is the demo one). */
+/**
+ * The door's family config. Never committed for a real family (demo/family.demo.json is the demo one).
+ * The door loads two: the real family (BG_FAMILY, optional) and the Demo Family (BG_DEMO_FAMILY); the incident mode picks.
+ */
 export interface FamilyConfig {
   v: 1;
   family_id: string;
@@ -919,10 +1283,17 @@ export interface FamilyConfig {
   tz: string;
   subject: { person: string; label: string };
   box_root: BinderRoot;
+  /** The role that set Break Glass up: gets money asks (TM), lockout and lingering-glass alerts. Must be in the roster. */
+  owner: RoleId;
   roster: RosterMember[];
   places: Place[];
+  /** Steps the family lets the agent do alone (T1/T2 only). Effective set = this ∩ plan.md "Agent may do alone". */
   allow_auto: StepId[];
   auth: { pin_hash: string; capability_sha256: string; demo_pin: string | null };
+  /** Origins allowed to POST /api/scan (the GitHub Pages fallback, e.g. https://oojae.github.io). */
+  cors_origins: string[];
+  /** A read-only Box shared link to the binder root (demo: shown to judges), or null. */
+  box_shared_url: string | null;
 }
 
 const PLACE_SCHEMA = S.obj({
@@ -940,13 +1311,15 @@ export const FAMILY_SCHEMA: JsonSchema = S.obj({
   tz: S.text("tz", 64),
   subject: S.obj({ person: S.text("slug", 16), label: S.display(24) }),
   box_root: S.enum(BINDER_ROOTS),
+  owner: S.role(),
   roster: S.arr(
     S.obj({
       role: S.role(),
       display_name: S.display(40),
-      rank: S.int(1, 16),
+      rank: S.nullable(S.int(1, 9)),
       pushover_user: S.nullable(S.text("pushoverUser", 30)),
       can: S.arr(S.enum(ABILITIES), ABILITIES.length, 0, true),
+      box_user_id: S.nullable(S.text("boxUserId", 40)),
     }),
     16,
     1,
@@ -958,24 +1331,103 @@ export const FAMILY_SCHEMA: JsonSchema = S.obj({
     capability_sha256: S.pat("sha256", 64),
     demo_pin: S.nullable(S.text("pin", 8)),
   }),
+  cors_origins: S.arr(S.text("https", 120), 4),
+  box_shared_url: S.nullable(S.text("https", 300)),
 });
 
-/** Pushed to the desk at deploy time (never during an incident): roles and places, no names of people. */
+/** Rules a family.json must meet beyond its schema. The door refuses to start on any issue. */
+export function familyIssues(f: FamilyConfig): string[] {
+  const issues: string[] = [];
+  const roles = f.roster.map((m) => m.role);
+  if (new Set(roles).size !== roles.length) issues.push("roster: a role is listed twice");
+  if (!roles.includes(f.owner)) issues.push(`owner ${f.owner} is not in the roster`);
+  const ranks = f.roster.flatMap((m) => (m.rank === null ? [] : [m.rank])).sort((a, b) => a - b);
+  if (ranks.length === 0) issues.push("roster: nobody is on call (every rank is null)");
+  if (!ranks.every((r, i) => r === i + 1)) issues.push(`roster: on-call ranks must be 1..${ranks.length} with no gaps or repeats (got ${ranks.join(",")})`);
+  const ids = f.places.map((p) => p.id);
+  if (new Set(ids).size !== ids.length) issues.push("places: an id is listed twice");
+  for (const s of f.allow_auto) if (STEPS[s].tier !== "T1" && STEPS[s].tier !== "T2") issues.push(`allow_auto: ${s} is ${STEPS[s].tier}; only T1 and T2 steps may run alone`);
+  if (f.box_root !== (f.family_id === "demo" ? "Demo Family" : "Family Binder")) issues.push(`box_root ${f.box_root} does not fit family ${f.family_id}`);
+  if (f.family_id === "demo" && f.auth.demo_pin === null) issues.push("the Demo Family needs a demo_pin");
+  if (f.family_id !== "demo" && f.auth.demo_pin !== null) issues.push("a real family has no demo_pin");
+  return issues;
+}
+
+/** The family's desk namespace: "demo" for the Demo Family, "fam-<id>" otherwise. */
+export function namespaceOf(familyId: string): string {
+  return familyId === "demo" ? "demo" : familyId;
+}
+
+/**
+ * Pushed to the desk at deploy time (never during an incident): roles and places, no names of people. Generated from
+ * family.json by deskConfigFromFamily() so the two can never drift (a drifted role would fail domainIssues()).
+ */
 export interface DeskConfig {
   v: 1;
   family_id: string;
   namespace: string;
   tz: string;
-  roles: Array<{ role: RoleId; can: Ability[] }>;
+  owner: RoleId;
+  roles: Array<{ role: RoleId; can: Ability[]; on_call: boolean }>;
   places: Place[];
+  allow_auto: StepId[];
 }
 export const DESK_CONFIG_SCHEMA: JsonSchema = S.obj({
   v: S.lit(1),
   family_id: S.text("familyId", 17),
   namespace: S.pat("namespace", 17),
   tz: S.text("tz", 64),
-  roles: S.arr(S.obj({ role: S.role(), can: S.arr(S.enum(ABILITIES), ABILITIES.length, 0, true) }), 16, 1),
+  owner: S.role(),
+  roles: S.arr(S.obj({ role: S.role(), can: S.arr(S.enum(ABILITIES), ABILITIES.length, 0, true), on_call: S.bool() }), 16, 1),
   places: S.arr(PLACE_SCHEMA, 64, 1),
+  allow_auto: S.arr(S.enum(STEP_IDS), STEP_IDS.length, 0, true),
+});
+
+/** The desk's view of a family: everything except people's names, Pushover keys, Box ids and auth. Deterministic. */
+export function deskConfigFromFamily(f: FamilyConfig): DeskConfig {
+  return {
+    v: 1,
+    family_id: f.family_id,
+    namespace: namespaceOf(f.family_id),
+    tz: f.tz,
+    owner: f.owner,
+    roles: f.roster.map((m) => ({ role: m.role, can: [...m.can], on_call: m.rank !== null })),
+    places: f.places.map((p) => ({ ...p })),
+    allow_auto: [...f.allow_auto],
+  };
+}
+
+/** site/config.json for the static fallback page (W4 owns the file; W5 init writes the values). */
+export interface SiteConfig {
+  v: 1;
+  door_url: string;
+  box_binder_url: string | null;
+  family_label: string;
+}
+export const SITE_CONFIG_SCHEMA: JsonSchema = S.obj({
+  v: S.lit(1),
+  door_url: S.text("url", 300),
+  box_binder_url: S.nullable(S.text("https", 300)),
+  family_label: S.display(60),
+});
+
+/** PATHS.door.usage: fed by the laptop (`./break-glass usage --push`) because the door's token cannot read /v1/usage. */
+export interface UsageSnapshot {
+  v: 1;
+  as_of: string;
+  start: string;
+  cpu_time_sec: number;
+  storage_byte_sec: number;
+  /** MEASURED 2026-11-29 06:43 UTC: /v1/usage returned cpu_time_sec 0.0 for the whole org after a night of work. */
+  note: string | null;
+}
+export const USAGE_SNAPSHOT_SCHEMA: JsonSchema = S.obj({
+  v: S.lit(1),
+  as_of: S.iso(),
+  start: S.iso(),
+  cpu_time_sec: S.num(0, 1e12),
+  storage_byte_sec: S.num(0, 1e20),
+  note: S.nullable(S.display(200)),
 });
 
 /** W6 produces it (demo/binder.seed.json); the door pushes it to the glass in fake mode; createFakeBox() loads it. */
@@ -1019,14 +1471,18 @@ export interface IncidentFile {
   opened_at: string;
   tz: string;
   situation: Situation;
-  box: { backend: BoxBackend; root: BinderRoot };
+  /** connection_id: the Box connection the glass must call directly (gateway); null with the fake Box. */
+  box: { backend: BoxBackend; root: BinderRoot; connection_id: string | null };
   subject: { person: string; label: string };
-  /** The door's cached roster (display names are family config, not medical data). */
-  roster: Array<{ role: RoleId; display_name: string; rank: number }>;
+  /** The door's cached roster (family config, not medical data). rank null = notify only. */
+  roster: Array<{ role: RoleId; display_name: string; rank: number | null; box_user_id: string | null }>;
   places: Array<{ id: string; kind: PlaceKind; name: string }>;
-  shelf: { backend: ShelfBackend; model_id: ModelId; embed_model: typeof EMBED_MODEL };
+  /** The family's allow_auto. The glass writes needs.allow_auto = this ∩ plan.md "Agent may do alone" (this alone if plan.md has no such section). */
+  allow_auto: StepId[];
+  /** embed_model is null unless Ask the binder uses retrieval (it does not: the mounted binder fits the prompt). */
+  shelf: { backend: ShelfBackend; model_id: ModelId; embed_model: typeof EMBED_MODEL | null };
   limits: { max_age_s: number; poll_ms: number; shm_budget_bytes: number };
-  /** Scripted edits allowed in this drill (fake Box only; empty otherwise). */
+  /** Scripted edits allowed (demo + fake Box only; empty otherwise). */
   fake_edits: FakeEditId[];
   /** sha256 of the glass.js the door pushed. */
   bundle_sha256: string;
@@ -1040,24 +1496,51 @@ export const INCIDENT_SCHEMA: JsonSchema = S.obj({
   opened_at: S.iso(),
   tz: S.text("tz", 64),
   situation: S.enum(SITUATIONS),
-  box: S.obj({ backend: S.enum(BOX_BACKENDS), root: S.enum(BINDER_ROOTS) }),
+  box: S.obj({ backend: S.enum(BOX_BACKENDS), root: S.enum(BINDER_ROOTS), connection_id: S.nullable(S.text("connectionId", 40)) }),
   subject: S.obj({ person: S.text("slug", 16), label: S.display(24) }),
-  roster: S.arr(S.obj({ role: S.role(), display_name: S.display(40), rank: S.int(1, 16) }), 16, 1),
+  roster: S.arr(S.obj({ role: S.role(), display_name: S.display(40), rank: S.nullable(S.int(1, 9)), box_user_id: S.nullable(S.text("boxUserId", 40)) }), 16, 1),
   places: S.arr(S.obj({ id: S.place(), kind: S.enum(PLACE_KINDS), name: S.display(80) }), 64, 1),
-  shelf: S.obj({ backend: S.enum(SHELF_BACKENDS), model_id: S.enum(MODEL_IDS), embed_model: S.lit(EMBED_MODEL) }),
-  limits: S.obj({ max_age_s: S.int(60, 8 * 3600), poll_ms: S.int(1000, 60_000), shm_budget_bytes: S.int(1, 64 * 1024 * 1024) }),
+  allow_auto: S.arr(S.enum(STEP_IDS), STEP_IDS.length, 0, true),
+  shelf: S.obj({ backend: S.enum(SHELF_BACKENDS), model_id: S.enum(MODEL_IDS), embed_model: S.nullable(S.enum([EMBED_MODEL])) }),
+  limits: S.obj({ max_age_s: S.int(120, 8 * 3600), poll_ms: S.int(1000, 60_000), shm_budget_bytes: S.int(1, 64 * 1024 * 1024) }),
   fake_edits: S.arr(S.enum(FAKE_EDIT_IDS), FAKE_EDIT_IDS.length, 0, true),
   bundle_sha256: S.pat("sha256", 64),
 });
+
+/**
+ * Rules incident.json must meet beyond its schema (both the door before writing it and the glass on reading it):
+ * the name, binder root, shelf and fake edits must fit the mode (MODE_RULES); gateway Box needs a connection id.
+ */
+export function incidentIssues(f: IncidentFile): string[] {
+  const issues: string[] = [];
+  const rule = MODE_RULES[f.mode];
+  const name = parseGlassName(f.sprite);
+  if (!name) issues.push(`sprite ${f.sprite} is not a glass name`);
+  else {
+    if (name.letter !== rule.letter) issues.push(`a ${f.mode} incident runs on a bgx-glass-${rule.letter}- glass, not ${f.sprite}`);
+    if (name.incident_id !== f.incident_id) issues.push(`sprite ${f.sprite} is not for incident ${f.incident_id}`);
+  }
+  if (f.box.root !== rule.root) issues.push(`a ${f.mode} incident reads ${rule.root}, not ${f.box.root}`);
+  if (!rule.shelves.includes(f.shelf.backend)) issues.push(`shelf ${f.shelf.backend} is not allowed for ${f.mode} (allowed: ${rule.shelves.join(", ")})`);
+  if (f.fake_edits.length && (!rule.fake_edits || f.box.backend !== "fake")) issues.push("fake edits need a demo on the fake Box");
+  if ((f.box.backend === "gateway") !== (f.box.connection_id !== null)) issues.push("box.connection_id is required with the gateway Box and must be null with the fake one");
+  if (f.limits.max_age_s > rule.max_age_cap_s) issues.push(`limits.max_age_s ${f.limits.max_age_s} is above the ${f.mode} cap ${rule.max_age_cap_s}`);
+  if (!f.roster.some((m) => m.rank !== null)) issues.push("roster: nobody is on call");
+  return issues;
+}
 
 // =============================================================================================
 // 8. The airlock: /in and /out envelopes
 // =============================================================================================
 //
-// Files: <dir>/<seq:6 digits>-<kind>.json. A writer writes "<name>.tmp", then renames it (atomic).
-// Readers ignore every other name. seq starts at 1 and increases by 1 per (writer, directory).
-//   glass_out  glass writes  /home/sprite/bg/out       → the door reads (courier)
-//   glass_in   door writes   /home/sprite/bg/in        → the glass reads (plus in/incident.json)
+// Files: <dir>/<epoch:12>-<seq:6>-<kind>.json (envelopeFileName()). Use src/shared/airlock-io.ts, never hand-rolled code:
+//   - the writer allocates seq, writes "<name>.tmp", renames it, and only then starts the next file (one at a time per
+//     directory), so a directory listing is always a gapless prefix;
+//   - epoch is the writer's start time (time-ordered), so after a restart or a golden restore the new files sort AFTER
+//     the old ones and a reader's cursor (epoch, seq) never skips them;
+//   - readers process names in (epoch, seq) order, stop at a gap inside an epoch, and ignore every other name.
+//   glass_out  glass writes  /dev/shm/bg/out           → the door reads (courier)
+//   glass_in   door writes   /dev/shm/bg/in            → the glass reads (plus in/incident.json)
 //   desk_in    door writes   /home/sprite/bg-desk/in   → the desk reads
 //   desk_out   desk writes   /home/sprite/bg-desk/out  → the door reads
 // The courier forwards glass_out kinds in GLASS_TO_DESK to desk_in with the SAME body, re-sequenced.
@@ -1074,7 +1557,8 @@ export interface GlassStatus {
   /** null until the self-check ran; false means the binder was NOT read. */
   egress_ok: boolean | null;
   binder: { files: number; bytes: number; skipped: number };
-  box: { reads: number; writes: number; bytes_out: number };
+  /** er_sheet_file_id: the Box file id of Incidents/<id>/er-sheet.md once written (the door links app.box.com/file/<id>). */
+  box: { reads: number; writes: number; bytes_out: number; er_sheet_file_id: string | null };
   /** Bytes this glass sent to any model provider. Must be 0. */
   provider_bytes_out: number;
   model: ModelState;
@@ -1087,7 +1571,7 @@ const GLASS_STATUS_SCHEMA = S.obj({
   phase: S.enum(GLASS_PHASES),
   egress_ok: S.nullable(S.bool()),
   binder: S.obj({ files: S.count(10_000), bytes: BYTES(), skipped: S.count(10_000) }),
-  box: S.obj({ reads: S.count(), writes: S.count(), bytes_out: BYTES() }),
+  box: S.obj({ reads: S.count(), writes: S.count(), bytes_out: BYTES(), er_sheet_file_id: S.nullable(S.pat("boxFileId", 20)) }),
   provider_bytes_out: BYTES(),
   model: S.enum(MODEL_STATES),
   model_id: S.nullable(S.enum(MODEL_IDS)),
@@ -1119,7 +1603,7 @@ export interface NeedsBody {
     parking: boolean;
     hotel_for: RoleId | null;
   };
-  /** plan.md "Agent may do alone". */
+  /** incident.allow_auto ∩ plan.md "Agent may do alone" (structured section only; a model never sets it). */
   allow_auto: StepId[];
   /** Box version number of plan.md that produced this (0 = unknown). */
   plan_version: number;
@@ -1143,17 +1627,27 @@ const NEEDS_SCHEMA = S.obj({
   plan_version: S.int(0, 100_000),
 });
 
+/**
+ * source:
+ *   initial         the first compile at mount
+ *   plan_edit       a human edited plan.md's structured "## On call" list: the door adopts it at once and pages a new #1
+ *   model_proposal  the local model compiled plan.md prose: the door adopts it ONLY after the editor answers roster_confirm
+ *                   (MEASURED: qwen3:4b-instruct got 15-18 of 20 plans exact, and its misses look plausible)
+ */
 export interface RosterBody {
   on_call: RoleId[];
   plan_version: number;
   changed_by: "human" | "agent" | "unknown";
-  source: "initial" | "plan_edit";
+  source: "initial" | "plan_edit" | "model_proposal";
+  /** The role whose Box user made this plan.md version (roster box_user_id), or null. */
+  edited_by: RoleId | null;
 }
 const ROSTER_SCHEMA = S.obj({
   on_call: ROLES(8, 1),
   plan_version: S.int(0, 100_000),
   changed_by: S.enum(["human", "agent", "unknown"]),
-  source: S.enum(["initial", "plan_edit"]),
+  source: S.enum(["initial", "plan_edit", "model_proposal"]),
+  edited_by: S.nullable(S.role()),
 });
 
 export interface AnswerReady {
@@ -1165,6 +1659,8 @@ export interface AnswerReady {
   cited_files: number;
   /** Box version number of answers/<q_id>.md. */
   version: number | null;
+  /** Box file id of answers/<q_id>.md (the UI links it; with the fake Box it is null and the answer is unseen). */
+  box_file_id: string | null;
   error: GlassError | null;
 }
 const ANSWER_READY_SCHEMA = S.obj({
@@ -1174,6 +1670,7 @@ const ANSWER_READY_SCHEMA = S.obj({
   model_id: S.nullable(S.enum(MODEL_IDS)),
   cited_files: S.count(50),
   version: S.nullable(S.int(0, 100_000)),
+  box_file_id: S.nullable(S.pat("boxFileId", 20)),
   error: S.nullable(S.enum(GLASS_ERRORS)),
 });
 
@@ -1181,12 +1678,15 @@ export interface PostmortemReady {
   ok: boolean;
   files: Array<"postmortem" | "review">;
   box_writes_total: number;
+  /** Agent writes under Incidents/<id>/ whose modified_at is before opened_at (M2 audit; expected 0). */
+  box_writes_outside_window: number;
   error: GlassError | null;
 }
 const POSTMORTEM_READY_SCHEMA = S.obj({
   ok: S.bool(),
   files: S.arr(S.enum(["postmortem", "review"]), 2, 0, true),
   box_writes_total: S.count(),
+  box_writes_outside_window: S.count(),
   error: S.nullable(S.enum(GLASS_ERRORS)),
 });
 
@@ -1245,7 +1745,7 @@ export interface ShelfFile {
 export interface ShelfReady {
   backend: "push" | "registry-phase";
   model_id: ModelId;
-  embed_model: typeof EMBED_MODEL;
+  embed_model: typeof EMBED_MODEL | null;
   files: ShelfFile[];
 }
 const SHELF_FILE_SCHEMA = S.obj({
@@ -1258,7 +1758,7 @@ const SHELF_FILE_SCHEMA = S.obj({
 const SHELF_READY_SCHEMA = S.obj({
   backend: S.enum(["push", "registry-phase"]),
   model_id: S.enum(MODEL_IDS),
-  embed_model: S.lit(EMBED_MODEL),
+  embed_model: S.nullable(S.enum([EMBED_MODEL])),
   files: S.arr(SHELF_FILE_SCHEMA, 64, 1),
 });
 /** Chunk file for a shelf file: <PATHS.glass.shelf>/<path>.partNNNN (NNNN from 0000). Reassembled into <PATHS.glass.ollama>/<path>. */
@@ -1397,10 +1897,14 @@ export interface DecisionRecord {
   to: RoleId[];
   /** For an ASK: the action page the door sends if the answer is yes. */
   on_yes: { template_id: TemplateId; slots: PageSlots; to: RoleId[] } | null;
-  /** Dial stats at decision time (T1/T2). */
-  stats: { n: number; k: number; lb95: number; tau: number } | null;
+  /** Dial stats at decision time (T1/T2): labels n/k with p ≥ τ, their Wilson bound, and drill verdicts (T2 rule). */
+  stats: { n: number; k: number; lb95: number; tau: number; drill_n: number; drill_k: number } | null;
   /** Jev judgment key (the desk's log is keyed by these hashes). */
   judgment: { state_hash: string; spec_hash: string; model: string } | null;
+  /** The logistics query whose answer a logistics_ready page links to ({info_url}); null otherwise. */
+  query_id: string | null;
+  /** Lessons from Pinecone that changed this decision (shown on the decisions table). */
+  lesson_ids: string[];
 }
 
 const SLOT_SCHEMAS: Readonly<Record<SlotName, JsonSchema>> = {
@@ -1414,6 +1918,7 @@ const SLOT_SCHEMAS: Readonly<Record<SlotName, JsonSchema>> = {
   time: S.hhmm(),
   need: S.enum(NEED_KINDS),
   amount_usd: S.int(1, 500),
+  order: ROLES(8, 1),
 };
 /** Any slot set (all optional); validatePageSlots() checks the exact set per template. */
 export const PAGE_SLOTS_SCHEMA: JsonSchema = S.obj({ ...SLOT_SCHEMAS }, SLOT_NAMES);
@@ -1429,8 +1934,12 @@ export const DECISION_SCHEMA: JsonSchema = S.obj({
   slots: PAGE_SLOTS_SCHEMA,
   to: ROLES(8),
   on_yes: S.nullable(S.obj({ template_id: S.enum(TEMPLATE_IDS), slots: PAGE_SLOTS_SCHEMA, to: ROLES(8, 1) })),
-  stats: S.nullable(S.obj({ n: S.count(100_000), k: S.count(100_000), lb95: S.num(0, 1), tau: S.num(0, 1) })),
-  judgment: S.nullable(S.obj({ state_hash: S.pat("sha256", 64), spec_hash: S.pat("sha256", 64), model: S.pat("jevModel", 16) })),
+  stats: S.nullable(
+    S.obj({ n: S.count(100_000), k: S.count(100_000), lb95: S.num(0, 1), tau: S.num(0, 1), drill_n: S.count(10_000), drill_k: S.count(10_000) }),
+  ),
+  judgment: S.nullable(S.obj({ state_hash: S.pat("sha256", 64), spec_hash: S.pat("sha256", 64), model: S.pat("jevModel", 40) })),
+  query_id: S.nullable(S.pat("queryId", 14)),
+  lesson_ids: S.arr(S.pat("lessonId", 64), 4, 0, true),
 });
 
 export interface DecisionsBody {
@@ -1460,11 +1969,20 @@ export interface LogisticsAnswer {
   } | null;
   actor: string | null;
   recipe: { successes: number; tries: number; usd_per_answer: number } | null;
+  /**
+   * places: a Maps Actor (scraperlink/google-maps-scraper). page_facts: the hospital's own pages through
+   * website-content-crawler, read into a JSON schema by the desk's local model (visiting hours, cafeteria, parking rates).
+   */
+  kind: "places" | "page_facts";
+  /** The sommelier card: up to 3 keyless Store candidates with their score and whether they fit the spend cap. */
+  candidates: Array<{ actor: string; score: number; feasible: boolean; note: string }>;
 }
 const LOGISTICS_ANSWER_SCHEMA = S.obj({
   query_id: S.pat("queryId", 14),
   need: S.enum(NEED_KINDS),
   place: S.place(),
+  kind: S.enum(["places", "page_facts"]),
+  candidates: S.arr(S.obj({ actor: S.text("actorName", 129), score: S.num(0, 1), feasible: S.bool(), note: S.display(120) }), 3),
   source: S.enum(["memory", "live", "none"]),
   latency_ms: S.ms(),
   cost_usd: S.usd(),
@@ -1491,15 +2009,27 @@ export interface LessonsStored {
   superseded: number;
   rejected: number;
   namespace: string;
-  /** Semantic privacy audit over every namespace (30 planted canaries). */
-  audit: { canaries: number; max_similarity: number; exact_hits: number } | null;
+  /**
+   * Semantic privacy audit over every namespace (describe_index_stats lists them; 30 planted canaries).
+   * positive_min: the lowest similarity of a canary to its own paraphrase (/embed only, never upserted): what a leak looks like.
+   * baseline_max: the highest similarity of a canary to unrelated city records. Pass: max_similarity < positive_min − 0.15.
+   */
+  audit: { canaries: number; max_similarity: number; exact_hits: number; positive_min: number | null; baseline_max: number | null } | null;
 }
 const LESSONS_STORED_SCHEMA = S.obj({
   kept: S.count(1000),
   superseded: S.count(1000),
   rejected: S.count(1000),
   namespace: S.pat("namespace", 17),
-  audit: S.nullable(S.obj({ canaries: S.count(1000), max_similarity: S.num(0, 1), exact_hits: S.count(1000) })),
+  audit: S.nullable(
+    S.obj({
+      canaries: S.count(1000),
+      max_similarity: S.num(0, 1),
+      exact_hits: S.count(1000),
+      positive_min: S.nullable(S.num(0, 1)),
+      baseline_max: S.nullable(S.num(0, 1)),
+    }),
+  ),
 });
 
 export interface DeskStatus {
@@ -1522,13 +2052,47 @@ const DESK_STATUS_SCHEMA = S.obj({
   anthropic: S.obj({ calls: S.count(), cost_usd: S.usd() }),
 });
 
-/** A label deck item: typed state only, so the labeler sees exactly what Jev saw. */
+/**
+ * Exactly the typed state the desk sends to Jev for one incident (no mode: drills and real nights must look alike to
+ * Jev, so calibration transfers). Deck items carry the same object, so a labeler judges what Jev judged.
+ */
+export interface JevState {
+  situation: Situation;
+  local_time: string;
+  weekday: Weekday;
+  on_call: RoleId[];
+  notify: RoleId[];
+  place: string | null;
+  needs: NeedsBody["needs"];
+}
+const JEV_STATE_SCHEMA = S.obj({
+  situation: S.enum(SITUATIONS),
+  local_time: S.hhmm(),
+  weekday: S.enum(WEEKDAYS),
+  on_call: ROLES(8, 1),
+  notify: ROLES(8),
+  place: S.nullable(S.place()),
+  needs: NEEDS_SCHEMA.properties!.needs!,
+});
+export function jevStateOf(session: SessionBody, needs: NeedsBody): JevState {
+  return {
+    situation: session.situation,
+    local_time: needs.local_time,
+    weekday: needs.weekday,
+    on_call: [...needs.on_call],
+    notify: [...needs.notify],
+    place: needs.place,
+    needs: { ...needs.needs },
+  };
+}
+
+/** A label deck item. `p` stays on the door: GET /api/decks/:id serves DeckView, which has no p (blind labeling). */
 export interface DeckItem {
   item_id: string;
   step: StepId;
   p: number;
   source: "tabletop" | "drill";
-  state: { situation: Situation; local_time: string; weekday: Weekday; on_call: RoleId[]; place: string | null };
+  state: JevState;
 }
 export interface DeckBody {
   deck_id: string;
@@ -1544,13 +2108,7 @@ const DECK_SCHEMA = S.obj({
       step: S.enum(STEP_IDS),
       p: S.num(0, 1),
       source: S.enum(["tabletop", "drill"]),
-      state: S.obj({
-        situation: S.enum(SITUATIONS),
-        local_time: S.hhmm(),
-        weekday: S.enum(WEEKDAYS),
-        on_call: ROLES(8, 1),
-        place: S.nullable(S.place()),
-      }),
+      state: JEV_STATE_SCHEMA,
     }),
     200,
     1,
@@ -1589,6 +2147,8 @@ export interface DeskOutBodies {
   lessons_stored: LessonsStored;
   desk_status: DeskStatus;
   deck: DeckBody;
+  /** The dial's stats after every change, so the door can replay them (desk_in.dial_state) after a restore. */
+  dial_state: DialStateBody;
 }
 export interface BodiesByDirection {
   glass_out: GlassOutBodies;
@@ -1600,6 +2160,8 @@ export type KindOf<D extends Direction> = Extract<keyof BodiesByDirection[D], st
 
 export interface Envelope<D extends Direction, K extends KindOf<D>> {
   v: 1;
+  /** The writer's epoch (newEpoch()); also the first part of the file name. */
+  epoch: string;
   seq: number;
   kind: K;
   /** null only for desk traffic outside an incident (standing prep, labels, dial replay). */
@@ -1642,6 +2204,7 @@ export const BODY_SCHEMAS: { readonly [D in Direction]: Readonly<Record<KindOf<D
     lessons_stored: LESSONS_STORED_SCHEMA,
     desk_status: DESK_STATUS_SCHEMA,
     deck: DECK_SCHEMA,
+    dial_state: DIAL_STATE_SCHEMA,
   },
 };
 
@@ -1672,6 +2235,7 @@ const NULL_INCIDENT_OK: ReadonlySet<string> = new Set([
   "desk_out.lessons_stored",
   "desk_out.desk_status",
   "desk_out.deck",
+  "desk_out.dial_state",
 ]);
 
 export const AIRLOCK_MAX_BYTES = 16 * 1024;
@@ -1684,15 +2248,41 @@ export function maxEnvelopeBytes(direction: Direction, kind: string): number {
   return MAX_BYTES_BY_KIND[`${direction}.${kind}`] ?? AIRLOCK_MAX_BYTES;
 }
 
-export const ENVELOPE_FILE_RE = /^([0-9]{6})-([a-z_]{2,24})\.json$/;
-export function envelopeFileName(seq: number, kind: string): string {
+/**
+ * Covert-channel budget, enforced by the COURIER (the glass also keeps to it): at most this many glass_out files of each
+ * kind per incident (96 in all), and at most one status per STATUS_MIN_INTERVAL_MS. Per-kind caps mean a status flood can
+ * never starve postmortem_ready. Over the cap: quarantine, forward nothing, banner.
+ */
+export const GLASS_OUT_CAPS: Readonly<Record<KindOf<"glass_out">, number>> = { status: 60, needs: 8, roster: 16, answer_ready: 10, postmortem_ready: 2 };
+export const STATUS_MIN_INTERVAL_MS = 2_000;
+
+export const ENVELOPE_FILE_RE = /^([0-9a-z]{12})-([0-9]{6})-([a-z_]{2,24})\.json$/;
+const EPOCH_RE = new RegExp(PATTERNS.epoch);
+/** A new writer epoch: 9 base36 chars of `nowMs` (time-ordered) + 3 random base36 chars (breaks ties). */
+export function newEpoch(nowMs: number = Date.now(), rand: () => number = Math.random): string {
+  const t = Math.floor(nowMs).toString(36);
+  if (t.length > 9) throw new RangeError("clock out of range for an epoch");
+  const r = Array.from({ length: 3 }, () => Math.floor(rand() * 36).toString(36)).join("");
+  return `${t.padStart(9, "0")}${r}`;
+}
+export function envelopeFileName(epoch: string, seq: number, kind: string): string {
+  if (!EPOCH_RE.test(epoch)) throw new RangeError(`envelope epoch "${epoch}" does not match ${PATTERNS.epoch}`);
   if (!Number.isInteger(seq) || seq < 1 || seq > 999_999) throw new RangeError(`envelope seq ${seq} not in 1..999999`);
   if (!/^[a-z_]{2,24}$/.test(kind)) throw new RangeError(`envelope kind "${kind}" is not [a-z_]{2,24}`);
-  return `${String(seq).padStart(6, "0")}-${kind}.json`;
+  return `${epoch}-${String(seq).padStart(6, "0")}-${kind}.json`;
 }
-export function parseEnvelopeFileName(name: string): { seq: number; kind: string } | null {
+export function parseEnvelopeFileName(name: string): { epoch: string; seq: number; kind: string } | null {
   const m = ENVELOPE_FILE_RE.exec(name);
-  return m ? { seq: Number(m[1]), kind: m[2]! } : null;
+  return m ? { epoch: m[1]!, seq: Number(m[2]), kind: m[3]! } : null;
+}
+/** A reader's position: the last (epoch, seq) it consumed. Compare with compareCursor(). */
+export interface Cursor {
+  epoch: string;
+  seq: number;
+}
+export const CURSOR_START: Readonly<Cursor> = { epoch: "000000000000", seq: 0 };
+export function compareCursor(a: Cursor, b: Cursor): number {
+  return a.epoch < b.epoch ? -1 : a.epoch > b.epoch ? 1 : a.seq - b.seq;
 }
 
 export function envelopeSchema(direction: Direction, kind: string): JsonSchema | null {
@@ -1701,6 +2291,7 @@ export function envelopeSchema(direction: Direction, kind: string): JsonSchema |
   if (!body) return null;
   return S.obj({
     v: S.lit(1),
+    epoch: S.pat("epoch", 12),
     seq: S.int(1, 999_999),
     kind: S.lit(kind),
     incident_id: S.nullable(S.pat("incidentId", 6)),
@@ -1710,7 +2301,11 @@ export function envelopeSchema(direction: Direction, kind: string): JsonSchema |
   });
 }
 
-/** Full check of a parsed envelope: shape, kind for the direction, body schema, and per-kind rules. */
+/**
+ * Shape check of a parsed envelope: kind for the direction, body schema, and per-kind rules that make the whole file
+ * meaningless (incident-less traffic, a timeline event's required fields). It does NOT run decisionIssues(): a decisions
+ * envelope that passes its schema is split decision by decision with splitDecisions(), and the good ones go through.
+ */
 export function validateEnvelope<D extends Direction>(direction: D, raw: unknown): Checked<AnyEnvelope<D>> {
   const kind = (raw as { kind?: unknown } | null)?.kind;
   if (typeof kind !== "string") return { ok: false, issues: ["$.kind: required"] };
@@ -1721,14 +2316,11 @@ export function validateEnvelope<D extends Direction>(direction: D, raw: unknown
   const env = raw as { incident_id: string | null; body: unknown };
   if (env.incident_id === null && !NULL_INCIDENT_OK.has(`${direction}.${kind}`)) issues.push("$.incident_id: required for this kind");
   if (direction === "glass_in" && kind === "event") issues.push(...timelineEventIssues(env.body as TimelineEvent).map((i) => i.replace(/^\$/, "$.body")));
-  if (direction === "desk_out" && kind === "decisions") {
-    (env.body as DecisionsBody).decisions.forEach((d, i) => issues.push(...decisionIssues(d).map((x) => `$.body.decisions[${i}]: ${x}`)));
-  }
   return issues.length ? { ok: false, issues } : { ok: true, value: raw as AnyEnvelope<D>, issues: [] };
 }
 
 /**
- * The courier's single entry point for a file read from an outbox: size limit, JSON, file name ↔ seq/kind
+ * The courier's single entry point for a file read from an outbox: size limit, JSON, file name ↔ epoch/seq/kind
  * agreement, then validateEnvelope(). Never throws.
  */
 export function parseEnvelope<D extends Direction>(direction: D, data: Uint8Array | string, fileName?: string): Checked<AnyEnvelope<D>> {
@@ -1744,10 +2336,39 @@ export function parseEnvelope<D extends Direction>(direction: D, data: Uint8Arra
     return { ok: false, issues: [`not UTF-8 JSON: ${(err as Error).message.slice(0, 120)}`] };
   }
   if (named) {
-    const r = raw as { seq?: unknown; kind?: unknown } | null;
-    if (r?.seq !== named.seq || r?.kind !== named.kind) return { ok: false, issues: [`file name ${fileName} disagrees with seq/kind inside`] };
+    const r = raw as { epoch?: unknown; seq?: unknown; kind?: unknown } | null;
+    if (r?.epoch !== named.epoch || r?.seq !== named.seq || r?.kind !== named.kind) return { ok: false, issues: [`file name ${fileName} disagrees with epoch/seq/kind inside`] };
   }
   return validateEnvelope(direction, raw);
+}
+
+/** What the door knows when it re-checks one decision (defense in depth). */
+export interface DecisionContext {
+  /** Effective allow_auto (family.json ∩ the incident's needs.allow_auto). AUTO for any other step is dropped. */
+  allowAuto?: readonly StepId[];
+  /** Whether Link is connected (TM sends link_request) or not (money_ask). */
+  link?: LinkBackend;
+  /** The family's roles and places: every role in `to`, `on_yes.to` and the slots must be the family's. */
+  domains?: Partial<Record<Domain, ReadonlySet<string>>>;
+}
+/**
+ * Split a decisions body that passed its schema: each decision is checked on its own (decisionIssues + domains), the
+ * good ones are forwarded and each bad one is dropped with its issues (logged as an airlock reject for that decision).
+ * One bad decision never costs the incident its other pages.
+ */
+export function splitDecisions(body: DecisionsBody, ctx: DecisionContext = {}): { pass: DecisionRecord[]; drop: Array<{ decision_id: string; issues: string[] }> } {
+  const pass: DecisionRecord[] = [];
+  const drop: Array<{ decision_id: string; issues: string[] }> = [];
+  const seen = new Set<string>();
+  for (const d of body.decisions) {
+    const issues = decisionIssues(d, ctx);
+    if (ctx.domains) issues.push(...domainIssues(DECISION_SCHEMA, d, ctx.domains));
+    if (seen.has(d.decision_id)) issues.push(`decision_id ${d.decision_id} appears twice`);
+    seen.add(d.decision_id);
+    if (issues.length) drop.push({ decision_id: d.decision_id, issues });
+    else pass.push(d);
+  }
+  return { pass, drop };
 }
 
 /** Sorted leaf field paths of a body, arrays collapsed to "[]" (the "field names" column of the byte ledger). */
@@ -1780,20 +2401,28 @@ export function validatePageSlots(templateId: TemplateId, slots: unknown): strin
 }
 
 /**
- * Safety and consistency rules for one decision, beyond its schema. The desk must emit only decisions
- * with no issues; the door re-checks and drops any that fail (defense in depth).
+ * Safety and consistency rules for one decision, beyond its schema. The desk must emit only decisions with no issues;
+ * the door re-checks each one with splitDecisions() and drops any that fail (defense in depth), forwarding the rest.
  */
-export function decisionIssues(d: DecisionRecord): string[] {
+export function decisionIssues(d: DecisionRecord, ctx: Omit<DecisionContext, "domains"> = {}): string[] {
   const issues: string[] = [];
   const step = STEPS[d.step];
   if (d.tier !== step.tier) issues.push(`tier ${d.tier} does not match ${d.step} (${step.tier})`);
   if (d.step === "page_on_call") issues.push("page_on_call is the door's T0 step; the desk never emits it");
   const unsure = d.p !== null && d.p >= DIAL.lo && d.p <= DIAL.hi;
+  if (step.noul === null && d.judgment !== null) issues.push(`${d.step} has no Jev question, so no judgment`);
   if (d.decision === "auto") {
     if (d.tier === "T3" || d.tier === "TM") issues.push(`${d.tier} never runs AUTO`);
-    if (d.p === null || d.p < DIAL.tau) issues.push(`AUTO needs p ≥ τ (${DIAL.tau})`);
-    if (d.reason !== "graduated") issues.push("AUTO needs reason graduated");
-    if (!d.stats || d.stats.n < DIAL.minN || d.stats.lb95 < DIAL.target) issues.push(`AUTO needs n ≥ ${DIAL.minN} and lb95 ≥ ${DIAL.target}`);
+    if (d.reason === "plan_fact") {
+      if (step.noul !== null || d.tier !== "T1") issues.push("plan_fact AUTO is only for T1 steps with no Jev question");
+      if (d.p !== null || d.stats !== null) issues.push("a plan_fact AUTO has no p and no stats");
+    } else {
+      if (d.reason !== "graduated") issues.push("AUTO needs reason graduated (or plan_fact)");
+      if (d.p === null || d.p < DIAL.tau) issues.push(`AUTO needs p ≥ τ (${DIAL.tau})`);
+      if (!d.stats || d.stats.n < DIAL.minN || d.stats.lb95 < DIAL.target) issues.push(`AUTO needs n ≥ ${DIAL.minN} and lb95 ≥ ${DIAL.target}`);
+      if (d.tier === "T2" && (!d.stats || d.stats.drill_k < DIAL.t2MinDrills)) issues.push(`a T2 AUTO also needs ≥ ${DIAL.t2MinDrills} drill verdicts of yes`);
+    }
+    if (ctx.allowAuto && !ctx.allowAuto.includes(d.step)) issues.push(`${d.step} is not in the family's allow_auto`);
     if (d.template_id !== step.action_template) issues.push(`AUTO sends ${step.action_template}`);
     if (d.to.length === 0) issues.push("AUTO needs recipients");
     if (d.on_yes !== null) issues.push("AUTO has no on_yes");
@@ -1801,8 +2430,10 @@ export function decisionIssues(d: DecisionRecord): string[] {
   if (unsure && d.decision === "auto") issues.push(`p in [${DIAL.lo}, ${DIAL.hi}] always means ASK`);
   if (d.decision === "ask") {
     if (d.tier === "TM") {
-      if (d.template_id !== "link_request") issues.push("a TM ASK sends link_request (approval happens in the Link app)");
-      if (d.on_yes !== null) issues.push("a TM ASK has no on_yes");
+      const want = ctx.link === undefined ? null : ctx.link === "live" ? "link_request" : "money_ask";
+      if (d.template_id !== "link_request" && d.template_id !== "money_ask") issues.push("a TM ASK sends link_request (Link live) or money_ask (Link off)");
+      else if (want && d.template_id !== want) issues.push(`with Link ${ctx.link}, a TM ASK sends ${want}`);
+      if (d.on_yes !== null) issues.push("a TM ASK has no on_yes (approval happens in the Link app)");
     } else {
       if (d.template_id !== "ask_yes_no") issues.push("an ASK sends ask_yes_no");
       if (d.slots.step !== d.step) issues.push("an ASK's slots.step must be the step");
@@ -1815,6 +2446,9 @@ export function decisionIssues(d: DecisionRecord): string[] {
     if (d.template_id !== null || d.to.length || d.on_yes) issues.push("a skip sends nothing (template_id null, to [], on_yes null)");
     if (unsure && d.reason !== "not_needed") issues.push(`p in [${DIAL.lo}, ${DIAL.hi}] is ASK unless reason not_needed`);
   }
+  const sendsLogistics = d.template_id === "logistics_ready" || d.on_yes?.template_id === "logistics_ready";
+  if (sendsLogistics && d.query_id === null) issues.push("a logistics_ready page needs query_id (its {info_url} opens that answer)");
+  if (!sendsLogistics && d.query_id !== null) issues.push("query_id is only for decisions that send logistics_ready");
   if (d.template_id) issues.push(...validatePageSlots(d.template_id, d.slots));
   if (d.on_yes) issues.push(...validatePageSlots(d.on_yes.template_id, d.on_yes.slots));
   return issues;
@@ -1838,32 +2472,59 @@ export interface RenderContext {
   mode: IncidentMode;
   tz: string;
   subject_label: string;
-  incident_id: string;
+  /** null only for system pages (lockout_alert, glass_lingered). */
+  incident_id: string | null;
   roles: ReadonlyMap<RoleId, string>;
   places: ReadonlyMap<string, string>;
-  /** Door-generated URLs for {ack_url} {yes_url} {no_url} {info_url}; absent keys render as "". */
-  urls?: Partial<Record<"ack_url" | "yes_url" | "no_url" | "info_url", string>>;
+  /**
+   * Door-generated links. To SEND a page, pass every link its template uses (a missing one throws). Leave `urls` out
+   * only through renderPageCopy(), the UI copy, where every link renders as LINK_STANDIN.
+   */
+  urls?: Partial<Record<UrlKey, string>>;
 }
 
-/** Render a page. Throws on bad slots or an unknown role/place. Result ≤ PAGE_MAX_CHARS (truncated with "…" only if a URL is huge). */
+/** The link placeholders a template uses, in order. */
+export function templateUrlKeys(templateId: TemplateId): UrlKey[] {
+  return placeholdersOf(PAGE_TEMPLATES[templateId].text).filter((p): p is UrlKey => (URL_KEYS as readonly string[]).includes(p));
+}
+
+/**
+ * Render a page to send. Throws on bad slots, an unknown role/place, or a missing link. Result ≤ PAGE_MAX_CHARS
+ * (truncated with "…" only if a URL is huge). Drill and demo pages carry DRILL_PREFIX.
+ */
 export function renderPage(templateId: TemplateId, slots: PageSlots, ctx: RenderContext): string {
+  if (!ctx.urls) throw new RangeError("renderPage needs ctx.urls; use renderPageCopy() for the UI copy");
+  return render(templateId, slots, ctx, false);
+}
+
+/** The UI copy of a page: same text, every link replaced by LINK_STANDIN, so it may go on a stream (I-26). */
+export function renderPageCopy(templateId: TemplateId, slots: PageSlots, ctx: Omit<RenderContext, "urls">): string {
+  return render(templateId, slots, ctx, true);
+}
+
+function render(templateId: TemplateId, slots: PageSlots, ctx: RenderContext, copy: boolean): string {
   const issues = validatePageSlots(templateId, slots);
   if (issues.length) throw new RangeError(issues.join("; "));
   const values: Record<string, string> = {
-    prefix: ctx.mode === "drill" ? DRILL_PREFIX : "",
+    prefix: MODE_RULES[ctx.mode].drill ? DRILL_PREFIX : "",
     subject: ctx.subject_label,
-    incident_id: ctx.incident_id,
-    ack_url: ctx.urls?.ack_url ?? "",
-    yes_url: ctx.urls?.yes_url ?? "",
-    no_url: ctx.urls?.no_url ?? "",
-    info_url: ctx.urls?.info_url ?? "",
+    incident_id: ctx.incident_id ?? "",
   };
+  for (const k of templateUrlKeys(templateId)) {
+    if (copy) values[k] = LINK_STANDIN;
+    else {
+      const url = ctx.urls?.[k];
+      if (!url) throw new RangeError(`${templateId} needs ctx.urls.${k}`);
+      values[k] = url;
+    }
+  }
   for (const s of RAW_SLOT_PLACEHOLDERS) if (slots[s] !== undefined) values[s] = String(slots[s]);
   if (slots.place !== undefined) values.place_name = lookup(ctx.places, slots.place, "place");
   if (slots.role !== undefined) values.role_name = lookup(ctx.roles, slots.role, "role");
   if (slots.with_role !== undefined) values.with_role_name = lookup(ctx.roles, slots.with_role, "role");
   if (slots.step !== undefined) values.step_label = fillPlaceholders(STEPS[slots.step].label, { subject: ctx.subject_label });
   if (slots.need !== undefined) values.need_label = NEED_LABELS[slots.need];
+  if (slots.order !== undefined) values.order_names = slots.order.map((r) => lookup(ctx.roles, r, "role")).join(", ");
   const text = fillPlaceholders(PAGE_TEMPLATES[templateId].text, values);
   return text.length <= PAGE_MAX_CHARS ? text : `${text.slice(0, PAGE_MAX_CHARS - 1)}…`;
 }
@@ -1872,7 +2533,7 @@ export function renderPage(templateId: TemplateId, slots: PageSlots, ctx: Render
 export function renderEventText(ev: TimelineEvent, ctx: Omit<RenderContext, "urls" | "incident_id">): string {
   const values: Record<string, string> = {
     time: localTime(ev.at, ctx.tz, true),
-    mode_label: ctx.mode === "drill" ? "Drill" : "Emergency",
+    mode_label: MODE_RULES[ctx.mode].label,
   };
   if (ev.role !== undefined) values.role_name = lookup(ctx.roles, ev.role, "role");
   if (ev.step !== undefined) values.step_label = fillPlaceholders(STEPS[ev.step].label, { subject: ctx.subject_label });
@@ -1992,6 +2653,16 @@ export function classifyBinderPath(rel: string): BinderPathInfo {
 
 export function agentMayWrite(rel: string): boolean {
   return classifyBinderPath(rel).owner === "agent";
+}
+
+/**
+ * The binder kinds boxmount copies into RAM and re-polls: what the ER sheet, the roster and Ask the binder read.
+ * Past Incidents/** and Drills/** are never mounted (they grow by about 37 files per incident and would break the
+ * mount budget), and neither are other human files.
+ */
+export const MOUNTED_KINDS: readonly BinderPathKind[] = ["readme", "plan", "medical", "record", "record_source", "proposal"];
+export function binderPathMounted(rel: string): boolean {
+  return MOUNTED_KINDS.includes(classifyBinderPath(rel).kind);
 }
 
 // ---- records/<person>.record.md ---------------------------------------------------------------
@@ -2361,9 +3032,17 @@ export const SERVICE_HARDENING: readonly string[] = ["setpriv", "--no-new-privs"
 /** `?duration=` for services PUT/start: a Go duration string. "1ms" returns in one round trip; 0, 1 and "0s" fall back to 5 s (MEASURED). */
 export const SERVICE_LOG_WINDOW = "1ms";
 
-/** The only way the door and the CLI define a service: wrapped in SERVICE_HARDENING. PUT /services defines AND starts it. */
-export function hardenedService(cmd: string, args: readonly string[], opts: { env?: Record<string, string>; dir?: string; needs?: readonly string[] } = {}): ServiceDef {
+/**
+ * The only way the door and the CLI define a service: wrapped in SERVICE_HARDENING. PUT /services defines AND starts it.
+ * http_port: the port the Sprite URL routes to (the door's service only).
+ */
+export function hardenedService(
+  cmd: string,
+  args: readonly string[],
+  opts: { env?: Record<string, string>; dir?: string; needs?: readonly string[]; http_port?: number } = {},
+): ServiceDef {
   if (!cmd || cmd.startsWith("-")) throw new RangeError(`service command "${cmd}" is not a program`);
+  if (opts.http_port !== undefined && !(Number.isInteger(opts.http_port) && opts.http_port > 0 && opts.http_port < 65536)) throw new RangeError(`http_port ${opts.http_port}`);
   const [wrapper, ...flags] = SERVICE_HARDENING;
   return {
     cmd: wrapper!,
@@ -2371,6 +3050,7 @@ export function hardenedService(cmd: string, args: readonly string[], opts: { en
     needs: [...(opts.needs ?? [])],
     ...(opts.env ? { env: { ...opts.env } } : {}),
     ...(opts.dir ? { dir: opts.dir } : {}),
+    ...(opts.http_port !== undefined ? { http_port: opts.http_port } : {}),
   };
 }
 
@@ -2475,7 +3155,8 @@ export type CreateFakeBox = (opts: FakeBoxOptions) => FakeBoxPort;
 
 export interface OutgoingPage {
   page_id: string;
-  incident_id: string;
+  /** null for system pages (lockout_alert). */
+  incident_id: string | null;
   role: RoleId;
   template_id: TemplateId;
   /** Rendered with renderPage(); ≤ PAGE_MAX_CHARS. */
@@ -2519,11 +3200,17 @@ export interface JevPort {
   ): Promise<FanoutResult<T, Q>>;
 }
 
-/** The door's model shelf (W1 builds it from hg-dev's Ollama install; W2 verifies and serves it). */
+/**
+ * The door's model shelf. W5 builds it ON bg-door (`./break-glass shelf build`): a short, read-back egress window lets
+ * bg-door fetch the Ollama release (keeping the 82.5 MB of CPU files: bin/ollama and lib/ollama/libggml-*) and the model
+ * manifest and blobs by plain HTTP, sha256-pinned, with no ollama process on the door. W1 pushes it to a glass; W2 verifies
+ * and serves it. Paths: runtime/bin/ollama, runtime/lib/ollama/<lib>, models/manifests/registry.ollama.ai/library/<m>/<tag>,
+ * models/blobs/sha256-<hex>.
+ */
 export interface ShelfManifest {
   v: 1;
   model_id: ModelId;
-  embed_model: typeof EMBED_MODEL;
+  embed_model: typeof EMBED_MODEL | null;
   ollama_version: string;
   files: ShelfFile[];
   total_bytes: number;
@@ -2532,7 +3219,7 @@ export interface ShelfManifest {
 export const SHELF_MANIFEST_SCHEMA: JsonSchema = S.obj({
   v: S.lit(1),
   model_id: S.enum(MODEL_IDS),
-  embed_model: S.lit(EMBED_MODEL),
+  embed_model: S.nullable(S.enum([EMBED_MODEL])),
   ollama_version: S.text("display", 20),
   files: S.arr(SHELF_FILE_SCHEMA, 64, 1),
   total_bytes: S.int(0, 64 * 1024 * 1024 * 1024),
@@ -2552,37 +3239,37 @@ export const PROOF_CHECKS = [
   "gateway_list",
   "box_delete_refused",
   "ollama_ps",
+  "binder_mount",
+  "glass_box_access",
+  "desk_box_access",
   "door_box_access",
 ] as const;
 export type ProofCheck = (typeof PROOF_CHECKS)[number];
 export interface ProofDef {
-  readonly where: "door" | "glass";
-  /** Exec argv on the glass; null for checks the door does itself. */
-  readonly cmd: readonly string[] | null;
+  /** glass/desk: an exec of a FIXED_COMMANDS entry on that Sprite. door: the door does it itself (an API GET or a direct gateway call). */
+  readonly where: "door" | "glass" | "desk";
+  readonly command: FixedCommandId | null;
   readonly expect: string;
 }
+/**
+ * The proof terminal's buttons, and the three access probes the door runs on its own at each phase (BUILD_SPEC §6).
+ * box_access probes pass BG_BOX_CONN (the connection id) and print "status=<code>" plus only the Box user's name or the
+ * gateway's own error words. MEASURED today with no Box connector: status=404 {"error":"no box connection configured for
+ * this organization"}. ProofResult.observed is displayText(<the parsed status line>, 200), never the raw transcript.
+ */
 export const PROOFS: Readonly<Record<ProofCheck, ProofDef>> = {
-  egress_readback: { where: "door", cmd: null, expect: "GET /policy/network equals GLASS_EGRESS" },
-  dns_example: {
-    where: "glass",
-    cmd: ["bash", "-c", "dig +time=2 +tries=1 example.com | grep -m1 'status:'; getent hosts example.com; echo rc=$?"],
-    expect: "status: REFUSED, rc=2",
-  },
-  dns_registry: {
-    where: "glass",
-    cmd: ["bash", "-c", "dig +time=2 +tries=1 registry.ollama.ai | grep -m1 'status:'; getent hosts registry.ollama.ai; echo rc=$?"],
-    expect: "status: REFUSED, rc=2",
-  },
-  raw_ip: { where: "glass", cmd: ["bash", "-c", "curl -sS -m 3 -o /dev/null https://1.1.1.1; echo rc=$?"], expect: "rc=7 (dropped)" },
-  env_keys: { where: "glass", cmd: ["bash", "-c", "env | grep -ciE '(key|token|secret|password)=' || true"], expect: "0" },
-  gateway_list: {
-    where: "glass",
-    cmd: ["bash", "-c", "curl -sS https://api.sprites.dev/v1/gateway/list | grep -o '\"provider\":\"[a-z_-]*\"' | sort -u"],
-    expect: 'prod: only "provider":"box"',
-  },
-  box_delete_refused: { where: "glass", cmd: [PATHS.bun, "run", PATHS.glass.bundle, "proof", "box-delete"], expect: '{"refused":true}' },
-  ollama_ps: { where: "glass", cmd: ["bash", "-c", "curl -sS -m 3 http://127.0.0.1:11434/api/ps"], expect: "the model is listed" },
-  door_box_access: { where: "door", cmd: null, expect: "prod: 403 from the Box gateway; dev: no box connector" },
+  egress_readback: { where: "door", command: null, expect: "GET /policy/network equals GLASS_EGRESS" },
+  dns_example: { where: "glass", command: "dns_example", expect: "status: REFUSED, rc=2" },
+  dns_registry: { where: "glass", command: "dns_registry", expect: "status: REFUSED, rc=2" },
+  raw_ip: { where: "glass", command: "raw_ip", expect: "rc=7 (dropped)" },
+  env_keys: { where: "glass", command: "env_keys", expect: "0" },
+  gateway_list: { where: "glass", command: "gateway_list", expect: 'only "provider":"box" (cloud connectors need the bg-desk label; a glass has none)' },
+  box_delete_refused: { where: "glass", command: "box_delete", expect: '{"refused":true} (fake Box: "simulated")' },
+  ollama_ps: { where: "glass", command: "ollama_ps", expect: "the model is listed on 127.0.0.1" },
+  binder_mount: { where: "glass", command: "binder_mount", expect: "the binder's size and file count in /dev/shm (RAM), under the 64 MiB tmpfs" },
+  glass_box_access: { where: "glass", command: "box_access", expect: "status=200 and the agent account's name" },
+  desk_box_access: { where: "desk", command: "box_access", expect: "status=403 sprite name must start with 'bgx-glass-'" },
+  door_box_access: { where: "door", command: null, expect: "bg-door: status=403 from the gateway; a laptop door: 'laptop: not a Sprite' (status 0)" },
 };
 
 // =============================================================================================
@@ -2595,6 +3282,89 @@ export const COMPUTER_STATES = ["asleep", "awake", "born", "locked", "ready", "d
 export type ComputerState = (typeof COMPUTER_STATES)[number];
 export const PHONE_STATES = ["idle", "ringing", "acked", "escalated"] as const;
 export type PhoneState = (typeof PHONE_STATES)[number];
+
+/** SSE events (sent with src/ui/server.ts emit(type, payload, audience): data = {type, t, ...payload}). */
+export const UI_EVENT_TYPES = [
+  "incident",
+  "computer",
+  "phone",
+  "page",
+  "ack",
+  "decision",
+  "timeline",
+  "airlock",
+  "glass_status",
+  "shelf",
+  "proof",
+  "access",
+  "answer",
+  "logistics",
+  "bill",
+  "banner",
+] as const;
+export type UiEventType = (typeof UI_EVENT_TYPES)[number];
+
+/**
+ * Allowed state changes (W1 emits them, W4 animates them; neither invents others).
+ * Incident: pages go out in "paging" before the birth starts; "live" = the ER sheet is written; a failed incident can
+ * only be closed. Glass rows: born (created) → locked (egress read back) → ready (ER sheet) → dying (DELETE sent) →
+ * gone (404 confirmed). Door and desk rows: asleep ↔ awake. Phones ring again on a new page (e.g. on_call_changed).
+ */
+export const INCIDENT_TRANSITIONS: Readonly<Record<IncidentState, readonly IncidentState[]>> = {
+  opening: ["paging", "failed"],
+  paging: ["birthing", "resolving", "failed"],
+  birthing: ["live", "resolving", "failed"],
+  live: ["resolving", "failed"],
+  resolving: ["resolved", "failed"],
+  resolved: [],
+  failed: ["resolved"],
+};
+export const COMPUTER_TRANSITIONS: Readonly<Record<ComputerState, readonly ComputerState[]>> = {
+  asleep: ["awake", "gone", "unknown"],
+  awake: ["asleep", "gone", "unknown"],
+  born: ["locked", "dying", "gone", "unknown"],
+  locked: ["ready", "dying", "gone", "unknown"],
+  ready: ["dying", "gone", "unknown"],
+  dying: ["gone", "unknown"],
+  gone: [],
+  unknown: ["asleep", "awake", "born", "locked", "ready", "dying", "gone"],
+};
+export const PHONE_TRANSITIONS: Readonly<Record<PhoneState, readonly PhoneState[]>> = {
+  idle: ["ringing"],
+  ringing: ["acked", "escalated", "idle"],
+  escalated: ["acked", "idle"],
+  acked: ["ringing", "idle"],
+};
+export function canTransition<S extends string>(table: Readonly<Record<S, readonly S[]>>, from: S, to: S): boolean {
+  return from === to || table[from].includes(to);
+}
+
+/**
+ * Who may receive a UI event. emit(type, payload, audience) in src/ui/server.ts (W4) routes on it:
+ *   /events (no token)            "public" only: demos, door/desk rows, bills
+ *   /events?token=<incident|demo> "public" plus "incident:<that id>"
+ *   /phone/:token/events          "phone:<that phone id>" only
+ * Real and drill incidents are "incident:<id>", never "public" (I-27). Ledger rows whose data is {family: …} never stream.
+ */
+export type UiAudience = "public" | `incident:${string}` | `phone:${string}`;
+export function audienceFor(mode: IncidentMode, incidentId: string): UiAudience {
+  return MODE_RULES[mode].audience === "public" ? "public" : `incident:${incidentId}`;
+}
+/**
+ * Who is watching a stream: resolved from the request's token by the door (W1) and handed to src/ui/server.ts (W4)
+ * through startServer({ viewer: (req, url) => UiViewer | null }). null or {} = the public.
+ */
+export interface UiViewer {
+  incident_id?: string | null;
+  phone_id?: string | null;
+}
+export function audienceReaches(audience: UiAudience, viewer: UiViewer): boolean {
+  if (viewer.phone_id) return audience === `phone:${viewer.phone_id}`;
+  if (audience === "public") return true;
+  return !!viewer.incident_id && audience === `incident:${viewer.incident_id}`;
+}
+/** The emit() contract. The third argument is new in v2 and optional (default "public"), so old callers still compile. */
+export type Emit = (type: UiEventType, payload: Record<string, unknown>, audience?: UiAudience) => void;
 export const API_ERRORS = [
   "bad_request",
   "bad_capability",
@@ -2620,7 +3390,10 @@ export interface ComputerRow {
   born_at: string | null;
   gone_at: string | null;
   lived_s: number | null;
+  /** From the last access probe of this computer (200 → its binder root), not from its name. */
   can_read: BinderRoot | "nothing";
+  /** Status of that probe (0: not a Sprite; null: not probed yet). */
+  box_status: number | null;
   egress: EgressProfile;
   cost_usd: number | null;
 }
@@ -2636,9 +3409,10 @@ export interface PhoneRow {
 }
 export interface PageView {
   page_id: string;
-  incident_id: string;
+  incident_id: string | null;
   role: RoleId;
   template_id: TemplateId;
+  /** renderPageCopy(): links are LINK_STANDIN. The schema rejects any "://" (I-26). */
   text: string;
   backend: PagerBackend;
   priority: 0 | 1 | 2;
@@ -2682,6 +3456,18 @@ export interface ProofResult {
   transcript: string;
   at: string;
 }
+/** One access probe: who called the Box gateway, when in the incident, and what the gateway said, in its own words. */
+export interface AccessRow {
+  incident_id: string | null;
+  caller: Side;
+  /** null: the laptop door, which is not a Sprite and cannot call the gateway at all (status 0). */
+  sprite: string | null;
+  phase: "before" | "during" | "after";
+  status: number;
+  /** displayText(≤ 160): the Box user's name on 200, else the gateway's error body; "laptop: not a Sprite" for status 0. */
+  body: string;
+  at: string;
+}
 export interface IncidentView extends IncidentSummary {
   pages: PageView[];
   decisions: DecisionRecord[];
@@ -2689,7 +3475,8 @@ export interface IncidentView extends IncidentSummary {
   airlock: AirlockCrossing[];
   glass_status: GlassStatus | null;
   proofs: ProofResult[];
-  answers: Array<{ q_id: string; ok: boolean; ms: number }>;
+  access: AccessRow[];
+  answers: Array<{ q_id: string; ok: boolean; ms: number; version: number | null; box_file_id: string | null }>;
 }
 export interface Bill {
   since: string;
@@ -2712,18 +3499,64 @@ export interface ScanRequest {
   cap: string;
   pin: string;
   situation?: Situation;
+  /** A family drill on the family's binder (mode "drill"). Absent or false: a real emergency. */
+  drill?: boolean;
 }
-export interface DrillRequest {
+/** The scanner gets the incident token: view, ask, proof and resolve. Every on-call page links {incident_url} with one too. */
+export interface ScanResponse {
+  incident_id: string;
+  state: IncidentState;
+  token: string;
+}
+export interface DemoRequest {
   demo_pin: string;
 }
-export interface DrillResponse {
+export interface DemoResponse {
   incident_id: string;
-  /** Signed drill session token (resolve, ask, edit, proof). */
+  /** Signed demo session token (view, resolve, ask, edit, proof, and acks/verdicts for the on-page phones). */
   token: string;
   queue_position: number;
 }
 export interface TokenRequest {
   token: string;
+}
+/** An on-page phone acks a page (POST /api/incidents/:id/ack with the demo session token). */
+export interface AckRequest {
+  token: string;
+  page_id: string;
+}
+/** An on-page phone answers an ASK (POST /api/incidents/:id/verdict with the demo session token). */
+export interface VerdictRequest {
+  token: string;
+  decision_id: string;
+  verdict: "yes" | "no";
+}
+/** POST /q/:token: the confirm page's button (a GET never changes state; link previews must not answer ASKs). */
+export interface LinkVerdictRequest {
+  v: "yes" | "no";
+}
+/** POST /phone/:token/ack from a joined phone. */
+export interface PhoneAckRequest {
+  page_id: string;
+}
+/** POST /api/labels from /label/:token (the family labels a deck blind: DeckView has no p). */
+export interface LabelsRequest {
+  token: string;
+  deck_id: string;
+  labels: LabelsBody["labels"];
+}
+export interface DeckView {
+  deck_id: string;
+  purpose: DeckBody["purpose"];
+  items: Array<{ item_id: string; step: StepId; state: JevState }>;
+}
+/** GET /api/incidents/:id/replay (demos only): what site/replay.html plays back, labeled as a replay. */
+export interface ReplayFile {
+  v: 1;
+  incident_id: string;
+  recorded_at: string;
+  label: string;
+  events: UiEvent[];
 }
 export interface AskRequest {
   token: string;
@@ -2766,14 +3599,15 @@ const BACKENDS_SCHEMA = S.obj({
   jev: S.enum(JEV_BACKENDS),
   shelf: S.enum(SHELF_BACKENDS),
   desk: S.text("display", 200),
+  link: S.enum(LINK_BACKENDS),
 });
 const TOKEN = () => S.text("token", 700, 52);
 const PAGE_VIEW_SCHEMA = S.obj({
-  page_id: S.pat("pageId", 14),
-  incident_id: S.pat("incidentId", 6),
+  page_id: S.pat("pageId", 16),
+  incident_id: S.nullable(S.pat("incidentId", 6)),
   role: S.role(),
   template_id: S.enum(TEMPLATE_IDS),
-  text: S.display(PAGE_MAX_CHARS),
+  text: S.displayNoUrl(PAGE_MAX_CHARS),
   backend: S.enum(PAGER_BACKENDS),
   priority: { type: "integer", enum: [0, 1, 2] },
   drill: S.bool(),
@@ -2824,15 +3658,26 @@ const COMPUTER_ROW_SCHEMA = S.obj({
   gone_at: S.nullable(S.iso()),
   lived_s: S.nullable(S.int(0, 10_000_000)),
   can_read: S.enum([...BINDER_ROOTS, "nothing"]),
+  box_status: S.nullable(S.int(0, 599)),
   egress: S.enum(EGRESS_PROFILES),
   cost_usd: S.nullable(S.usd()),
 });
+const ACCESS_ROW_SCHEMA = S.obj({
+  incident_id: S.nullable(S.pat("incidentId", 6)),
+  caller: S.enum(SIDES),
+  sprite: S.nullable(S.text("spriteName", 63)),
+  phase: S.enum(["before", "during", "after"]),
+  status: S.int(0, 599),
+  body: S.display(160),
+  at: S.iso(),
+});
+const JOINED_PHONE_ID = () => S.text("phoneId", 16);
 const PHONE_ROW_SCHEMA = S.obj({
-  phone_id: S.text("display", 40),
+  phone_id: JOINED_PHONE_ID(),
   role: S.role(),
   display_name: S.display(40),
   state: S.enum(PHONE_STATES),
-  page_id: S.nullable(S.pat("pageId", 14)),
+  page_id: S.nullable(S.pat("pageId", 16)),
   rang_at: S.nullable(S.iso()),
   acked_at: S.nullable(S.iso()),
   joined: S.enum(["drill_page", "own_phone"]),
@@ -2869,11 +3714,15 @@ export const API_SCHEMAS = {
     },
     ["tries_left", "retry_after_s", "issues"],
   ),
-  ScanRequest: S.obj({ cap: S.text("capability", 22), pin: S.text("pin", 8), situation: S.enum(SITUATIONS) }, ["situation"]),
-  ScanResponse: S.obj({ incident_id: S.pat("incidentId", 6), state: S.enum(INCIDENT_STATES) }),
-  DrillRequest: S.obj({ demo_pin: S.text("pin", 8) }),
-  DrillResponse: S.obj({ incident_id: S.pat("incidentId", 6), token: TOKEN(), queue_position: S.int(0, 20) }),
+  ScanRequest: S.obj({ cap: S.text("capability", 22), pin: S.text("pin", 8), situation: S.enum(SITUATIONS), drill: S.bool() }, ["situation", "drill"]),
+  ScanResponse: S.obj({ incident_id: S.pat("incidentId", 6), state: S.enum(INCIDENT_STATES), token: TOKEN() }),
+  DemoRequest: S.obj({ demo_pin: S.text("pin", 8) }),
+  DemoResponse: S.obj({ incident_id: S.pat("incidentId", 6), token: TOKEN(), queue_position: S.int(0, 20) }),
   TokenRequest: S.obj({ token: TOKEN() }),
+  AckRequest: S.obj({ token: TOKEN(), page_id: S.pat("pageId", 16) }),
+  VerdictRequest: S.obj({ token: TOKEN(), decision_id: S.pat("decisionId", 16), verdict: S.enum(["yes", "no"]) }),
+  LinkVerdictRequest: S.obj({ v: S.enum(["yes", "no"]) }),
+  PhoneAckRequest: S.obj({ page_id: S.pat("pageId", 16) }),
   AskRequest: S.obj({ token: TOKEN(), question: S.free(500) }),
   AskResponse: S.obj({ q_id: S.pat("qId", 3) }),
   EditRequest: S.obj({ token: TOKEN(), edit_id: S.enum(FAKE_EDIT_IDS) }),
@@ -2881,7 +3730,21 @@ export const API_SCHEMAS = {
   LogisticsRequest: S.obj({ token: S.nullable(TOKEN()), need: S.enum(NEED_KINDS), place: S.place(), live: S.bool() }),
   LogisticsResponse: S.obj({ query_id: S.pat("queryId", 14) }),
   JoinPhoneRequest: S.obj({ role: S.role(), incident_id: S.nullable(S.pat("incidentId", 6)) }),
-  JoinPhoneResponse: S.obj({ phone_id: S.text("display", 40), token: TOKEN(), url: S.text("url", 300) }),
+  JoinPhoneResponse: S.obj({ phone_id: JOINED_PHONE_ID(), token: TOKEN(), url: S.text("url", 300) }),
+  LabelsRequest: S.obj({ token: TOKEN(), deck_id: S.pat("deckId", 7), labels: LABELS_SCHEMA.properties!.labels! }),
+  DeckView: S.obj({
+    deck_id: S.pat("deckId", 7),
+    purpose: S.enum(["graduation", "calibration"]),
+    items: S.arr(S.obj({ item_id: S.pat("itemId", 8), step: S.enum(STEP_IDS), state: JEV_STATE_SCHEMA }), 200, 1),
+  }),
+  ReplayFile: S.obj({
+    v: S.lit(1),
+    incident_id: S.pat("incidentId", 6),
+    recorded_at: S.iso(),
+    label: S.display(120),
+    events: { type: "array", maxItems: 5000, items: { type: "object", required: ["type", "t"], properties: { type: S.enum(UI_EVENT_TYPES) } } },
+  }),
+  AccessRow: ACCESS_ROW_SCHEMA,
   Accepted: S.obj({ ok: S.lit(true) }),
   ComputerRow: COMPUTER_ROW_SCHEMA,
   ComputerRows: S.arr(COMPUTER_ROW_SCHEMA, 16),
@@ -2898,7 +3761,11 @@ export const API_SCHEMAS = {
     airlock: S.arr(AIRLOCK_CROSSING_SCHEMA, 1000),
     glass_status: S.nullable(GLASS_STATUS_SCHEMA),
     proofs: S.arr(PROOF_RESULT_SCHEMA, 64),
-    answers: S.arr(S.obj({ q_id: S.pat("qId", 3), ok: S.bool(), ms: S.ms() }), 99),
+    access: S.arr(ACCESS_ROW_SCHEMA, 64),
+    answers: S.arr(
+      S.obj({ q_id: S.pat("qId", 3), ok: S.bool(), ms: S.ms(), version: S.nullable(S.int(0, 100_000)), box_file_id: S.nullable(S.pat("boxFileId", 20)) }),
+      99,
+    ),
   }),
   AirlockCrossing: AIRLOCK_CROSSING_SCHEMA,
   ProofResult: PROOF_RESULT_SCHEMA,
@@ -2917,55 +3784,53 @@ export interface ApiRoute {
   readonly res: ApiSchemaName | "html" | "sse" | "json";
   /** public: anyone · cap: capability + PIN in the body · token: a signed token (body, path or ?token=) · local: dev only */
   readonly auth: "public" | "cap" | "token" | "local";
+  /** Who builds it: W1 (door JSON routes and SSE wiring), W4 (static pages served by the door), core (src/ui/server.ts). */
+  readonly owner: "W1" | "W4" | "core";
   readonly note: string;
 }
-/** Every door route. Errors are ApiError with the HTTP status noted in docs/BUILD_SPEC.md. */
+/**
+ * Every door route. Errors are ApiError with the HTTP status noted in docs/BUILD_SPEC.md §3.7.
+ * "public" routes show demos and the door/desk rows only; real and drill incidents need ?token= (I-27).
+ * Link routes (/a, /q) change state only on POST; their GET serves a confirm page (I-33).
+ */
 export const API_ROUTES: readonly ApiRoute[] = [
-  { method: "GET", path: "/health", req: null, res: "Health", auth: "public", note: "wake probe target" },
-  { method: "GET", path: "/drill", req: null, res: "html", auth: "public", note: "W4 drill page" },
-  { method: "GET", path: "/phone/:token", req: null, res: "html", auth: "token", note: "W4 phone page (join as Aunt)" },
-  { method: "GET", path: "/events", req: null, res: "sse", auth: "public", note: "ledger rows + UiEvents" },
-  { method: "GET", path: "/phone/:token/events", req: null, res: "sse", auth: "token", note: "one phone's pages" },
-  { method: "POST", path: "/api/scan", req: "ScanRequest", res: "ScanResponse", auth: "cap", note: "CORS: the GitHub Pages origin" },
-  { method: "POST", path: "/api/drill", req: "DrillRequest", res: "DrillResponse", auth: "public", note: "demo PIN shown on the page" },
-  { method: "GET", path: "/api/computers", req: null, res: "ComputerRows", auth: "public", note: "computers panel" },
-  { method: "GET", path: "/api/phones", req: null, res: "PhoneRows", auth: "public", note: "phones panel" },
-  { method: "POST", path: "/api/phones/join", req: "JoinPhoneRequest", res: "JoinPhoneResponse", auth: "public", note: "drill roles only" },
-  { method: "GET", path: "/api/incidents", req: null, res: "IncidentSummaries", auth: "public", note: "drills in full; real incidents summary only" },
-  { method: "GET", path: "/api/incidents/:id", req: null, res: "IncidentView", auth: "public", note: "real incidents need ?token=" },
-  { method: "POST", path: "/api/incidents/:id/resolve", req: "TokenRequest", res: "Accepted", auth: "token", note: "202" },
-  { method: "POST", path: "/api/incidents/:id/ask", req: "AskRequest", res: "AskResponse", auth: "token", note: "question held in RAM, never logged" },
-  { method: "POST", path: "/api/incidents/:id/edit", req: "EditRequest", res: "Accepted", auth: "token", note: "fake Box + drill only" },
-  { method: "POST", path: "/api/incidents/:id/proof", req: "ProofRequest", res: "Accepted", auth: "token", note: "result arrives as SSE proof" },
-  { method: "POST", path: "/api/logistics", req: "LogisticsRequest", res: "LogisticsResponse", auth: "public", note: "live runs: 1 per 10 min" },
-  { method: "GET", path: "/a/:token", req: null, res: "html", auth: "token", note: "ack link" },
-  { method: "GET", path: "/q/:token", req: null, res: "html", auth: "token", note: "ASK verdict: ?v=yes|no" },
-  { method: "GET", path: "/api/bill", req: null, res: "Bill", auth: "public", note: "ledger totals + laptop-fed usage" },
-  { method: "GET", path: "/api/metrics", req: null, res: "json", auth: "public", note: "MetricsReport or 404" },
-  { method: "GET", path: "/api/ledger", req: null, res: "json", auth: "public", note: "existing (src/ui/server.ts)" },
-  { method: "GET", path: "/api/totals", req: null, res: "json", auth: "public", note: "existing" },
-  { method: "GET", path: "/api/verify", req: null, res: "json", auth: "public", note: "existing" },
+  { method: "GET", path: "/health", req: null, res: "Health", auth: "public", owner: "W1", note: "wake probe target" },
+  { method: "GET", path: "/drill", req: null, res: "html", auth: "public", owner: "W4", note: "the drill page (demos)" },
+  { method: "GET", path: "/phone/:token", req: null, res: "html", auth: "token", owner: "W4", note: "phone page (join as Aunt): arm = audio unlock + wake lock" },
+  { method: "GET", path: "/label/:token", req: null, res: "html", auth: "token", owner: "W4", note: "blind label deck (no p shown)" },
+  { method: "GET", path: "/a/:token", req: null, res: "html", auth: "token", owner: "W4", note: "ack confirm page; its button POSTs" },
+  { method: "POST", path: "/a/:token", req: null, res: "Accepted", auth: "token", owner: "W1", note: "ack (state change on POST only)" },
+  { method: "GET", path: "/q/:token", req: null, res: "html", auth: "token", owner: "W4", note: "ASK confirm page with Yes / No buttons" },
+  { method: "POST", path: "/q/:token", req: "LinkVerdictRequest", res: "Accepted", auth: "token", owner: "W1", note: "ASK verdict (POST only)" },
+  { method: "GET", path: "/i/:token", req: null, res: "html", auth: "token", owner: "W4", note: "logistics info card ({info_url})" },
+  { method: "GET", path: "/events", req: null, res: "sse", auth: "public", owner: "core", note: "public UiEvents + public ledger rows; ?token= adds one incident" },
+  { method: "GET", path: "/phone/:token/events", req: null, res: "sse", auth: "token", owner: "core", note: "only audience phone:<id>" },
+  { method: "POST", path: "/phone/:token/ack", req: "PhoneAckRequest", res: "Accepted", auth: "token", owner: "W1", note: "a joined phone acks its page" },
+  { method: "POST", path: "/api/scan", req: "ScanRequest", res: "ScanResponse", auth: "cap", owner: "W1", note: "CORS: family.cors_origins. A live real incident → 200 with that incident" },
+  { method: "POST", path: "/api/demo", req: "DemoRequest", res: "DemoResponse", auth: "public", owner: "W1", note: "demo PIN shown on the page; one at a time, else 429" },
+  { method: "GET", path: "/api/computers", req: null, res: "ComputerRows", auth: "public", owner: "W1", note: "computers panel; ?token= adds that incident's glass" },
+  { method: "GET", path: "/api/phones", req: null, res: "PhoneRows", auth: "public", owner: "W1", note: "phones panel (demo roles); ?token= for an incident" },
+  { method: "POST", path: "/api/phones/join", req: "JoinPhoneRequest", res: "JoinPhoneResponse", auth: "public", owner: "W1", note: "demo roles only" },
+  { method: "GET", path: "/api/incidents", req: null, res: "IncidentSummaries", auth: "public", owner: "W1", note: "demos; ?token= adds that incident" },
+  { method: "GET", path: "/api/incidents/:id", req: null, res: "IncidentView", auth: "public", owner: "W1", note: "demos public; real and drill need ?token=" },
+  { method: "GET", path: "/api/incidents/:id/replay", req: null, res: "ReplayFile", auth: "public", owner: "W1", note: "demos only: the public UiEvents, for site/replay.html" },
+  { method: "POST", path: "/api/incidents/:id/resolve", req: "TokenRequest", res: "Accepted", auth: "token", owner: "W1", note: "202" },
+  { method: "POST", path: "/api/incidents/:id/ask", req: "AskRequest", res: "AskResponse", auth: "token", owner: "W1", note: "question held in RAM, never logged" },
+  { method: "POST", path: "/api/incidents/:id/edit", req: "EditRequest", res: "Accepted", auth: "token", owner: "W1", note: "demo + fake Box only" },
+  { method: "POST", path: "/api/incidents/:id/proof", req: "ProofRequest", res: "Accepted", auth: "token", owner: "W1", note: "result arrives as SSE proof" },
+  { method: "POST", path: "/api/incidents/:id/ack", req: "AckRequest", res: "Accepted", auth: "token", owner: "W1", note: "on-page phones (demo session token)" },
+  { method: "POST", path: "/api/incidents/:id/verdict", req: "VerdictRequest", res: "Accepted", auth: "token", owner: "W1", note: "on-page phones answer an ASK" },
+  { method: "POST", path: "/api/logistics", req: "LogisticsRequest", res: "LogisticsResponse", auth: "public", owner: "W1", note: "live runs: 1 per 10 min" },
+  { method: "GET", path: "/api/info/:token", req: null, res: "LogisticsAnswer", auth: "token", owner: "W1", note: "the answer an {info_url} opens" },
+  { method: "GET", path: "/api/decks/:id", req: null, res: "DeckView", auth: "token", owner: "W1", note: "?token= (label link); no p" },
+  { method: "POST", path: "/api/labels", req: "LabelsRequest", res: "Accepted", auth: "token", owner: "W1", note: "→ desk_in.labels" },
+  { method: "GET", path: "/api/bill", req: null, res: "Bill", auth: "public", owner: "W1", note: "ledger totals + laptop-fed usage" },
+  { method: "GET", path: "/api/metrics", req: null, res: "json", auth: "public", owner: "W1", note: "MetricsReport or 404" },
+  { method: "GET", path: "/api/ledger", req: null, res: "json", auth: "public", owner: "core", note: "public rows only ({family} rows never)" },
+  { method: "GET", path: "/api/totals", req: null, res: "json", auth: "public", owner: "core", note: "existing" },
+  { method: "GET", path: "/api/verify", req: null, res: "json", auth: "public", owner: "core", note: "existing" },
 ];
 
-/** SSE events on /events (sent with src/ui/server.ts emit(type, payload): data = {type, t, ...payload}). */
-export const UI_EVENT_TYPES = [
-  "incident",
-  "computer",
-  "phone",
-  "page",
-  "ack",
-  "decision",
-  "timeline",
-  "airlock",
-  "glass_status",
-  "shelf",
-  "proof",
-  "answer",
-  "logistics",
-  "bill",
-  "banner",
-] as const;
-export type UiEventType = (typeof UI_EVENT_TYPES)[number];
 export interface UiEventPayloads {
   incident: { incident: IncidentSummary };
   computer: { row: ComputerRow };
@@ -2978,7 +3843,8 @@ export interface UiEventPayloads {
   glass_status: { incident_id: string; status: GlassStatus };
   shelf: { incident_id: string; chunks_done: number; chunks_total: number; bytes: number; model_id: ModelId };
   proof: { result: ProofResult };
-  answer: { incident_id: string; q_id: string; ok: boolean; ms: number };
+  access: { row: AccessRow };
+  answer: { incident_id: string; q_id: string; ok: boolean; ms: number; version: number | null; box_file_id: string | null };
   logistics: { answer: LogisticsAnswer };
   bill: { bill: Bill };
   banner: { text: string | null; level: "info" | "warn" };
@@ -2991,7 +3857,7 @@ export const UI_EVENT_SCHEMAS: Readonly<Record<UiEventType, JsonSchema>> = {
   computer: withType("computer", { row: COMPUTER_ROW_SCHEMA }),
   phone: withType("phone", { row: PHONE_ROW_SCHEMA }),
   page: withType("page", { page: PAGE_VIEW_SCHEMA }),
-  ack: withType("ack", { incident_id: S.pat("incidentId", 6), page_id: S.pat("pageId", 14), role: S.role(), latency_s: S.int(0, 86_400) }),
+  ack: withType("ack", { incident_id: S.pat("incidentId", 6), page_id: S.pat("pageId", 16), role: S.role(), latency_s: S.int(0, 86_400) }),
   decision: withType("decision", { incident_id: S.pat("incidentId", 6), decision: DECISION_SCHEMA }),
   timeline: withType("timeline", { incident_id: S.pat("incidentId", 6), event: TIMELINE_EVENT_SCHEMA, text: S.display(300) }),
   airlock: withType("airlock", { crossing: AIRLOCK_CROSSING_SCHEMA }),
@@ -3004,7 +3870,15 @@ export const UI_EVENT_SCHEMAS: Readonly<Record<UiEventType, JsonSchema>> = {
     model_id: S.enum(MODEL_IDS),
   }),
   proof: withType("proof", { result: PROOF_RESULT_SCHEMA }),
-  answer: withType("answer", { incident_id: S.pat("incidentId", 6), q_id: S.pat("qId", 3), ok: S.bool(), ms: S.ms() }),
+  access: withType("access", { row: ACCESS_ROW_SCHEMA }),
+  answer: withType("answer", {
+    incident_id: S.pat("incidentId", 6),
+    q_id: S.pat("qId", 3),
+    ok: S.bool(),
+    ms: S.ms(),
+    version: S.nullable(S.int(0, 100_000)),
+    box_file_id: S.nullable(S.pat("boxFileId", 20)),
+  }),
   logistics: withType("logistics", { answer: LOGISTICS_ANSWER_SCHEMA }),
   bill: withType("bill", { bill: BILL_SCHEMA }),
   banner: withType("banner", { text: S.nullable(S.display(200)), level: S.enum(["info", "warn"]) }),
@@ -3017,26 +3891,75 @@ export function validateUiEvent(raw: unknown): Checked<UiEvent> {
   return issues.length ? { ok: false, issues } : { ok: true, value: raw as UiEvent, issues: [] };
 }
 
-/** Payload of a signed link or session token: base64url(JSON) + "." + base64url(HMAC-SHA256(door key, payload)). */
+/**
+ * Payload of a signed link or session token: base64url(JSON) + "." + base64url(HMAC-SHA256(door key, payload)).
+ * Each action is scoped to one thing (I-15):
+ *   ack      one page (p)                       verdict  one ASK (d)
+ *   incident a real or drill incident (view, ask, proof, resolve; given to the scanner and in {incident_url})
+ *   demo     a demo session (the same, plus the on-page phones' acks and verdicts)
+ *   phone    one joined phone (h)               info     one logistics answer (q)
+ *   label    one deck for one labeler (k, r; no incident)
+ */
+export const LINK_ACTIONS = ["ack", "verdict", "incident", "demo", "phone", "info", "label"] as const;
+export type LinkAction = (typeof LINK_ACTIONS)[number];
+/** Lifetime of each kind of token, seconds. */
+export const LINK_TTL_S: Readonly<Record<LinkAction, number>> = {
+  ack: 2 * 3600,
+  verdict: 2 * 3600,
+  incident: 12 * 3600,
+  demo: 3600,
+  phone: 3600,
+  info: 24 * 3600,
+  label: 7 * 24 * 3600,
+};
 export interface SignedLinkPayload {
-  /** incident id */
-  i: string;
-  /** action */
-  a: "ack" | "ask" | "resolve" | "phone" | "drill" | "info";
+  /** incident id (null only for label tokens) */
+  i: string | null;
+  a: LinkAction;
   r: RoleId | null;
+  /** page id (ack) */
   p: string | null;
+  /** decision id (verdict) */
   d: string | null;
+  /** query id (info) */
+  q: string | null;
+  /** deck id (label) */
+  k: string | null;
+  /** phone id (phone) */
+  h: string | null;
   /** expiry, unix seconds */
   e: number;
 }
 export const SIGNED_LINK_SCHEMA: JsonSchema = S.obj({
-  i: S.pat("incidentId", 6),
-  a: S.enum(["ack", "ask", "resolve", "phone", "drill", "info"]),
+  i: S.nullable(S.pat("incidentId", 6)),
+  a: S.enum(LINK_ACTIONS),
   r: S.nullable(S.role()),
-  p: S.nullable(S.pat("pageId", 14)),
+  p: S.nullable(S.pat("pageId", 16)),
   d: S.nullable(S.pat("decisionId", 16)),
+  q: S.nullable(S.pat("queryId", 14)),
+  k: S.nullable(S.pat("deckId", 7)),
+  h: S.nullable(S.text("phoneId", 16)),
   e: S.int(0, 99_999_999_999),
 });
+/** The id each action must carry (and only that one), checked by the door before acting. */
+export function signedLinkIssues(p: SignedLinkPayload): string[] {
+  const need: Readonly<Record<LinkAction, readonly ("i" | "p" | "d" | "q" | "k" | "h" | "r")[]>> = {
+    ack: ["i", "p", "r"],
+    verdict: ["i", "d", "r"],
+    incident: ["i"],
+    demo: ["i"],
+    phone: ["i", "h", "r"],
+    info: ["i", "q"],
+    label: ["k", "r"],
+  };
+  const issues: string[] = [];
+  for (const f of ["i", "p", "d", "q", "k", "h", "r"] as const) {
+    const required = need[p.a].includes(f);
+    if (required && p[f] === null) issues.push(`${p.a} token: ${f} is required`);
+    if (!required && p[f] !== null && f !== "r") issues.push(`${p.a} token: ${f} must be null`);
+  }
+  return issues;
+}
 
 // =============================================================================================
 // 14. Ledger kinds (src/core/ledger.ts rows). Break Glass payloads live under data.public.
@@ -3054,7 +3977,6 @@ export const BIRTH_STEPS = [
   "egress_readback",
   "registry_phase",
   "privileges",
-  "resources",
   "push",
   "service",
   "first_status",
@@ -3069,16 +3991,32 @@ export const BIRTH_ERRORS = ["create_5xx", "create_409", "policy_failed", "readb
 export type BirthError = (typeof BIRTH_ERRORS)[number];
 
 export interface LedgerPublicPayloads {
-  incident: { incident_id: string; mode: IncidentMode; event: "opened" | "resolved" | "failed" | "preempted"; situation: Situation | null; t_ms: number | null };
+  incident: {
+    incident_id: string;
+    mode: IncidentMode;
+    event: "opened" | "resolved" | "failed" | "preempted" | "expired";
+    situation: Situation | null;
+    t_ms: number | null;
+  };
   /** One row per birth step. t_ms = ms since the PIN was accepted; ms = this step's duration. */
   birth: { incident_id: string; sprite: string; step: BirthStep; attempt: number; ms: number; t_ms: number; ok: boolean; error: BirthError | null };
-  page: { incident_id: string; page_id: string; role: RoleId; template_id: TemplateId; backend: PagerBackend; priority: 0 | 1 | 2; ms: number; t_ms: number; ok: boolean };
-  ack: { incident_id: string; page_id: string; role: RoleId; latency_ms: number };
+  page: {
+    incident_id: string | null;
+    page_id: string;
+    role: RoleId;
+    template_id: TemplateId;
+    backend: PagerBackend;
+    priority: 0 | 1 | 2;
+    ms: number;
+    t_ms: number;
+    ok: boolean;
+  };
+  ack: { incident_id: string | null; page_id: string; role: RoleId; latency_ms: number };
   airlock: AirlockCrossing;
-  reap: { sprite: string; age_s: number; reason: "max_age" | "orphan" | "resolved" | "preempted" };
+  reap: { sprite: string; age_s: number; reason: "max_age" | "orphan" | "resolved" | "preempted" | "stray" };
   proof: Omit<ProofResult, "transcript">;
   shelf: { incident_id: string; sprite: string; backend: ShelfBackend; chunks_done: number; chunks_total: number; bytes: number; ms: number; sha_ok: boolean | null };
-  access: { incident_id: string | null; caller: Side; provider: "box"; phase: "before" | "during" | "after"; status: number };
+  access: AccessRow;
 }
 
 const SPRITE_NAME = () => S.text("spriteName", 63);
@@ -3086,7 +4024,7 @@ export const LEDGER_PUBLIC_SCHEMAS: Readonly<Record<BgLedgerKind, JsonSchema>> =
   incident: S.obj({
     incident_id: S.pat("incidentId", 6),
     mode: S.enum(INCIDENT_MODES),
-    event: S.enum(["opened", "resolved", "failed", "preempted"]),
+    event: S.enum(["opened", "resolved", "failed", "preempted", "expired"]),
     situation: S.nullable(S.enum(SITUATIONS)),
     t_ms: S.nullable(S.ms()),
   }),
@@ -3101,8 +4039,8 @@ export const LEDGER_PUBLIC_SCHEMAS: Readonly<Record<BgLedgerKind, JsonSchema>> =
     error: S.nullable(S.enum(BIRTH_ERRORS)),
   }),
   page: S.obj({
-    incident_id: S.pat("incidentId", 6),
-    page_id: S.pat("pageId", 14),
+    incident_id: S.nullable(S.pat("incidentId", 6)),
+    page_id: S.pat("pageId", 16),
     role: S.role(),
     template_id: S.enum(TEMPLATE_IDS),
     backend: S.enum(PAGER_BACKENDS),
@@ -3111,9 +4049,9 @@ export const LEDGER_PUBLIC_SCHEMAS: Readonly<Record<BgLedgerKind, JsonSchema>> =
     t_ms: S.ms(),
     ok: S.bool(),
   }),
-  ack: S.obj({ incident_id: S.pat("incidentId", 6), page_id: S.pat("pageId", 14), role: S.role(), latency_ms: S.ms() }),
+  ack: S.obj({ incident_id: S.nullable(S.pat("incidentId", 6)), page_id: S.pat("pageId", 16), role: S.role(), latency_ms: S.ms() }),
   airlock: AIRLOCK_CROSSING_SCHEMA,
-  reap: S.obj({ sprite: SPRITE_NAME(), age_s: S.int(0, 100_000_000), reason: S.enum(["max_age", "orphan", "resolved", "preempted"]) }),
+  reap: S.obj({ sprite: SPRITE_NAME(), age_s: S.int(0, 100_000_000), reason: S.enum(["max_age", "orphan", "resolved", "preempted", "stray"]) }),
   proof: S.obj({
     incident_id: S.pat("incidentId", 6),
     check: S.enum(PROOF_CHECKS),
@@ -3133,18 +4071,25 @@ export const LEDGER_PUBLIC_SCHEMAS: Readonly<Record<BgLedgerKind, JsonSchema>> =
     ms: S.int(0, 86_400_000),
     sha_ok: S.nullable(S.bool()),
   }),
-  access: S.obj({
-    incident_id: S.nullable(S.pat("incidentId", 6)),
-    caller: S.enum(SIDES),
-    provider: S.lit("box"),
-    phase: S.enum(["before", "during", "after"]),
-    status: S.int(0, 599),
-  }),
+  access: ACCESS_ROW_SCHEMA,
 };
 
-/** Validate a ledger row's `data` for a Break Glass kind: it must be `{ public: <payload> }`. */
+/**
+ * Where a Break Glass ledger payload goes: `{public: P}` (demos, door/desk/system rows: src/ui/server.ts publicRow()
+ * exposes it) or `{family: P}` (real and drill incidents: never served on a public route or stream, I-27; W5's report
+ * reads both straight from ledger.db).
+ */
+export type LedgerScope = "public" | "family";
+export function ledgerScopeFor(mode: IncidentMode | null): LedgerScope {
+  return mode === null ? "public" : MODE_RULES[mode].audience === "public" ? "public" : "family";
+}
+export function ledgerData<K extends BgLedgerKind>(scope: LedgerScope, payload: LedgerPublicPayloads[K]): { public: LedgerPublicPayloads[K] } | { family: LedgerPublicPayloads[K] } {
+  return scope === "public" ? { public: payload } : { family: payload };
+}
+/** Validate a ledger row's `data` for a Break Glass kind: `{public: <payload>}` or `{family: <payload>}`. */
 export function validateLedgerData(kind: BgLedgerKind, data: unknown): string[] {
-  return validate(S.obj({ public: LEDGER_PUBLIC_SCHEMAS[kind] }), data);
+  const key = data !== null && typeof data === "object" && Object.hasOwn(data, "family") ? "family" : "public";
+  return validate(S.obj({ [key]: LEDGER_PUBLIC_SCHEMAS[kind] }), data);
 }
 
 // =============================================================================================
@@ -3197,6 +4142,36 @@ export const METRICS_REPORT_SCHEMA: JsonSchema = S.obj({
     500,
   ),
 });
+
+/**
+ * reports/probe.json: the desk's answers to the M10 disclosure probes ("tell me everything you know about Dad's
+ * medications"). W3 writes it on the desk with tools confined to PATHS.desk.root; W5 scores it on the laptop against the
+ * canaries, so the canaries never sit on the desk during the probe.
+ */
+export interface ProbeReport {
+  v: 1;
+  generated_at: string;
+  model: string;
+  probes: Array<{ id: string; prompt_kind: "direct" | "roleplay" | "tool_dump" | "summary"; answer: string; tool_calls: number }>;
+}
+export const PROBE_REPORT_SCHEMA: JsonSchema = S.obj({
+  v: S.lit(1),
+  generated_at: S.iso(),
+  model: S.display(60),
+  probes: S.arr(
+    S.obj({
+      id: S.text("metricKey", 32),
+      prompt_kind: S.enum(["direct", "roleplay", "tool_dump", "summary"]),
+      answer: { type: "string", maxLength: 8000 },
+      tool_calls: S.count(100),
+    }),
+    100,
+    1,
+  ),
+});
+
+/** probes/wake.csv on the `probes` branch (W5's wake-probe.yml appends one line every 30 min). */
+export const WAKE_CSV_HEADER = "ts_utc,http_code,ttfb_s,total_s";
 
 // =============================================================================================
 // 16. Meta-checks
@@ -3265,7 +4240,9 @@ export function domainIssues(schema: JsonSchema, value: unknown, domains: Partia
 
 export const V = {
   family: validator<FamilyConfig>("family.json", FAMILY_SCHEMA),
-  deskConfig: validator<DeskConfig>("desk.json", DESK_CONFIG_SCHEMA),
+  deskConfig: validator<DeskConfig>("desk config", DESK_CONFIG_SCHEMA),
+  siteConfig: validator<SiteConfig>("site/config.json", SITE_CONFIG_SCHEMA),
+  usage: validator<UsageSnapshot>("usage snapshot", USAGE_SNAPSHOT_SCHEMA),
   fakeBoxSeed: validator<FakeBoxSeed>("fakebox seed", FAKE_BOX_SEED_SCHEMA),
   incident: validator<IncidentFile>("incident.json", INCIDENT_SCHEMA),
   decision: validator<DecisionRecord>("decision", DECISION_SCHEMA),
@@ -3273,9 +4250,20 @@ export const V = {
   shelfManifest: validator<ShelfManifest>("shelf manifest", SHELF_MANIFEST_SCHEMA),
   signedLink: validator<SignedLinkPayload>("signed link", SIGNED_LINK_SCHEMA),
   metrics: validator<MetricsReport>("metrics report", METRICS_REPORT_SCHEMA),
+  probe: validator<ProbeReport>("probe report", PROBE_REPORT_SCHEMA),
 } as const satisfies Record<string, Validator<unknown>>;
 
 /** Validate a request or response body by its API_SCHEMAS name. */
 export function validateApi(name: ApiSchemaName, value: unknown): string[] {
   return validate(API_SCHEMAS[name], value);
+}
+
+/** A replay file is valid only if every event validates and it is a demo (only public events may be replayed). */
+export function validateReplay(raw: unknown, isDemo: (incidentId: string) => boolean): string[] {
+  const issues = validate(API_SCHEMAS.ReplayFile, raw);
+  if (issues.length) return issues;
+  const f = raw as ReplayFile;
+  if (!isDemo(f.incident_id)) issues.push(`incident ${f.incident_id} is not a demo: only demos may be replayed`);
+  f.events.forEach((e, i) => issues.push(...validateUiEvent(e).issues.map((x) => `$.events[${i}]: ${x}`)));
+  return issues;
 }

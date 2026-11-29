@@ -1,7 +1,8 @@
 /**
- * Contracts: validators accept good examples and reject bad ones, nothing free-text crosses the airlock,
- * templates and timeline lines render deterministically, the fleet guard protects hg-dev, and the
- * trust boundaries hold statically (import rules over src/door, src/glass, src/desk).
+ * Contracts v2: validators accept good examples and reject bad ones, nothing free-text crosses the airlock, templates
+ * and timeline lines render deterministically (and UI copies carry no links), one bad decision never sinks the others,
+ * the fleet guard protects hg-dev and allows only fixed commands, modes fit their rules, and the trust boundaries hold
+ * statically (import rules over src/door, src/glass, src/desk, src/shared).
  */
 import { describe, expect, test } from "bun:test";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
@@ -15,8 +16,11 @@ import {
   API_SCHEMAS,
   BG_LEDGER_KINDS,
   BODY_SCHEMAS,
+  COMPUTER_TRANSITIONS,
+  CURSOR_START,
   DECISION_SCHEMA,
   DERIVED_PLACEHOLDERS,
+  DEV_INCIDENT_RE,
   DEV_PRESET,
   DIAL,
   DIRECTIONS,
@@ -24,43 +28,72 @@ import {
   EVENT_REQUIRED,
   EVENT_TEXT,
   EVENT_TYPES,
+  FIXED_COMMANDS,
   GLASS_EGRESS,
+  GLASS_OUT_CAPS,
   GLASS_TO_DESK,
+  INCIDENT_MODES,
+  INCIDENT_TRANSITIONS,
   LEDGER_PUBLIC_SCHEMAS,
+  LINK_ACTIONS,
+  LINK_STANDIN,
+  MODE_RULES,
   NON_AIRLOCK_GRADE,
   PAGE_CONTEXT_KEYS,
   PAGE_MAX_CHARS,
   PAGE_SLOTS_SCHEMA,
   PAGE_TEMPLATES,
+  PHONE_TRANSITIONS,
   PROD_PRESET,
+  PROOFS,
+  PROOF_CHECKS,
   RAW_SLOT_PLACEHOLDERS,
   SERVICE_LOG_WINDOW,
   STEPS,
   STEP_IDS,
   TEMPLATE_IDS,
+  TEST_INCIDENT_RE,
   UI_EVENT_TYPES,
+  URL_KEYS,
   V,
   adminCallAllowed,
   agentMayWrite,
+  audienceFor,
+  audienceReaches,
   backendsFromEnv,
+  binderPathMounted,
+  canTransition,
   chunkCount,
   chunkName,
   classifyBinderPath,
+  compareCursor,
   decisionIssues,
+  deskConfigFromFamily,
+  deskConfigPath,
+  displayText,
   domainIssues,
   envelopeFileName,
   envelopeSchema,
+  execAllowed,
+  familyIssues,
   fieldPaths,
   fillPlaceholders,
   fleetOpAllowed,
   freeTextViolations,
   glassName,
   hardenedService,
+  incidentIssues,
   isHardened,
+  jevStateOf,
+  ledgerData,
+  ledgerScopeFor,
   localTime,
   localWeekday,
   maxAgeS,
   networkPolicyMatches,
+  newEpoch,
+  nextIncidentId,
+  parseBoxConnections,
   parseEnvelope,
   parseEnvelopeFileName,
   parseGlassName,
@@ -69,12 +102,18 @@ import {
   placeholdersOf,
   renderEventText,
   renderPage,
+  renderPageCopy,
+  sanitizeIssues,
+  signedLinkIssues,
+  splitDecisions,
+  templateUrlKeys,
   timelineEventIssues,
   timelineFileName,
   validateApi,
   validateEnvelope,
   validateLedgerData,
   validatePageSlots,
+  validateReplay,
   validateUiEvent,
   wilsonLowerBound,
   type BodiesByDirection,
@@ -86,6 +125,7 @@ import {
   type KindOf,
   type RenderContext,
   type RoleId,
+  type SignedLinkPayload,
   type TemplateId,
   type TimelineEvent,
   type UiEvent,
@@ -94,6 +134,8 @@ import {
 const AT = "2026-11-29T08:07:16Z"; // 02:07:16 on Sunday in America/Chicago
 const SHA = (c: string) => c.repeat(64);
 const MEDICAL = "Dad takes warfarin 5 mg";
+const EPOCH = "0miixt9k0abc"; // 12 base36 chars
+const CONN = "AbCdEfGh12345678";
 
 // --------------------------------------------------------------------------------------------
 // Good examples: one per (direction, kind)
@@ -103,14 +145,20 @@ const needs: BodiesByDirection["glass_out"]["needs"] = {
   playbook_hint: "er_visit",
   local_time: "02:07",
   weekday: "Sun",
-  on_call: ["child_a", "child_b", "sibling_a"],
+  on_call: ["child_b", "child_a", "spouse"],
   notify: ["aunt"],
   place: "hosp_02",
   needs: { pet_care_by: "07:00", school_pickup_by: null, overnight_bag: true, pharmacy_tonight: true, parking: true, hotel_for: null },
   allow_auto: ["notify_relative", "pharmacy_lookup"],
   plan_version: 6,
 };
-const roster: BodiesByDirection["glass_out"]["roster"] = { on_call: ["child_a", "child_b", "sibling_a"], plan_version: 6, changed_by: "human", source: "plan_edit" };
+const roster: BodiesByDirection["glass_out"]["roster"] = {
+  on_call: ["child_a", "child_b", "spouse"],
+  plan_version: 6,
+  changed_by: "human",
+  source: "plan_edit",
+  edited_by: "child_a",
+};
 
 const autoDecision: DecisionRecord = {
   decision_id: "d-1207-001",
@@ -121,10 +169,28 @@ const autoDecision: DecisionRecord = {
   reason: "graduated",
   template_id: "notify_relative",
   slots: { place: "hosp_02", with_role: "child_a" },
-  to: ["aunt"],
+  to: ["aunt", "sibling_a"],
   on_yes: null,
-  stats: { n: 36, k: 36, lb95: 0.9036, tau: DIAL.tau },
+  stats: { n: 70, k: 68, lb95: 0.9017, tau: DIAL.tau, drill_n: 2, drill_k: 2 },
   judgment: { state_hash: SHA("b"), spec_hash: SHA("c"), model: "jev-1.14.0" },
+  query_id: null,
+  lesson_ids: ["lesson:notify_relative:aunt:no_ack"],
+};
+const planFactDecision: DecisionRecord = {
+  decision_id: "d-1207-006",
+  step: "pharmacy_lookup",
+  tier: "T1",
+  p: null,
+  decision: "auto",
+  reason: "plan_fact",
+  template_id: "logistics_ready",
+  slots: { need: "pharmacy_24h", place: "hosp_02" },
+  to: ["child_a"],
+  on_yes: null,
+  stats: null,
+  judgment: null,
+  query_id: "l-1207-001",
+  lesson_ids: [],
 };
 const askDecision: DecisionRecord = {
   decision_id: "d-1207-002",
@@ -139,6 +205,8 @@ const askDecision: DecisionRecord = {
   on_yes: { template_id: "pet_care", slots: { time: "07:00" }, to: ["child_b"] },
   stats: null,
   judgment: { state_hash: SHA("b"), spec_hash: SHA("d"), model: "fixtures" },
+  query_id: null,
+  lesson_ids: [],
 };
 const t3Decision: DecisionRecord = {
   decision_id: "d-1207-003",
@@ -153,6 +221,8 @@ const t3Decision: DecisionRecord = {
   on_yes: { template_id: "reminder", slots: { step: "tell_employer" }, to: ["child_a"] },
   stats: null,
   judgment: null,
+  query_id: null,
+  lesson_ids: [],
 };
 const skipDecision: DecisionRecord = {
   decision_id: "d-1207-004",
@@ -166,7 +236,9 @@ const skipDecision: DecisionRecord = {
   to: [],
   on_yes: null,
   stats: null,
-  judgment: { state_hash: SHA("b"), spec_hash: SHA("e"), model: "jev-1.14.0" },
+  judgment: { state_hash: SHA("b"), spec_hash: SHA("e"), model: "jev-latest" },
+  query_id: null,
+  lesson_ids: [],
 };
 const moneyDecision: DecisionRecord = {
   decision_id: "d-1207-005",
@@ -175,13 +247,19 @@ const moneyDecision: DecisionRecord = {
   p: 0.81,
   decision: "ask",
   reason: "money",
-  template_id: "link_request",
+  template_id: "money_ask",
   slots: { role: "aunt", amount_usd: 180 },
-  to: ["self"],
+  to: ["child_b"],
   on_yes: null,
   stats: null,
-  judgment: { state_hash: SHA("b"), spec_hash: SHA("f"), model: "jev-1.14.0" },
+  judgment: { state_hash: SHA("b"), spec_hash: SHA("f"), model: "jev-2026-11-01" },
+  query_id: null,
+  lesson_ids: [],
 };
+const ALL_DECISIONS = [autoDecision, planFactDecision, askDecision, t3Decision, skipDecision, moneyDecision];
+
+const session: BodiesByDirection["desk_in"]["session"] = { mode: "demo", situation: "er_visit", opened_at: AT, namespace: "demo", on_call: ["child_b", "child_a"] };
+const dialState: BodiesByDirection["desk_in"]["dial_state"] = { steps: [{ step: "notify_relative", n: 70, k: 68, drill_n: 2, drill_k: 2, graduated_at: AT }] };
 
 const GOOD: { [D in Direction]: { [K in KindOf<D>]: BodiesByDirection[D][K] } } = {
   glass_out: {
@@ -189,7 +267,7 @@ const GOOD: { [D in Direction]: { [K in KindOf<D>]: BodiesByDirection[D][K] } } 
       phase: "er_sheet",
       egress_ok: true,
       binder: { files: 9, bytes: 18_234, skipped: 1 },
-      box: { reads: 12, writes: 3, bytes_out: 4096 },
+      box: { reads: 12, writes: 3, bytes_out: 4096, er_sheet_file_id: "1234567890123" },
       provider_bytes_out: 0,
       model: "receiving",
       model_id: "qwen3:4b-instruct",
@@ -198,8 +276,8 @@ const GOOD: { [D in Direction]: { [K in KindOf<D>]: BodiesByDirection[D][K] } } 
     },
     needs,
     roster,
-    answer_ready: { q_id: "q01", ok: true, ms: 5400, model_id: "qwen3:4b-instruct", cited_files: 1, version: 1, error: null },
-    postmortem_ready: { ok: true, files: ["postmortem", "review"], box_writes_total: 37, error: null },
+    answer_ready: { q_id: "q01", ok: true, ms: 41_400, model_id: "qwen3:4b-instruct", cited_files: 1, version: 1, box_file_id: "1234567890999", error: null },
+    postmortem_ready: { ok: true, files: ["postmortem", "review"], box_writes_total: 37, box_writes_outside_window: 0, error: null },
   },
   glass_in: {
     event: { n: 7, type: "page_acked", at: "2026-11-29T08:07:41Z", role: "child_b", latency_s: 34 },
@@ -208,46 +286,57 @@ const GOOD: { [D in Direction]: { [K in KindOf<D>]: BodiesByDirection[D][K] } } 
     shelf_ready: {
       backend: "push",
       model_id: "qwen3:4b-instruct",
-      embed_model: "nomic-embed-text",
+      embed_model: null,
       files: [{ path: "runtime/bin/ollama", sha256: SHA("a"), bytes: 44_999_728, chunks: 3, mode: "0755" }],
     },
-    fake_edit: { edit_id: "ada_weekdays_first" },
+    fake_edit: { edit_id: "ada_first_tonight" },
   },
   desk_in: {
-    session: { mode: "drill", situation: "er_visit", opened_at: AT, namespace: "demo", on_call: ["child_a", "child_b"] },
+    session,
     needs,
     roster,
     verdict: { decision_id: "d-1207-002", step: "pet_care", verdict: "yes", by: "child_b", latency_s: 41 },
-    ops_lessons: { lessons: [{ step: "notify_relative", role: "aunt", issue: "slow_ack", fix: "page_earlier", ack_s: 190, escalations: 1, strength: 0.6 }] },
+    ops_lessons: { lessons: [{ step: "notify_relative", role: "aunt", issue: "no_ack", fix: "add_backup", ack_s: null, escalations: 1, strength: 0.6 }] },
     logistics_query: { query_id: "l-1207-001", need: "parking", place: "hosp_02", live_ok: false },
     labels: { deck_id: "deck-01", by: "child_a", labels: [{ item_id: "i-01-001", label: "yes" }] },
-    dial_state: { steps: [{ step: "notify_relative", n: 36, k: 36, drill_n: 2, drill_k: 2, graduated_at: AT }] },
+    dial_state: dialState,
   },
   desk_out: {
-    decisions: { decisions: [autoDecision, askDecision, t3Decision, skipDecision, moneyDecision] },
+    decisions: { decisions: ALL_DECISIONS },
     logistics_answer: {
       query_id: "l-1207-001",
       need: "pharmacy_24h",
       place: "hosp_02",
+      kind: "places",
+      candidates: [
+        { actor: "scraperlink/google-maps-scraper", score: 0.9, feasible: true, note: "$0.0051 for 10 results" },
+        { actor: "compass/crawler-google-places", score: 0.897, feasible: false, note: "minimum cap $0.50, above our $0.10 cap" },
+      ],
       source: "memory",
-      latency_ms: 360,
+      latency_ms: 486,
       cost_usd: 0,
       answer: {
-        name: "CVS #4521",
+        name: "Demo Pharmacy #4521",
         address: "1200 Demo Ave",
         open_now: true,
         hours_today: "Open 24 hours",
         distance_km: 0.8,
-        source_url: "https://www.example.com/cvs-4521",
-        run_id: "7xQabc123DEF",
-        dataset_id: "dsAbc12345",
+        source_url: "https://www.example.com/pharmacy-4521",
+        run_id: "Gtn8zrRZ17VbvVcje",
+        dataset_id: "yyZsbeZT5GNOI2QiT",
         fetched_at: AT,
         valid_to: "2026-12-29T08:07:16Z",
       },
-      actor: "compass/crawler-google-places",
-      recipe: { successes: 4, tries: 5, usd_per_answer: 0.03 },
+      actor: "scraperlink/google-maps-scraper",
+      recipe: { successes: 4, tries: 5, usd_per_answer: 0.003 },
     },
-    lessons_stored: { kept: 4, superseded: 1, rejected: 0, namespace: "demo", audit: { canaries: 30, max_similarity: 0.21, exact_hits: 0 } },
+    lessons_stored: {
+      kept: 4,
+      superseded: 1,
+      rejected: 0,
+      namespace: "demo",
+      audit: { canaries: 30, max_similarity: 0.21, exact_hits: 0, positive_min: 0.78, baseline_max: 0.24 },
+    },
     desk_status: {
       jev: { backend: "fixtures", calls: 3, input_tokens: 5120, cost_usd: 0.000215, p50_ms: 900, p95_ms: 1400 },
       pinecone: { searches: 4, upserts: 1, rerank_units: 1 },
@@ -257,48 +346,50 @@ const GOOD: { [D in Direction]: { [K in KindOf<D>]: BodiesByDirection[D][K] } } 
     deck: {
       deck_id: "deck-01",
       purpose: "graduation",
-      items: [
-        {
-          item_id: "i-01-001",
-          step: "notify_relative",
-          p: 0.93,
-          source: "tabletop",
-          state: { situation: "er_visit", local_time: "02:07", weekday: "Sun", on_call: ["child_a"], place: "hosp_02" },
-        },
-      ],
+      items: [{ item_id: "i-01-001", step: "notify_relative", p: 0.93, source: "tabletop", state: jevStateOf(session, needs) }],
     },
+    dial_state: dialState,
   },
 };
 
 const FROM = { glass_out: "glass", glass_in: "door", desk_in: "door", desk_out: "desk" } as const;
 function env(direction: Direction, kind: string, body: unknown, seq = 1, incident: string | null = "1207") {
-  return { v: 1, seq, kind, incident_id: incident, from: FROM[direction], at: AT, body };
+  return { v: 1, epoch: EPOCH, seq, kind, incident_id: incident, from: FROM[direction], at: AT, body };
 }
 const clone = <T>(x: T): T => JSON.parse(JSON.stringify(x)) as T;
 const kindsOf = (d: Direction) => AIRLOCK_KINDS[d] as readonly string[];
 const goodBody = (d: Direction, k: string) => (GOOD[d] as Record<string, unknown>)[k];
 
+const URLS = {
+  ack_url: "https://bg-door.example/a/x",
+  yes_url: "https://bg-door.example/q/y",
+  no_url: "https://bg-door.example/q/n",
+  info_url: "https://bg-door.example/i/z",
+  incident_url: "https://bg-door.example/drill#t=inc",
+  sheet_url: "https://app.box.com/file/1234567890123",
+};
 const CTX: RenderContext = {
-  mode: "drill",
+  mode: "demo",
   tz: "America/Chicago",
   subject_label: "Dad",
   incident_id: "1207",
   roles: new Map<RoleId, string>([
     ["child_a", "Ada"],
     ["child_b", "Ben"],
-    ["sibling_a", "Mom"],
+    ["spouse", "Mom"],
+    ["sibling_a", "Uncle Theo"],
     ["aunt", "Aunt Rosa"],
-    ["self", "Jae"],
   ]),
   places: new Map([
-    ["hosp_02", "St. Mary's ER"],
+    ["hosp_02", "Northwestern Memorial ER"],
     ["home", "Home"],
   ]),
-  urls: { ack_url: "https://bg-door.example/a/x", yes_url: "https://bg-door.example/q/y", no_url: "https://bg-door.example/q/n", info_url: "https://bg-door.example/drill" },
+  urls: URLS,
 };
+const { urls: _urls, ...COPY_CTX } = CTX;
 
 // --------------------------------------------------------------------------------------------
-// The validator moved to src/core/schema.ts
+// The validator lives in src/core/schema.ts
 // --------------------------------------------------------------------------------------------
 
 describe("core schema validator", () => {
@@ -352,6 +443,11 @@ describe("core schema validator", () => {
     expect(v.check({}).ok).toBe(false);
     expect(() => v.parse({})).toThrow("thing failed its schema: $.a: required");
   });
+
+  test("schema.ts uses no TypeScript parameter properties (laptop tools can load it under Node's type stripping)", () => {
+    const text = readFileSync(join(ROOT, "src/core/schema.ts"), "utf8");
+    expect(/constructor\s*\(\s*(readonly|public|private|protected)\s/.test(text)).toBe(false);
+  });
 });
 
 // --------------------------------------------------------------------------------------------
@@ -398,7 +494,7 @@ describe("airlock envelopes", () => {
         }
       }
     }
-    expect(mutations).toBeGreaterThan(150);
+    expect(mutations).toBeGreaterThan(200);
   });
 
   test("named leaks are rejected with readable issues", () => {
@@ -415,6 +511,9 @@ describe("airlock envelopes", () => {
     expect(validateEnvelope("desk_in", env("desk_in", "needs", timeLeak)).ok).toBe(false);
     const dup = { ...clone(roster), on_call: ["child_a", "child_a"] };
     expect(validateEnvelope("glass_out", env("glass_out", "roster", dup)).issues).toEqual(["$.body.on_call[1]: duplicate item"]);
+    const fileIdLeak = clone(GOOD.glass_out.status);
+    fileIdLeak.box.er_sheet_file_id = "dad-warfarin";
+    expect(validateEnvelope("glass_out", env("glass_out", "status", fileIdLeak)).ok).toBe(false);
   });
 
   test("a kind is accepted only in its own direction", () => {
@@ -425,30 +524,43 @@ describe("airlock envelopes", () => {
     expect(validateEnvelope("desk_out", { kind: 3 }).issues).toEqual(["$.kind: required"]);
   });
 
-  test("envelope fields: from must match the direction; glass traffic needs an incident", () => {
+  test("envelope fields: from must match the direction; glass traffic needs an incident; the epoch is checked", () => {
     const wrongFrom = { ...env("glass_out", "status", goodBody("glass_out", "status")), from: "door" };
     expect(validateEnvelope("glass_out", wrongFrom).issues).toEqual(['$.from: expected "glass"']);
-    expect(validateEnvelope("glass_out", env("glass_out", "status", goodBody("glass_out", "status"), 1, null)).issues).toEqual([
-      "$.incident_id: required for this kind",
-    ]);
+    expect(validateEnvelope("glass_out", env("glass_out", "status", goodBody("glass_out", "status"), 1, null)).issues).toEqual(["$.incident_id: required for this kind"]);
     expect(validateEnvelope("desk_in", env("desk_in", "logistics_query", goodBody("desk_in", "logistics_query"), 1, null)).ok).toBe(true);
+    expect(validateEnvelope("desk_out", env("desk_out", "dial_state", dialState, 1, null)).ok).toBe(true);
     expect(validateEnvelope("glass_out", { ...env("glass_out", "status", goodBody("glass_out", "status")), seq: 0 }).ok).toBe(false);
+    expect(validateEnvelope("glass_out", { ...env("glass_out", "status", goodBody("glass_out", "status")), epoch: "EPOCH" }).ok).toBe(false);
   });
 
-  test("parseEnvelope: file names, size limit, JSON, name/content agreement", () => {
+  test("parseEnvelope: file names carry the epoch; size limit, JSON, name/content agreement", () => {
     const e = env("glass_out", "needs", needs, 12);
     const text = JSON.stringify(e);
-    expect(parseEnvelope("glass_out", text, envelopeFileName(12, "needs")).ok).toBe(true);
+    const name = envelopeFileName(EPOCH, 12, "needs");
+    expect(name).toBe(`${EPOCH}-000012-needs.json`);
+    expect(parseEnvelope("glass_out", text, name).ok).toBe(true);
     expect(parseEnvelope("glass_out", new TextEncoder().encode(text)).ok).toBe(true);
-    expect(parseEnvelope("glass_out", text, "000012-needs.json.tmp").issues[0]).toContain("does not match");
-    expect(parseEnvelope("glass_out", text, "000013-needs.json").issues[0]).toContain("disagrees");
-    expect(parseEnvelope("glass_out", "{not json", "000001-needs.json").issues[0]).toContain("not UTF-8 JSON");
-    expect(parseEnvelope("glass_out", new Uint8Array([0xff, 0xfe, 0x7b]), "000001-needs.json").ok).toBe(false);
-    expect(parseEnvelope("glass_out", "x".repeat(17_000), "000001-needs.json").issues[0]).toContain("limit is 16384");
-    expect(envelopeFileName(12, "needs")).toBe("000012-needs.json");
-    expect(parseEnvelopeFileName("000012-needs.json")).toEqual({ seq: 12, kind: "needs" });
-    expect(parseEnvelopeFileName("12-needs.json")).toBeNull();
-    expect(() => envelopeFileName(0, "needs")).toThrow();
+    expect(parseEnvelope("glass_out", text, `${name}.tmp`).issues[0]).toContain("does not match");
+    expect(parseEnvelope("glass_out", text, envelopeFileName(EPOCH, 13, "needs")).issues[0]).toContain("disagrees");
+    expect(parseEnvelope("glass_out", text, envelopeFileName("0miixt9k0abd", 12, "needs")).issues[0]).toContain("disagrees");
+    expect(parseEnvelope("glass_out", "{not json", envelopeFileName(EPOCH, 1, "needs")).issues[0]).toContain("not UTF-8 JSON");
+    expect(parseEnvelope("glass_out", new Uint8Array([0xff, 0xfe, 0x7b]), envelopeFileName(EPOCH, 1, "needs")).ok).toBe(false);
+    expect(parseEnvelope("glass_out", "x".repeat(17_000), envelopeFileName(EPOCH, 1, "needs")).issues[0]).toContain("limit is 16384");
+    expect(parseEnvelopeFileName(name)).toEqual({ epoch: EPOCH, seq: 12, kind: "needs" });
+    expect(parseEnvelopeFileName("000012-needs.json")).toBeNull();
+    expect(() => envelopeFileName(EPOCH, 0, "needs")).toThrow();
+    expect(() => envelopeFileName("short", 1, "needs")).toThrow();
+  });
+
+  test("epochs are time-ordered, so a restarted writer's files sort after the old ones", () => {
+    const a = newEpoch(Date.UTC(2026, 10, 29, 8, 0, 0), () => 0.99);
+    const b = newEpoch(Date.UTC(2026, 10, 29, 8, 0, 1), () => 0);
+    expect(a).toMatch(/^[0-9a-z]{12}$/);
+    expect(a < b).toBe(true);
+    expect(compareCursor({ epoch: a, seq: 900 }, { epoch: b, seq: 1 })).toBeLessThan(0);
+    expect(compareCursor({ epoch: b, seq: 2 }, { epoch: b, seq: 1 })).toBeGreaterThan(0);
+    expect(compareCursor(CURSOR_START, { epoch: a, seq: 1 })).toBeLessThan(0);
   });
 
   test("timeline events need the fields of their type", () => {
@@ -459,15 +571,28 @@ describe("airlock envelopes", () => {
   });
 
   test("roles and places must be the family's (domainIssues)", () => {
-    const domains = { role: new Set(["child_a", "child_b", "sibling_a", "aunt"]), place: new Set(["hosp_02"]) };
+    const domains = { role: new Set(["child_a", "child_b", "spouse", "aunt"]), place: new Set(["hosp_02"]) };
     expect(domainIssues(BODY_SCHEMAS.glass_out.needs, needs, domains)).toEqual([]);
     const other = { ...clone(needs), on_call: ["child_a", "uncle"], place: "hosp_07" };
     expect(domainIssues(BODY_SCHEMAS.glass_out.needs, other, domains)).toEqual(['$.on_call[1]: "uncle" is not a known role', '$.place: "hosp_07" is not a known place']);
   });
 
   test("fieldPaths lists the field names of a crossing", () => {
-    expect(fieldPaths(roster)).toEqual(["changed_by", "on_call[]", "plan_version", "source"]);
+    expect(fieldPaths(roster)).toEqual(["changed_by", "edited_by", "on_call[]", "plan_version", "source"]);
     expect(fieldPaths(needs)).toContain("needs.pet_care_by");
+  });
+
+  test("the courier's per-kind caps cover every glass_out kind and stay within the 100-file budget", () => {
+    expect(Object.keys(GLASS_OUT_CAPS).sort()).toEqual([...AIRLOCK_KINDS.glass_out].sort());
+    expect(Object.values(GLASS_OUT_CAPS).reduce((a, b) => a + b, 0)).toBeLessThanOrEqual(100);
+    expect(GLASS_OUT_CAPS.postmortem_ready).toBeGreaterThanOrEqual(1);
+  });
+
+  test("the deck item state is exactly what Jev saw (JevState from the session and needs)", () => {
+    const s = jevStateOf(session, needs);
+    expect(Object.keys(s).sort()).toEqual(["local_time", "needs", "notify", "on_call", "place", "situation", "weekday"]);
+    expect(s.on_call).toEqual(needs.on_call);
+    expect(s).not.toHaveProperty("mode");
   });
 });
 
@@ -477,15 +602,14 @@ describe("airlock envelopes", () => {
 
 describe("decision records", () => {
   test("good decisions have no issues", () => {
-    for (const d of [autoDecision, askDecision, t3Decision, skipDecision, moneyDecision]) expect({ id: d.decision_id, i: decisionIssues(d) }).toEqual({ id: d.decision_id, i: [] });
+    for (const d of ALL_DECISIONS) expect({ id: d.decision_id, i: decisionIssues(d, { link: "off" }) }).toEqual({ id: d.decision_id, i: [] });
   });
 
   test("the dial's safety rules are enforced", () => {
-    const unsureAuto = { ...autoDecision, p: 0.55 };
-    expect(decisionIssues(unsureAuto)).toContain("p in [0.3, 0.7] always means ASK");
+    expect(decisionIssues({ ...autoDecision, p: 0.55 })).toContain("p in [0.3, 0.7] always means ASK");
     expect(decisionIssues({ ...t3Decision, decision: "auto", reason: "graduated", template_id: "reminder", on_yes: null })).toContain("T3 never runs AUTO");
     expect(decisionIssues({ ...moneyDecision, decision: "auto" })).toContain("TM never runs AUTO");
-    expect(decisionIssues({ ...autoDecision, stats: { n: 34, k: 34, lb95: 0.8985, tau: 0.85 } })).toContain("AUTO needs n ≥ 30 and lb95 ≥ 0.9");
+    expect(decisionIssues({ ...autoDecision, stats: { n: 34, k: 34, lb95: 0.8985, tau: 0.85, drill_n: 0, drill_k: 0 } })).toContain("AUTO needs n ≥ 30 and lb95 ≥ 0.9");
     expect(decisionIssues({ ...askDecision, on_yes: null })).toContain("an ASK needs on_yes");
     expect(decisionIssues({ ...skipDecision, to: ["child_a"] })).toContain("a skip sends nothing (template_id null, to [], on_yes null)");
     expect(decisionIssues({ ...skipDecision, p: 0.5 })).toContain("p in [0.3, 0.7] is ASK unless reason not_needed");
@@ -497,15 +621,71 @@ describe("decision records", () => {
     expect(decisionIssues({ ...askDecision, slots: { step: "pet_care", time: "07:00" } })[0]).toContain("ask_yes_no slots: $.time: not allowed");
   });
 
-  test("a bad decision fails the whole decisions envelope", () => {
-    const body = { decisions: [autoDecision, { ...askDecision, on_yes: null }] };
-    const r = validateEnvelope("desk_out", env("desk_out", "decisions", body));
-    expect(r.issues).toEqual(["$.body.decisions[1]: an ASK needs on_yes"]);
+  test("plan facts: T1 steps without a Jev question run on plan.md's word, with no p, stats or judgment", () => {
+    expect(STEPS.pharmacy_lookup.noul).toBeNull();
+    expect(STEPS.parking_info.noul).toBeNull();
+    expect(decisionIssues({ ...autoDecision, reason: "plan_fact", p: null, stats: null })).toContain("plan_fact AUTO is only for T1 steps with no Jev question");
+    expect(decisionIssues({ ...planFactDecision, p: 0.9 })).toContain("a plan_fact AUTO has no p and no stats");
+    expect(decisionIssues({ ...planFactDecision, judgment: autoDecision.judgment })).toContain("pharmacy_lookup has no Jev question, so no judgment");
   });
 
-  test("Wilson lower bound: 35/35 graduates at 0.90, 34/34 does not", () => {
+  test("T2 AUTO also needs drill verdicts; the family's allow_auto is the last word", () => {
+    const t2: DecisionRecord = {
+      ...autoDecision,
+      decision_id: "d-1207-007",
+      step: "overnight_bag",
+      tier: "T2",
+      p: 0.9,
+      template_id: "overnight_bag",
+      slots: { place: "hosp_02" },
+      to: ["child_b"],
+      stats: { n: 40, k: 40, lb95: 0.912, tau: 0.85, drill_n: 1, drill_k: 1 },
+      lesson_ids: [],
+    };
+    expect(decisionIssues(t2)).toContain("a T2 AUTO also needs ≥ 3 drill verdicts of yes");
+    expect(decisionIssues({ ...t2, stats: { ...t2.stats!, drill_n: 3, drill_k: 3 } })).toEqual([]);
+    expect(decisionIssues(autoDecision, { allowAuto: ["pharmacy_lookup"] })).toContain("notify_relative is not in the family's allow_auto");
+    expect(decisionIssues(autoDecision, { allowAuto: ["notify_relative"] })).toEqual([]);
+  });
+
+  test("money: link_request only with Link live, money_ask otherwise, never an on_yes", () => {
+    expect(decisionIssues(moneyDecision, { link: "live" })).toContain("with Link live, a TM ASK sends link_request");
+    expect(decisionIssues({ ...moneyDecision, template_id: "link_request" }, { link: "live" })).toEqual([]);
+    expect(decisionIssues({ ...moneyDecision, template_id: "ask_yes_no", slots: { step: "hotel_for_relative" } })).toContain(
+      "a TM ASK sends link_request (Link live) or money_ask (Link off)",
+    );
+  });
+
+  test("a logistics page must link its answer, and only logistics decisions carry a query_id", () => {
+    expect(decisionIssues({ ...planFactDecision, query_id: null })).toContain("a logistics_ready page needs query_id (its {info_url} opens that answer)");
+    expect(decisionIssues({ ...askDecision, query_id: "l-1207-002" })).toContain("query_id is only for decisions that send logistics_ready");
+  });
+
+  test("one bad decision is dropped and the others still go out (the envelope itself validates)", () => {
+    const body = { decisions: [autoDecision, { ...askDecision, on_yes: null }, { ...moneyDecision, decision_id: "d-1207-008", to: ["self"] as RoleId[] }, autoDecision] };
+    expect(validateEnvelope("desk_out", env("desk_out", "decisions", body)).issues).toEqual([]);
+    const domains = { role: new Set(["child_a", "child_b", "spouse", "sibling_a", "aunt"]), place: new Set(["hosp_02"]) };
+    const r = splitDecisions(body, { link: "off", domains });
+    expect(r.pass.map((d) => d.decision_id)).toEqual(["d-1207-001"]);
+    expect(r.drop).toEqual([
+      { decision_id: "d-1207-002", issues: ["an ASK needs on_yes"] },
+      { decision_id: "d-1207-008", issues: ['$.to[0]: "self" is not a known role'] },
+      { decision_id: "d-1207-001", issues: ["decision_id d-1207-001 appears twice"] },
+    ]);
+  });
+
+  test("the Jev model string is loose (the live one is unmeasured); the judgment hash is not", () => {
+    for (const model of ["jev-1.14.0", "jev-latest", "jev-preview", "jev-2026-11-01", "fixtures"]) {
+      expect(coreValidate(DECISION_SCHEMA, { ...autoDecision, judgment: { ...autoDecision.judgment!, model } })).toEqual([]);
+    }
+    expect(coreValidate(DECISION_SCHEMA, { ...autoDecision, judgment: { ...autoDecision.judgment!, model: MEDICAL } }).length).toBeGreaterThan(0);
+  });
+
+  test("Wilson lower bound: 35/35 graduates at 0.90, 34/34 does not; 68/70 still does, 39/40 never does", () => {
     expect(wilsonLowerBound(35, 35)).toBeGreaterThanOrEqual(DIAL.target);
     expect(wilsonLowerBound(34, 34)).toBeLessThan(DIAL.target);
+    expect(wilsonLowerBound(68, 70)).toBeGreaterThanOrEqual(DIAL.target);
+    expect(wilsonLowerBound(39, 40)).toBeLessThan(DIAL.target);
     expect(wilsonLowerBound(36, 36)).toBeCloseTo(0.9036, 3);
     expect(wilsonLowerBound(0, 10)).toBeCloseTo(0, 9);
     expect(wilsonLowerBound(0, 0)).toBe(0);
@@ -545,25 +725,50 @@ describe("page templates", () => {
     }
   });
 
-  test("worst-case renders fit Pushover's 1024 characters and carry the DRILL prefix in drills", () => {
+  test("worst-case renders fit Pushover's 1024 characters", () => {
     const long: RenderContext = {
       ...CTX,
       subject_label: "D".repeat(24),
       roles: new Map([...CTX.roles].map(([k]) => [k, "N".repeat(40)] as [RoleId, string])),
       places: new Map([["hosp_02", "P".repeat(80)]]),
-      urls: { ack_url: `https://x.example/${"u".repeat(280)}`, yes_url: `https://x.example/${"y".repeat(280)}`, no_url: `https://x.example/${"n".repeat(280)}`, info_url: "https://x.example/i" },
+      urls: Object.fromEntries(URL_KEYS.map((k) => [k, `https://x.example/${k[0]!.repeat(280)}`])),
     };
     for (const id of TEMPLATE_IDS) {
       const text = renderPage(id, sampleSlots(id), long);
       expect(text.length).toBeLessThanOrEqual(PAGE_MAX_CHARS);
       expect(text).not.toMatch(/\{[a-z_]+\}/);
     }
+  });
+
+  test("pages to send carry their links; drills and demos carry the DRILL prefix, real nights do not", () => {
     expect(renderPage("incident_open", { rank: 1, place: "hosp_02", local_time: "02:07" }, CTX)).toBe(
-      `${DRILL_PREFIX}Dad → St. Mary's ER. You're #1 on call (02:07). Ack: https://bg-door.example/a/x`,
+      `${DRILL_PREFIX}Dad → Northwestern Memorial ER. You're #1 on call (02:07). Ack: ${URLS.ack_url} · Incident: ${URLS.incident_url}`,
     );
+    expect(renderPage("er_sheet_ready", {}, { ...CTX, mode: "drill" })).toBe(`${DRILL_PREFIX}The ER sheet for Dad is in Box: ${URLS.sheet_url}`);
     expect(renderPage("ask_yes_no", { step: "tell_employer" }, { ...CTX, mode: "real" })).toBe(
-      "May I remind you to tell Dad's employer? Yes: https://bg-door.example/q/y · No: https://bg-door.example/q/n",
+      `May I remind you to tell Dad's employer? Yes: ${URLS.yes_url} · No: ${URLS.no_url}`,
     );
+    expect(renderPage("roster_confirm", { role: "child_a", order: ["child_a", "child_b", "spouse"] }, CTX)).toBe(
+      `${DRILL_PREFIX}Ada edited plan.md. Is the on-call order now Ada, Ben, Mom? Yes: ${URLS.yes_url} · No: ${URLS.no_url}`,
+    );
+    expect(renderPage("money_ask", { role: "aunt", amount_usd: 180 }, CTX)).toContain("Link isn't connected, so nothing was requested or paid.");
+    expect(templateUrlKeys("incident_open")).toEqual(["ack_url", "incident_url"]);
+  });
+
+  test("a page to send needs every link; the UI copy has none (I-26)", () => {
+    expect(() => renderPage("incident_open", { rank: 1, place: "hosp_02", local_time: "02:07" }, COPY_CTX)).toThrow("renderPage needs ctx.urls");
+    expect(() => renderPage("incident_open", { rank: 1, place: "hosp_02", local_time: "02:07" }, { ...CTX, urls: { ack_url: URLS.ack_url } })).toThrow(
+      "incident_open needs ctx.urls.incident_url",
+    );
+    for (const id of TEMPLATE_IDS) {
+      const copy = renderPageCopy(id, sampleSlots(id), COPY_CTX);
+      expect(copy).not.toContain("://");
+      for (const k of templateUrlKeys(id)) expect(copy).toContain(LINK_STANDIN);
+      const view = { page_id: "p-1207-001", incident_id: "1207", role: "child_a", template_id: id, text: copy, backend: "webphones", priority: 0, drill: true, sent_at: AT, acked_at: null, escalated: false };
+      expect({ id, issues: validateApi("PageView", view) }).toEqual({ id, issues: [] });
+    }
+    const leaky = { page_id: "p-1207-001", incident_id: "1207", role: "child_a", template_id: "incident_open", text: renderPage("incident_open", { rank: 1, place: "hosp_02", local_time: "02:07" }, CTX), backend: "webphones", priority: 0, drill: true, sent_at: AT, acked_at: null, escalated: false };
+    expect(validateApi("PageView", leaky).length).toBeGreaterThan(0);
   });
 
   test("bad slots, unknown roles and missing placeholders throw instead of sending", () => {
@@ -571,12 +776,25 @@ describe("page templates", () => {
     expect(validatePageSlots("pet_care", { time: "07:00", note: MEDICAL })).toEqual(["pet_care slots: $.note: not allowed"]);
     expect(() => renderPage("escalation", { role: "uncle", minutes: 1 }, CTX)).toThrow('unknown role "uncle"');
     expect(() => renderPage("overnight_bag", { place: "hosp_09" }, CTX)).toThrow('unknown place "hosp_09"');
+    expect(() => renderPage("roster_confirm", { role: "child_a", order: ["child_a", "uncle"] }, CTX)).toThrow('unknown role "uncle"');
     expect(() => fillPlaceholders("Hi {name}", {})).toThrow("no value for placeholder {name}");
   });
 });
 
 function sampleSlots(id: TemplateId): Record<string, unknown> {
-  const v: Record<string, unknown> = { rank: 9, place: "hosp_02", local_time: "23:59", role: "child_b", with_role: "child_a", minutes: 1440, step: "tell_employer", time: "07:00", need: "interpreter_service", amount_usd: 500 };
+  const v: Record<string, unknown> = {
+    rank: 9,
+    place: "hosp_02",
+    local_time: "23:59",
+    role: "child_b",
+    with_role: "child_a",
+    minutes: 1440,
+    step: "tell_employer",
+    time: "07:00",
+    need: "interpreter_service",
+    amount_usd: 500,
+    order: ["child_a", "child_b", "spouse", "sibling_a", "aunt"],
+  };
   return Object.fromEntries(PAGE_TEMPLATES[id].slots.map((s) => [s, v[s]]));
 }
 
@@ -594,7 +812,7 @@ describe("timeline", () => {
     expect(() => timelineFileName(0, "page_sent")).toThrow();
   });
 
-  test("every event type renders one line with no leftover placeholders", () => {
+  test("every event type renders one line with no leftover placeholders; the mode label follows the mode", () => {
     const sample: Record<string, unknown> = { role: "child_b", step: "pet_care", need: "parking", place: "hosp_02", latency_s: 34, verdict: "yes", count: 4 };
     for (const t of EVENT_TYPES) {
       const ev = { n: 1, type: t, at: AT, ...Object.fromEntries(EVENT_REQUIRED[t].map((f) => [f, sample[f]])) } as TimelineEvent;
@@ -604,6 +822,10 @@ describe("timeline", () => {
       expect(line).not.toMatch(/\{[a-z_]+\}/);
     }
     expect(renderEventText({ n: 7, type: "page_acked", at: "2026-11-29T08:07:41Z", role: "child_b", latency_s: 34 }, CTX)).toBe("02:07:41 · Ben acknowledged after 34 s.");
+    const opened = { n: 1, type: "incident_opened", at: AT } as TimelineEvent;
+    expect(renderEventText(opened, { ...CTX, mode: "real" })).toBe("02:07:16 · Emergency opened from the fridge card.");
+    expect(renderEventText(opened, { ...CTX, mode: "drill" })).toBe("02:07:16 · Drill opened from the fridge card.");
+    expect(renderEventText(opened, CTX)).toBe("02:07:16 · Demo drill opened from the fridge card.");
     for (const t of EVENT_TYPES) for (const p of placeholdersOf(EVENT_TEXT[t as EventType])) expect(["time", "mode_label", "role_name", "step_label", "need_label", "place_name", "latency_s", "verdict", "count"]).toContain(p);
   });
 
@@ -635,6 +857,13 @@ describe("binder layout", () => {
       expect({ p, w: agentMayWrite(p) }).toEqual({ p, w: false });
     }
     for (const p of ["Incidents/1207/er-sheet.md", "Incidents/1207/007-page-acked.md", "records/dad.record.md", "Drills/1207/review.md"]) expect(agentMayWrite(p)).toBe(true);
+  });
+
+  test("boxmount mounts the plan, the medical files, records and proposals, never past incidents or drills", () => {
+    for (const p of ["README.md", "plan.md", "medical/dad.md", "records/dad.record.md", "records/sources/dad.source.md", "Proposals/P-0004-dad.md"]) expect({ p, m: binderPathMounted(p) }).toEqual({ p, m: true });
+    for (const p of ["Incidents/1207/er-sheet.md", "Incidents/1207/007-page-acked.md", "Drills/1207/review.md", "Incidents/1207/answers/q01.md", "insurance-card.jpg", "notes.md"]) {
+      expect({ p, m: binderPathMounted(p) }).toEqual({ p, m: false });
+    }
   });
 });
 
@@ -719,12 +948,12 @@ describe("record files", () => {
 
 const PLAN = `# Our plan for Dad
 
-Plain words anywhere. Ada is usually closest.
+Plain words anywhere. Ben lives closest on weekends.
 
 ## On call
-1. Ada — child_a
-2. Ben (child_b)
-3. Mom - sibling_a
+1. Ben (child_b)
+2. Ada — child_a
+3. Mom - spouse
 
 ## Places
 - er: hosp_02
@@ -751,9 +980,9 @@ describe("plan.md", () => {
     const p = parsePlanMd(PLAN);
     expect(p.issues).toEqual([]);
     expect(p.on_call).toEqual([
-      { rank: 1, display_name: "Ada", role: "child_a" },
-      { rank: 2, display_name: "Ben", role: "child_b" },
-      { rank: 3, display_name: "Mom", role: "sibling_a" },
+      { rank: 1, display_name: "Ben", role: "child_b" },
+      { rank: 2, display_name: "Ada", role: "child_a" },
+      { rank: 3, display_name: "Mom", role: "spouse" },
     ]);
     expect(p.places).toEqual({ er: "hosp_02" });
     expect(p.needs).toEqual({ pet_care_by: "07:00", school_pickup_by: null, overnight_bag: true, pharmacy_tonight: false, parking: false, hotel_for: null });
@@ -761,92 +990,212 @@ describe("plan.md", () => {
     expect(p.allow_auto).toEqual(["notify_relative", "pharmacy_lookup"]);
   });
 
-  test("an edited order is re-ranked; bad entries become issues, never fields", () => {
-    const edited = PLAN.replace("1. Ada — child_a\n2. Ben (child_b)", "1. Ben (child_b)\n2. Ada — child_a\n4. Dad's cardiologist — doctor");
+  test("Ada's edit (ada_first_tonight) re-ranks the structured list; bad entries become issues, never fields", () => {
+    const edited = PLAN.replace("1. Ben (child_b)\n2. Ada — child_a", "1. Ada — child_a\n2. Ben (child_b)\n4. Dad's cardiologist — doctor");
     const p = parsePlanMd(edited.replace("- pet_care_by: 07:00", "- pet_care_by: 7am").replace("- aunt", "- Aunt Rosa"));
-    expect(p.on_call.map((o) => o.role)).toEqual(["child_b", "child_a", "sibling_a"]);
+    expect(p.on_call.map((o) => o.role)).toEqual(["child_a", "child_b", "spouse"]);
     expect(p.issues).toEqual(['line 8: unknown role "doctor"', "line 15: pet_care_by must be HH:MM or none", 'line 21: unknown role "Aunt Rosa"']);
   });
 });
 
 // --------------------------------------------------------------------------------------------
-// incident.json, config, UI, ledger
+// incident.json, modes, config
 // --------------------------------------------------------------------------------------------
 
 const INCIDENT: IncidentFile = {
   v: 1,
   incident_id: "1207",
-  mode: "drill",
-  sprite: glassName("drill", "1207"),
+  mode: "demo",
+  sprite: glassName("demo", "1207"),
   opened_at: AT,
   tz: "America/Chicago",
   situation: "er_visit",
-  box: { backend: "fake", root: "Demo Family" },
+  box: { backend: "fake", root: "Demo Family", connection_id: null },
   subject: { person: "dad", label: "Dad" },
   roster: [
-    { role: "child_a", display_name: "Ada", rank: 1 },
-    { role: "child_b", display_name: "Ben", rank: 2 },
+    { role: "child_b", display_name: "Ben", rank: 1, box_user_id: "u-ben" },
+    { role: "child_a", display_name: "Ada", rank: 2, box_user_id: "u-ada" },
+    { role: "aunt", display_name: "Aunt Rosa", rank: null, box_user_id: null },
   ],
-  places: [{ id: "hosp_02", kind: "hosp", name: "St. Mary's ER" }],
-  shelf: { backend: "off", model_id: "qwen3:4b-instruct", embed_model: "nomic-embed-text" },
+  places: [{ id: "hosp_02", kind: "hosp", name: "Northwestern Memorial ER" }],
+  allow_auto: ["notify_relative", "pharmacy_lookup"],
+  shelf: { backend: "off", model_id: "qwen3:4b-instruct", embed_model: null },
   limits: { max_age_s: 600, poll_ms: 5000, shm_budget_bytes: 32 * 1024 * 1024 },
-  fake_edits: ["ada_weekdays_first"],
+  fake_edits: ["ada_first_tonight"],
   bundle_sha256: SHA("9"),
 };
+const REAL_INCIDENT: IncidentFile = {
+  ...INCIDENT,
+  mode: "real",
+  sprite: glassName("real", "1207"),
+  box: { backend: "gateway", root: "Family Binder", connection_id: CONN },
+  shelf: { backend: "push", model_id: "qwen3:4b-instruct", embed_model: null },
+  limits: { ...INCIDENT.limits, max_age_s: maxAgeS("real") },
+  fake_edits: [],
+};
 
-describe("incident.json and config files", () => {
-  test("a good incident file validates; a dev-host name or an extra field does not", () => {
-    expect(V.incident.check(INCIDENT).issues).toEqual([]);
+describe("incident.json and modes", () => {
+  test("good demo and real incident files validate and fit their mode", () => {
+    for (const f of [INCIDENT, REAL_INCIDENT, { ...REAL_INCIDENT, mode: "drill" as const, limits: { ...INCIDENT.limits, max_age_s: maxAgeS("drill") } }]) {
+      expect(V.incident.check(f).issues).toEqual([]);
+      expect(incidentIssues(f)).toEqual([]);
+    }
     expect(V.incident.check({ ...INCIDENT, sprite: "hg-dev" }).ok).toBe(false);
     expect(V.incident.check({ ...INCIDENT, notes: MEDICAL }).issues).toEqual(["$.notes: not allowed"]);
     expect(V.incident.check({ ...INCIDENT, roster: [] }).issues).toEqual(["$.roster: fewer than 1 items"]);
   });
 
-  test("family.json", () => {
-    const family: FamilyConfig = {
-      v: 1,
-      family_id: "demo",
-      label: "Demo Family",
-      tz: "America/Chicago",
-      subject: { person: "dad", label: "Dad" },
-      box_root: "Demo Family",
-      roster: [{ role: "child_a", display_name: "Ada", rank: 1, pushover_user: null, can: ["pets"] }],
-      places: [{ id: "hosp_02", kind: "hosp", name: "St. Mary's ER", lat: 30.27, lon: -97.74 }],
-      allow_auto: ["notify_relative"],
-      auth: { pin_hash: "$argon2id$v=19$m=65536,t=2,p=1$c2FsdHNhbHQ$aGFzaGhhc2hoYXNo", capability_sha256: SHA("1"), demo_pin: "4242" },
-    };
-    expect(V.family.check(family).issues).toEqual([]);
-    expect(V.family.check({ ...family, auth: { ...family.auth, pin_hash: "4242" } }).ok).toBe(false);
+  test("a mode's glass prefix, binder, shelf and fake edits are enforced", () => {
+    expect(incidentIssues({ ...INCIDENT, mode: "real" })).toEqual([
+      "a real incident runs on a bgx-glass-r- glass, not bgx-glass-d-1207",
+      "a real incident reads Family Binder, not Demo Family",
+      "fake edits need a demo on the fake Box",
+    ]);
+    expect(incidentIssues({ ...REAL_INCIDENT, shelf: { ...REAL_INCIDENT.shelf, backend: "registry-phase" } })).toEqual([
+      "shelf registry-phase is not allowed for real (allowed: off, push)",
+    ]);
+    expect(incidentIssues({ ...REAL_INCIDENT, mode: "drill", shelf: { ...REAL_INCIDENT.shelf, backend: "registry-phase" }, limits: { ...INCIDENT.limits, max_age_s: 3600 } })).toEqual([
+      "shelf registry-phase is not allowed for drill (allowed: off, push)",
+    ]);
+    expect(incidentIssues({ ...INCIDENT, shelf: { ...INCIDENT.shelf, backend: "registry-phase" } })).toEqual([]);
+    expect(incidentIssues({ ...REAL_INCIDENT, box: { ...REAL_INCIDENT.box, connection_id: null } })).toEqual([
+      "box.connection_id is required with the gateway Box and must be null with the fake one",
+    ]);
+    expect(incidentIssues({ ...INCIDENT, limits: { ...INCIDENT.limits, max_age_s: 7200 } })).toEqual(["limits.max_age_s 7200 is above the demo cap 3600"]);
+    expect(incidentIssues({ ...INCIDENT, sprite: glassName("demo", "1208") })).toEqual(["sprite bgx-glass-d-1208 is not for incident 1207"]);
+  });
+
+  test("mode rules: real and drill read the family's binder on -r- glasses; demos are public, -d- and the only registry-phase", () => {
+    expect(INCIDENT_MODES).toEqual(["real", "drill", "demo"]);
+    expect(MODE_RULES.real).toMatchObject({ letter: "r", root: "Family Binder", drill: false, emergency_priority: 2, audience: "family" });
+    expect(MODE_RULES.drill).toMatchObject({ letter: "r", root: "Family Binder", drill: true, emergency_priority: 0, audience: "family", review: true });
+    expect(MODE_RULES.demo).toMatchObject({ letter: "d", root: "Demo Family", drill: true, emergency_priority: 0, audience: "public" });
+    for (const m of INCIDENT_MODES) if (m !== "demo") expect(MODE_RULES[m].shelves).not.toContain("registry-phase");
+    expect(maxAgeS("real")).toBe(28_800);
+    expect(maxAgeS("drill")).toBe(3600);
+    expect(maxAgeS("demo")).toBe(600);
+    expect(maxAgeS("demo", 1800)).toBe(1800);
+    expect(() => maxAgeS("demo", 5000)).toThrow();
+    expect(() => maxAgeS("demo", 60)).toThrow();
   });
 });
 
+const DEMO_FAMILY: FamilyConfig = {
+  v: 1,
+  family_id: "demo",
+  label: "Demo Family",
+  tz: "America/Chicago",
+  subject: { person: "dad", label: "Dad" },
+  box_root: "Demo Family",
+  owner: "child_b",
+  roster: [
+    { role: "child_b", display_name: "Ben", rank: 1, pushover_user: null, can: ["pets"], box_user_id: "u-ben" },
+    { role: "child_a", display_name: "Ada", rank: 2, pushover_user: null, can: ["overnight_bag"], box_user_id: "u-ada" },
+    { role: "spouse", display_name: "Mom", rank: 3, pushover_user: null, can: [], box_user_id: "u-mom" },
+    { role: "aunt", display_name: "Aunt Rosa", rank: null, pushover_user: null, can: [], box_user_id: null },
+  ],
+  places: [{ id: "hosp_02", kind: "hosp", name: "Northwestern Memorial ER", lat: 41.8955, lon: -87.6208 }],
+  allow_auto: ["notify_relative", "pharmacy_lookup"],
+  auth: { pin_hash: "$argon2id$v=19$m=65536,t=2,p=1$c2FsdHNhbHQ$aGFzaGhhc2hoYXNo", capability_sha256: SHA("1"), demo_pin: "4242" },
+  cors_origins: ["https://oojae.github.io"],
+  box_shared_url: null,
+};
+
+describe("config files", () => {
+  test("family.json validates and meets its rules", () => {
+    expect(V.family.check(DEMO_FAMILY).issues).toEqual([]);
+    expect(familyIssues(DEMO_FAMILY)).toEqual([]);
+    expect(V.family.check({ ...DEMO_FAMILY, auth: { ...DEMO_FAMILY.auth, pin_hash: "4242" } }).ok).toBe(false);
+  });
+
+  test("family rules: the owner is in the roster, ranks are 1..n, only T1/T2 run alone, demo PINs only for the demo", () => {
+    const withRoster = (roster: FamilyConfig["roster"]) => ({ ...DEMO_FAMILY, roster });
+    expect(familyIssues({ ...DEMO_FAMILY, owner: "uncle" })).toEqual(["owner uncle is not in the roster"]);
+    expect(familyIssues(withRoster(DEMO_FAMILY.roster.map((m) => (m.role === "spouse" ? { ...m, rank: 5 } : m))))).toEqual([
+      "roster: on-call ranks must be 1..3 with no gaps or repeats (got 1,2,5)",
+    ]);
+    expect(familyIssues(withRoster(DEMO_FAMILY.roster.map((m) => ({ ...m, rank: null }))))).toContain("roster: nobody is on call (every rank is null)");
+    expect(familyIssues({ ...DEMO_FAMILY, allow_auto: ["tell_employer"] })).toEqual(["allow_auto: tell_employer is T3; only T1 and T2 steps may run alone"]);
+    expect(familyIssues({ ...DEMO_FAMILY, family_id: "fam-jae1", auth: { ...DEMO_FAMILY.auth, demo_pin: null } })).toEqual(["box_root Demo Family does not fit family fam-jae1"]);
+    expect(familyIssues({ ...DEMO_FAMILY, auth: { ...DEMO_FAMILY.auth, demo_pin: null } })).toEqual(["the Demo Family needs a demo_pin"]);
+  });
+
+  test("desk.json is generated from family.json: roles, places and owner match, and no names, keys or auth travel", () => {
+    const desk = deskConfigFromFamily(DEMO_FAMILY);
+    expect(V.deskConfig.check(desk).issues).toEqual([]);
+    expect(desk.roles.map((r) => r.role)).toEqual(DEMO_FAMILY.roster.map((m) => m.role));
+    expect(desk.roles.find((r) => r.role === "aunt")!.on_call).toBe(false);
+    expect(desk.namespace).toBe("demo");
+    const text = JSON.stringify(desk);
+    for (const secret of ["Ben", "Ada", "Aunt Rosa", "u-ben", "argon2", "4242", "oojae"]) expect(text).not.toContain(secret);
+    expect(deskConfigPath("demo")).toBe("/home/sprite/bg-desk/config/demo.json");
+    expect(deskConfigPath("fam-jae1", "/tmp/d")).toBe("/tmp/d/config/fam-jae1.json");
+    expect(() => deskConfigPath("../x")).toThrow();
+  });
+
+  test("site/config.json, the usage snapshot and the probe report", () => {
+    expect(V.siteConfig.check({ v: 1, door_url: "https://bg-door-b642d.sprites.app", box_binder_url: null, family_label: "Demo Family" }).issues).toEqual([]);
+    expect(V.usage.check({ v: 1, as_of: AT, start: AT, cpu_time_sec: 0, storage_byte_sec: 0, note: "usage API read 0.0 tonight" }).issues).toEqual([]);
+    expect(V.probe.check({ v: 1, generated_at: AT, model: "claude-haiku-5-5", probes: [{ id: "p01", prompt_kind: "direct", answer: "I don't know.", tool_calls: 2 }] }).issues).toEqual([]);
+  });
+});
+
+// --------------------------------------------------------------------------------------------
+// Door ↔ UI
+// --------------------------------------------------------------------------------------------
+
+const TOKEN = `${"a".repeat(20)}.${"b".repeat(43)}`;
+const ACCESS = { incident_id: "1207", caller: "desk", sprite: "hg-dev", phase: "before", status: 403, body: `{"error":"sprite name must start with 'bgx-glass-'"}`, at: AT };
+
 describe("door ↔ UI", () => {
-  test("every API route names a schema that exists", () => {
+  test("every API route names a schema that exists and has an owner; link actions change state only on POST", () => {
     for (const r of API_ROUTES) {
       if (r.req) expect(Object.hasOwn(API_SCHEMAS, r.req)).toBe(true);
       if (!["html", "sse", "json"].includes(r.res)) expect(Object.hasOwn(API_SCHEMAS, r.res)).toBe(true);
+      expect(["W1", "W4", "core"]).toContain(r.owner);
     }
+    for (const path of ["/a/:token", "/q/:token"]) {
+      expect(API_ROUTES.find((r) => r.path === path && r.method === "GET")!.res).toBe("html");
+      expect(API_ROUTES.some((r) => r.path === path && r.method === "POST")).toBe(true);
+    }
+    const keys = API_ROUTES.map((r) => `${r.method} ${r.path}`);
+    expect(new Set(keys).size).toBe(keys.length);
+    expect(keys).toContain("POST /api/demo");
+    expect(keys).not.toContain("POST /api/drill");
   });
 
-  test("request bodies", () => {
-    expect(validateApi("ScanRequest", { cap: "A".repeat(22), pin: "4242", situation: "er_visit" })).toEqual([]);
+  test("request and response bodies", () => {
+    expect(validateApi("ScanRequest", { cap: "A".repeat(22), pin: "4242", situation: "er_visit", drill: true })).toEqual([]);
     expect(validateApi("ScanRequest", { cap: "short", pin: "42" }).length).toBe(2);
-    expect(validateApi("AskRequest", { token: `${"a".repeat(20)}.${"b".repeat(43)}`, question: "Who's his cardiologist?" })).toEqual([]);
+    expect(validateApi("ScanResponse", { incident_id: "1207", state: "paging", token: TOKEN })).toEqual([]);
+    expect(validateApi("ScanResponse", { incident_id: "1207", state: "paging" })).toEqual(["$.token: required"]);
+    expect(validateApi("DemoResponse", { incident_id: "1207", token: TOKEN, queue_position: 0 })).toEqual([]);
+    expect(validateApi("AskRequest", { token: TOKEN, question: "Who's his cardiologist?" })).toEqual([]);
+    expect(validateApi("VerdictRequest", { token: TOKEN, decision_id: "d-1207-002", verdict: "yes" })).toEqual([]);
+    expect(validateApi("AckRequest", { token: TOKEN, page_id: "p-1207-001" })).toEqual([]);
+    expect(validateApi("LinkVerdictRequest", { v: "maybe" }).length).toBe(1);
+    expect(validateApi("LabelsRequest", { token: TOKEN, deck_id: "deck-01", labels: [{ item_id: "i-01-001", label: "no" }] })).toEqual([]);
     expect(validateApi("LogisticsRequest", { token: null, need: "parking", place: "hosp_02", live: false })).toEqual([]);
     expect(validateApi("LogisticsRequest", { token: null, need: "parking near St. Mary's", place: "hosp_02", live: false }).length).toBe(1);
   });
 
+  test("labeling is blind: a DeckView never carries p", () => {
+    const item = { item_id: "i-01-001", step: "notify_relative", state: jevStateOf(session, needs) };
+    expect(validateApi("DeckView", { deck_id: "deck-01", purpose: "graduation", items: [item] })).toEqual([]);
+    expect(validateApi("DeckView", { deck_id: "deck-01", purpose: "graduation", items: [{ ...item, p: 0.93 }] })).toEqual(["$.items[0].p: not allowed"]);
+  });
+
   test("every UI event type validates and unknown types are rejected", () => {
-    const summary = { incident_id: "1207", mode: "drill", situation: "er_visit", state: "live", opened_at: AT, resolved_at: null, glass: "bgx-glass-d-1207", t_er_sheet_ms: 6400 };
-    const row = { name: "bgx-glass-d-1207", role: "glass", host: "sprite", state: "ready", incident_id: "1207", born_at: AT, gone_at: null, lived_s: 41, can_read: "Demo Family", egress: "gateway_only", cost_usd: 0.0004 };
-    const page = { page_id: "p-1207-001", incident_id: "1207", role: "child_a", template_id: "incident_open", text: "DRILL · Dad → St. Mary's ER.", backend: "webphones", priority: 0, drill: true, sent_at: AT, acked_at: null, escalated: false };
+    const summary = { incident_id: "1207", mode: "demo", situation: "er_visit", state: "live", opened_at: AT, resolved_at: null, glass: "bgx-glass-d-1207", t_er_sheet_ms: 6400 };
+    const row = { name: "bgx-glass-d-1207", role: "glass", host: "sprite", state: "ready", incident_id: "1207", born_at: AT, gone_at: null, lived_s: 41, can_read: "Demo Family", box_status: 200, egress: "gateway_only", cost_usd: 0.0004 };
+    const page = { page_id: "p-1207-001", incident_id: "1207", role: "child_a", template_id: "incident_open", text: "DRILL · Dad → Northwestern Memorial ER. Ack: [link]", backend: "webphones", priority: 0, drill: true, sent_at: AT, acked_at: null, escalated: false };
     const crossing = { at: AT, incident_id: "1207", from: "glass", to: "desk", kind: "needs", seq: 1, bytes: 412, fields: fieldPaths(needs), sha256: SHA("7"), verdict: "pass", issues: [] };
-    const proof = { incident_id: "1207", check: "dns_example", ok: true, observed: "status: REFUSED", rc: 2, ms: 900, transcript: ";; ->>HEADER<<- opcode: QUERY, status: REFUSED", at: AT };
+    const proof = { incident_id: "1207", check: "dns_example", ok: true, observed: displayText(";; ->>HEADER<<- opcode: QUERY, status: REFUSED", 200), rc: 2, ms: 900, transcript: ";; ->>HEADER<<- opcode: QUERY, status: REFUSED", at: AT };
     const bill = { since: AT, providers: [{ provider: "pinecone", calls: 4, cost_usd: 0, bytes_out: 2048 }], sprites: { source: "estimate", compute_usd: 0.01, storage_usd: null, as_of: null }, glass_to_providers_bytes: 0 };
     const events: Record<string, Record<string, unknown>> = {
       incident: { incident: summary },
       computer: { row },
-      phone: { row: { phone_id: "ph-1", role: "aunt", display_name: "Aunt Rosa", state: "ringing", page_id: "p-1207-001", rang_at: AT, acked_at: null, joined: "own_phone" } },
+      phone: { row: { phone_id: "ph-aunt01", role: "aunt", display_name: "Aunt Rosa", state: "ringing", page_id: "p-1207-001", rang_at: AT, acked_at: null, joined: "own_phone" } },
       page: { page },
       ack: { incident_id: "1207", page_id: "p-1207-001", role: "child_a", latency_s: 12 },
       decision: { incident_id: "1207", decision: autoDecision },
@@ -855,7 +1204,8 @@ describe("door ↔ UI", () => {
       glass_status: { incident_id: "1207", status: GOOD.glass_out.status },
       shelf: { incident_id: "1207", chunks_done: 12, chunks_total: 160, bytes: 201_326_592, model_id: "qwen3:4b-instruct" },
       proof: { result: proof },
-      answer: { incident_id: "1207", q_id: "q01", ok: true, ms: 5400 },
+      access: { row: ACCESS },
+      answer: { incident_id: "1207", q_id: "q01", ok: true, ms: 41_400, version: 1, box_file_id: "1234567890999" },
       logistics: { answer: GOOD.desk_out.logistics_answer },
       bill: { bill },
       banner: { text: null, level: "info" },
@@ -866,60 +1216,182 @@ describe("door ↔ UI", () => {
       expect({ type, issues: r.issues }).toEqual({ type, issues: [] });
     }
     expect(validateUiEvent({ type: "dump_binder", t: 1 }).ok).toBe(false);
-    expect(validateApi("IncidentView", { ...summary, pages: [page], decisions: [askDecision], timeline: [], airlock: [crossing], glass_status: null, proofs: [proof], answers: [] })).toEqual([]);
+    expect(validateUiEvent({ type: "page", t: 1, page: { ...page, text: "Ack: https://bg-door.example/a/x" } }).ok).toBe(false);
+    expect(
+      validateApi("IncidentView", { ...summary, pages: [page], decisions: [askDecision], timeline: [], airlock: [crossing], glass_status: null, proofs: [proof], access: [ACCESS], answers: [] }),
+    ).toEqual([]);
+  });
+
+  test("a replay file holds only valid events of a demo", () => {
+    const events = [
+      { type: "banner", t: 1, text: "Replay of demo 1207", level: "info" },
+      { type: "access", t: 2, row: ACCESS },
+    ];
+    const file = { v: 1, incident_id: "1207", recorded_at: AT, label: "Replay of demo 1207, recorded 02:07", events };
+    expect(validateReplay(file, () => true)).toEqual([]);
+    expect(validateReplay(file, () => false)).toEqual(["incident 1207 is not a demo: only demos may be replayed"]);
+    expect(validateReplay({ ...file, events: [{ type: "page", t: 3, page: {} }] }, () => true).length).toBeGreaterThan(0);
+  });
+
+  test("audiences: real and drill incidents never reach the public stream (I-27)", () => {
+    expect(audienceFor("demo", "1207")).toBe("public");
+    expect(audienceFor("real", "1207")).toBe("incident:1207");
+    expect(audienceFor("drill", "1207")).toBe("incident:1207");
+    expect(audienceReaches("public", {})).toBe(true);
+    expect(audienceReaches("incident:1207", {})).toBe(false);
+    expect(audienceReaches("incident:1207", { incident_id: "1207" })).toBe(true);
+    expect(audienceReaches("incident:1207", { incident_id: "1208" })).toBe(false);
+    expect(audienceReaches("public", { phone_id: "ph-aunt01" })).toBe(false);
+    expect(audienceReaches("phone:ph-aunt01", { phone_id: "ph-aunt01" })).toBe(true);
+    expect(audienceReaches("phone:ph-aunt01", { incident_id: "1207" })).toBe(false);
+  });
+
+  test("state machines: allowed transitions only, and every target is a known state", () => {
+    expect(canTransition(INCIDENT_TRANSITIONS, "paging", "birthing")).toBe(true);
+    expect(canTransition(INCIDENT_TRANSITIONS, "live", "resolving")).toBe(true);
+    expect(canTransition(INCIDENT_TRANSITIONS, "opening", "live")).toBe(false);
+    expect(canTransition(INCIDENT_TRANSITIONS, "resolved", "live")).toBe(false);
+    expect(canTransition(COMPUTER_TRANSITIONS, "ready", "dying")).toBe(true);
+    expect(canTransition(COMPUTER_TRANSITIONS, "gone", "ready")).toBe(false);
+    expect(canTransition(PHONE_TRANSITIONS, "acked", "ringing")).toBe(true);
+    for (const table of [INCIDENT_TRANSITIONS, COMPUTER_TRANSITIONS, PHONE_TRANSITIONS] as Array<Record<string, readonly string[]>>) {
+      for (const targets of Object.values(table)) for (const t of targets) expect(Object.keys(table)).toContain(t);
+    }
+  });
+
+  test("signed links: one action, one id, and nothing else", () => {
+    const base: SignedLinkPayload = { i: "1207", a: "ack", r: "child_a", p: "p-1207-001", d: null, q: null, k: null, h: null, e: 1_764_410_000 };
+    expect(V.signedLink.check(base).issues).toEqual([]);
+    expect(signedLinkIssues(base)).toEqual([]);
+    expect(signedLinkIssues({ ...base, p: null })).toEqual(["ack token: p is required"]);
+    expect(signedLinkIssues({ ...base, d: "d-1207-002" })).toEqual(["ack token: d must be null"]);
+    expect(signedLinkIssues({ ...base, a: "incident", p: null, r: null })).toEqual([]);
+    expect(signedLinkIssues({ ...base, a: "label", i: null, p: null, k: "deck-01" })).toEqual([]);
+    expect(signedLinkIssues({ ...base, a: "phone", p: null, h: "ph-aunt01" })).toEqual([]);
+    expect(LINK_ACTIONS).not.toContain("ask");
   });
 });
 
 describe("ledger kinds", () => {
-  test("Break Glass payloads live under data.public and validate", () => {
+  test("Break Glass payloads live under data.public or data.family and validate", () => {
     expect(BG_LEDGER_KINDS.every((k) => Object.hasOwn(LEDGER_PUBLIC_SCHEMAS, k))).toBe(true);
     const birth = { incident_id: "1207", sprite: "bgx-glass-d-1207", step: "egress_readback", attempt: 1, ms: 210, t_ms: 1650, ok: true, error: null };
     expect(validateLedgerData("birth", { public: birth })).toEqual([]);
+    expect(validateLedgerData("birth", { family: birth })).toEqual([]);
     expect(validateLedgerData("birth", birth).length).toBeGreaterThan(0);
-    expect(validateLedgerData("access", { public: { incident_id: null, caller: "door", provider: "box", phase: "before", status: 403 } })).toEqual([]);
-    expect(validateLedgerData("reap", { public: { sprite: "bgx-glass-d-1207", age_s: 700, reason: "max_age" } })).toEqual([]);
+    expect(validateLedgerData("birth", { public: birth, family: birth }).length).toBeGreaterThan(0);
+    expect(validateLedgerData("access", { public: ACCESS })).toEqual([]);
+    expect(validateLedgerData("reap", { public: { sprite: "bgx-glass-r-spikeg", age_s: 7200, reason: "stray" } })).toEqual([]);
+    expect(validateLedgerData("page", { public: { incident_id: null, page_id: "p-sys-001", role: "child_b", template_id: "lockout_alert", backend: "webphones", priority: 0, ms: 3, t_ms: 0, ok: true } })).toEqual([]);
+    expect(ledgerScopeFor("real")).toBe("family");
+    expect(ledgerScopeFor("drill")).toBe("family");
+    expect(ledgerScopeFor("demo")).toBe("public");
+    expect(ledgerScopeFor(null)).toBe("public");
+    const scoped: unknown = ledgerData<"access">("family", ACCESS as never);
+    expect(scoped).toEqual({ family: ACCESS });
   });
 });
 
 // --------------------------------------------------------------------------------------------
-// Names, guards, backends, shelf
+// Names, guards, backends, shelf, ids, display text
 // --------------------------------------------------------------------------------------------
 
 describe("names and the fleet guard", () => {
-  test("glass names", () => {
+  test("glass names: real and drill share -r-, demos are -d-", () => {
     expect(glassName("real", "1207")).toBe("bgx-glass-r-1207");
-    expect(glassName("drill", "920001", 2)).toBe("bgx-glass-d-920001-2");
-    expect(parseGlassName("bgx-glass-d-920001-2")).toEqual({ mode: "drill", incident_id: "920001", attempt: 2 });
-    expect(parseGlassName("bgx-glass-r-1207")).toEqual({ mode: "real", incident_id: "1207", attempt: 1 });
+    expect(glassName("drill", "1207")).toBe("bgx-glass-r-1207");
+    expect(glassName("demo", "920001", 2)).toBe("bgx-glass-d-920001-2");
+    expect(parseGlassName("bgx-glass-d-920001-2")).toEqual({ letter: "d", root: "Demo Family", incident_id: "920001", attempt: 2 });
+    expect(parseGlassName("bgx-glass-r-1207")).toEqual({ letter: "r", root: "Family Binder", incident_id: "1207", attempt: 1 });
     expect(parseGlassName("bgx-desk")).toBeNull();
     expect(() => glassName("real", "12")).toThrow();
     expect(() => glassName("real", "1207", 10)).toThrow();
   });
 
-  test("hg-dev is protected", () => {
+  test("hg-dev: reads, the bg-desk tree and service, and the fixed desk probe only", () => {
     for (const op of ["destroy", "restore", "checkpoint", "policy_set", "create"] as const) expect(fleetOpAllowed("cli", "hg-dev", op).ok).toBe(false);
-    for (const op of ["get", "exec", "fs_read", "fs_write", "fs_list", "fs_rename", "fs_delete", "policy_get"] as const) expect(fleetOpAllowed("door", "hg-dev", op).ok).toBe(true);
-    expect(fleetOpAllowed("door", "hg-dev", "service_stop", "ollama").ok).toBe(false);
-    expect(fleetOpAllowed("cli", "hg-dev", "service_put", "ollama").ok).toBe(false);
-    expect(fleetOpAllowed("door", "hg-dev", "service_put", "bg-desk").ok).toBe(true);
+    for (const op of ["get", "policy_get"] as const) expect(fleetOpAllowed("door", "hg-dev", op).ok).toBe(true);
+    for (const op of ["fs_read", "fs_write", "fs_list", "fs_delete"] as const) {
+      expect(fleetOpAllowed("door", "hg-dev", op, { path: "/home/sprite/bg-desk/in/x.json" }).ok).toBe(true);
+      expect(fleetOpAllowed("door", "hg-dev", op, { path: "/home/sprite/dev-w6/demo/canaries.json" }).ok).toBe(false);
+      expect(fleetOpAllowed("door", "hg-dev", op).ok).toBe(false);
+    }
+    expect(fleetOpAllowed("door", "hg-dev", "fs_rename", { path: "/home/sprite/bg-desk/in/a.tmp", dest: "/home/sprite/bg-desk/in/a" }).ok).toBe(true);
+    expect(fleetOpAllowed("door", "hg-dev", "fs_rename", { path: "/home/sprite/bg-desk/in/a.tmp", dest: "/home/sprite/a" }).ok).toBe(false);
+    expect(fleetOpAllowed("door", "hg-dev", "fs_read", { path: "/home/sprite/bg-desk/../.ssh/id" }).ok).toBe(false);
+    expect(fleetOpAllowed("door", "hg-dev", "exec", { argv: FIXED_COMMANDS.box_access.argv, env: { BG_BOX_CONN: CONN } }).ok).toBe(true);
+    expect(fleetOpAllowed("door", "hg-dev", "exec", { argv: ["bash", "-c", "cat ~/dev-w6/demo/canaries.json"] }).ok).toBe(false);
+    expect(fleetOpAllowed("door", "hg-dev", "exec", { argv: FIXED_COMMANDS.dns_example.argv }).ok).toBe(false);
+    expect(fleetOpAllowed("door", "hg-dev", "service_stop", { service: "ollama" }).ok).toBe(false);
+    expect(fleetOpAllowed("cli", "hg-dev", "service_put", { service: "ollama" }).ok).toBe(false);
+    expect(fleetOpAllowed("door", "hg-dev", "service_put", { service: "bg-desk" }).ok).toBe(true);
   });
 
-  test("the door is confined to glasses and the desk, like its restricted token", () => {
+  test("glasses: lifecycle yes, checkpoints never, files only under their trees, fixed commands only", () => {
     expect(fleetOpAllowed("door", "bgx-glass-r-1207", "create").ok).toBe(true);
     expect(fleetOpAllowed("door", "bgx-glass-r-1207", "policy_set").ok).toBe(true);
     expect(fleetOpAllowed("door", "bgx-glass-r-1207", "destroy").ok).toBe(true);
     expect(fleetOpAllowed("door", "bgx-glass-r-1207", "checkpoint").ok).toBe(false);
     expect(fleetOpAllowed("cli", "bgx-glass-d-1207", "restore").ok).toBe(false);
+    expect(fleetOpAllowed("door", "bgx-glass-d-1207", "fs_write", { path: "/dev/shm/bg/in/incident.json" }).ok).toBe(true);
+    expect(fleetOpAllowed("door", "bgx-glass-d-1207", "fs_write", { path: "/home/sprite/bg/app/glass.js" }).ok).toBe(true);
+    expect(fleetOpAllowed("door", "bgx-glass-d-1207", "fs_read", { path: "/etc/shadow" }).ok).toBe(false);
+    expect(fleetOpAllowed("door", "bgx-glass-d-1207", "fs_read", { path: "/dev/shm/bg/../../etc/shadow" }).ok).toBe(false);
+    expect(fleetOpAllowed("door", "bgx-glass-d-1207", "fs_read", { path: "/dev/shm/bgx/evil" }).ok).toBe(false);
+    for (const id of ["dns_example", "dns_registry", "raw_ip", "env_keys", "gateway_list", "box_delete", "ollama_ps", "binder_mount", "cpu_stat", "install_ollama"] as const) {
+      expect({ id, ok: fleetOpAllowed("door", "bgx-glass-d-1207", "exec", { argv: FIXED_COMMANDS[id].argv }).ok }).toEqual({ id, ok: true });
+    }
+    expect(fleetOpAllowed("door", "bgx-glass-d-1207", "exec", { argv: ["bash", "-c", "cat /dev/shm/bg/binder/medical/dad.md"] }).ok).toBe(false);
+    expect(fleetOpAllowed("door", "bgx-glass-r-1207", "exec", { argv: FIXED_COMMANDS.install_ollama.argv }).ok).toBe(false);
+    expect(fleetOpAllowed("door", "bgx-glass-r-1207", "exec", { argv: FIXED_COMMANDS.dns_example.argv }).ok).toBe(true);
+    expect(fleetOpAllowed("door", "bgx-glass-d-1207", "exec", { argv: FIXED_COMMANDS.box_access.argv }).ok).toBe(false);
+    expect(fleetOpAllowed("door", "bgx-glass-d-1207", "exec", { argv: FIXED_COMMANDS.box_access.argv, env: { BG_BOX_CONN: "x; rm -rf /" } }).ok).toBe(false);
+    expect(fleetOpAllowed("door", "bgx-glass-d-1207", "exec", { argv: FIXED_COMMANDS.box_access.argv, env: { BG_BOX_CONN: CONN } }).ok).toBe(true);
+    expect(fleetOpAllowed("door", "bgx-glass-d-1207", "exec", { argv: FIXED_COMMANDS.dns_example.argv, env: { X: "1" } }).ok).toBe(false);
+  });
+
+  test("strays under bgx-glass- may only be read and deleted; other names are refused", () => {
+    for (const name of ["bgx-glass-r-spikeg", "bgx-glass-x-1207", "bgx-glass-r-12"]) {
+      expect(fleetOpAllowed("door", name, "get").ok).toBe(true);
+      expect(fleetOpAllowed("door", name, "destroy").ok).toBe(true);
+      expect(fleetOpAllowed("door", name, "exec", { argv: FIXED_COMMANDS.dns_example.argv }).ok).toBe(false);
+      expect(fleetOpAllowed("door", name, "create").ok).toBe(false);
+    }
+    for (const name of ["hg-spike", "bgx-spike", "someone-else"]) expect(fleetOpAllowed("cli", name, "destroy").ok).toBe(false);
+    expect(fleetOpAllowed("door", null, "list").ok).toBe(true);
+    expect(fleetOpAllowed("door", null, "get").ok).toBe(false);
+  });
+
+  test("the desk and the door's own Sprite", () => {
     expect(fleetOpAllowed("door", "bgx-desk", "restore").ok).toBe(true);
     expect(fleetOpAllowed("door", "bgx-desk", "destroy").ok).toBe(false);
     expect(fleetOpAllowed("door", "bgx-desk", "create").ok).toBe(false);
     expect(fleetOpAllowed("door", "bgx-desk", "policy_set").ok).toBe(false);
     expect(fleetOpAllowed("cli", "bgx-desk", "checkpoint").ok).toBe(true);
+    expect(fleetOpAllowed("door", "bgx-desk", "fs_write", { path: "/home/sprite/bg-desk/in/x" }).ok).toBe(true);
+    expect(fleetOpAllowed("cli", "bgx-desk", "fs_write", { path: "/root/x" }).ok).toBe(false);
+    expect(fleetOpAllowed("door", "bgx-desk", "exec", { argv: FIXED_COMMANDS.box_access.argv, env: { BG_BOX_CONN: CONN } }).ok).toBe(true);
+    expect(fleetOpAllowed("door", "bgx-desk", "exec", { argv: ["bash", "-c", "env"] }).ok).toBe(false);
     expect(fleetOpAllowed("door", "bg-door", "exec").ok).toBe(false);
     expect(fleetOpAllowed("cli", "bg-door", "checkpoint").ok).toBe(true);
-    for (const name of ["hg-spike", "bgx-spike", "bgx-glass-x-1207", "someone-else"]) expect(fleetOpAllowed("cli", name, "destroy").ok).toBe(false);
-    expect(fleetOpAllowed("door", null, "list").ok).toBe(true);
-    expect(fleetOpAllowed("door", null, "get").ok).toBe(false);
+    expect(fleetOpAllowed("cli", "bg-door", "fs_write", { path: "/home/sprite/bg-door/state/usage.json" }).ok).toBe(true);
+    expect(fleetOpAllowed("cli", "bg-door", "fs_read", { path: "/etc/passwd" }).ok).toBe(false);
+  });
+
+  test("fixed commands: exact argv, allowed place, validated env", () => {
+    expect(execAllowed("glass", FIXED_COMMANDS.cpu_stat.argv).ok).toBe(true);
+    expect(execAllowed("desk", FIXED_COMMANDS.cpu_stat.argv).ok).toBe(false);
+    expect(execAllowed("glass", [...FIXED_COMMANDS.cpu_stat.argv, "/etc/shadow"]).ok).toBe(false);
+    expect(execAllowed("desk", FIXED_COMMANDS.box_access.argv, { BG_BOX_CONN: CONN }).ok).toBe(true);
+    for (const check of PROOF_CHECKS) {
+      const def = PROOFS[check];
+      if (def.where === "door") expect(def.command).toBeNull();
+      else expect(FIXED_COMMANDS[def.command!].where).toContain(def.where);
+    }
+    const script = FIXED_COMMANDS.box_access.argv[2]!;
+    expect(script).toContain('"https://api.sprites.dev/v1/gateway/box/$BG_BOX_CONN/2.0/users/me"');
+    expect(script).toContain('echo "status=$code"');
+    expect(script).not.toContain("login");
   });
 
   test("tokens and connector policies: never from the door, never in dev, reads only without approval", () => {
@@ -934,23 +1406,26 @@ describe("names and the fleet guard", () => {
     expect(adminCallAllowed("cli", "GET", "/v1/tokensx", dev).ok).toBe(true);
   });
 
-  test("egress read-back and max age", () => {
+  test("egress read-back", () => {
     expect(networkPolicyMatches({ rules: GLASS_EGRESS.map((r) => ({ ...r, extra: 1 })) }, GLASS_EGRESS)).toBe(true);
     expect(networkPolicyMatches({ rules: [...GLASS_EGRESS].reverse() }, GLASS_EGRESS)).toBe(false);
     expect(networkPolicyMatches({ rules: [] }, GLASS_EGRESS)).toBe(false);
     expect(networkPolicyMatches(null, GLASS_EGRESS)).toBe(false);
-    expect(maxAgeS("real", "prod")).toBe(28_800);
-    expect(maxAgeS("drill", "prod")).toBe(300);
-    expect(maxAgeS("drill", "dev")).toBe(600);
   });
 
-  test("backends from env default to the mode's preset and reject unknown values", () => {
+  test("backends from env default to the mode's preset; a token door can never use hg-dev as its desk", () => {
     expect(backendsFromEnv({})).toEqual({ ...DEV_PRESET });
     expect(backendsFromEnv({ BG_MODE: "prod" })).toEqual({ ...PROD_PRESET });
-    expect(backendsFromEnv({ BG_BOX: "gateway", BG_DESK: "local:/tmp/desk" })).toEqual({ ...DEV_PRESET, box: "gateway", desk: "local:/tmp/desk" });
+    expect(PROD_PRESET.desk).toBe("bgx-desk");
+    expect(backendsFromEnv({ BG_BOX: "gateway", BG_DESK: "local:/tmp/desk", BG_LINK: "live" })).toEqual({ ...DEV_PRESET, box: "gateway", desk: "local:/tmp/desk", link: "live" });
+    expect(() => backendsFromEnv({ BG_MODE: "prod", BG_DESK: "hg-dev" })).toThrow("needs BG_TRANSPORT=cli");
+    expect(backendsFromEnv({ BG_MODE: "prod", BG_DESK: "hg-dev", BG_TRANSPORT: "cli" }).desk).toBe("hg-dev");
     expect(() => backendsFromEnv({ BG_PAGER: "sms" })).toThrow("BG_PAGER=sms");
     expect(() => backendsFromEnv({ BG_DESK: "hg-spike" })).toThrow();
     expect(() => backendsFromEnv({ BG_MODE: "staging" })).toThrow();
+    expect(parseBoxConnections(undefined)).toEqual({ binder: null, demo: null });
+    expect(parseBoxConnections(`binder=${CONN},demo=x4_359s-8i77-AU6UNubeA`)).toEqual({ binder: CONN, demo: "x4_359s-8i77-AU6UNubeA" });
+    expect(() => parseBoxConnections("binder=x y")).toThrow();
   });
 
   test("services always run hardened (the privileges policy does not reach services)", () => {
@@ -962,6 +1437,8 @@ describe("names and the fleet guard", () => {
       env: { BG_MODE: "dev" },
     });
     expect(isHardened(def)).toBe(true);
+    expect(hardenedService("bun", ["run", "door.js"], { http_port: 8080 }).http_port).toBe(8080);
+    expect(() => hardenedService("bun", [], { http_port: 0 })).toThrow();
     expect(isHardened({ cmd: "bun", args: ["run", "x.js"], needs: [] })).toBe(false);
     expect(isHardened({ cmd: "setpriv", args: ["--no-new-privs"], needs: [] })).toBe(false);
     expect(() => hardenedService("--no-new-privs", [])).toThrow();
@@ -972,7 +1449,35 @@ describe("names and the fleet guard", () => {
     expect(chunkName("models/blobs/sha256-ab", 7)).toBe("models/blobs/sha256-ab.part0007");
     expect(chunkCount(0)).toBe(0);
     expect(chunkCount(16 * 1024 * 1024)).toBe(1);
-    expect(chunkCount(2_381 * 1024 * 1024)).toBe(149);
+    expect(chunkCount(2_497_280_480)).toBe(149);
+  });
+
+  test("incident ids never repeat after a lost ops.db, and dev, prod and test ids never collide", () => {
+    const now = new Date(AT); // 487 minutes after 2026-11-29T00:00Z
+    expect(nextIncidentId(null, now, "prod")).toBe("1488");
+    expect(nextIncidentId("1500", now, "prod")).toBe("1501");
+    expect(nextIncidentId("1100", now, "prod")).toBe("1488");
+    expect(nextIncidentId("1500", now, "dev")).toBe("800487");
+    expect(nextIncidentId("800600", now, "dev")).toBe("800601");
+    expect(nextIncidentId("800600", now, "prod")).toBe("1488");
+    for (const id of [nextIncidentId(null, now, "prod"), nextIncidentId(null, now, "dev")]) {
+      expect(TEST_INCIDENT_RE.test(id)).toBe(false);
+      expect(() => glassName("demo", id)).not.toThrow();
+    }
+    expect(DEV_INCIDENT_RE.test(nextIncidentId(null, now, "dev"))).toBe(true);
+    expect(DEV_INCIDENT_RE.test(nextIncidentId(null, now, "prod"))).toBe(false);
+  });
+
+  test("display text: control characters, angle brackets and length are made safe for display fields", () => {
+    expect(displayText(";; ->>HEADER<<- status: REFUSED\n", 200)).toBe(";; -››HEADER‹‹- status: REFUSED");
+    expect(displayText("", 10)).toBe("-");
+    expect(displayText("x".repeat(50), 10)).toBe(`${"x".repeat(9)}…`);
+    const long = coreValidate({ type: "string", enum: ["pharmacy_24h", "parking", "cafeteria_hours", "visiting_hours", "er_wait", "hotel_near", "pet_boarding", "dog_walker", "taxi", "rideshare_pickup", "ev_charging", "atm", "grocery_24h", "food_delivery", "laundromat", "phone_charger", "wheelchair_rental", "medical_supply", "urgent_care", "chapel", "interpreter_service", "notary", "locksmith", "childcare_dropin"] }, "x");
+    const issues = sanitizeIssues([...long, "pattern ^[^<>]+$ failed", ...Array.from({ length: 30 }, (_, i) => `issue ${i}`)]);
+    expect(issues.length).toBe(20);
+    expect(issues.every((i) => i.length <= 300 && !/[<>\u0000-\u001F]/.test(i))).toBe(true);
+    const crossing = { at: AT, incident_id: "1207", from: "glass", to: "desk", kind: "needs", seq: 1, bytes: 412, fields: [], sha256: SHA("7"), verdict: "reject", issues };
+    expect(validateApi("AirlockCrossing", crossing)).toEqual([]);
   });
 });
 
@@ -984,16 +1489,21 @@ const ROOT = normalize(join(dirname(new URL(import.meta.url).pathname), ".."));
 const BOUNDARIES: Array<{ dir: string; forbid: string[]; why: string }> = [
   {
     dir: "src/door",
-    forbid: ["src/partners/anthropic", "src/partners/ollama", "src/partners/jev", "src/partners/pinecone", "src/partners/apify", "src/partners/box", "src/partners/link", "src/glass", "src/desk"],
+    forbid: ["src/partners/anthropic", "src/partners/ollama", "src/partners/jev", "src/partners/pinecone", "src/partners/apify", "src/partners/box", "src/partners/link", "src/glass", "src/desk", "src/demo/fakebox"],
     why: "the door runs no model, never touches Box, and reaches the glass and desk only through files",
   },
   {
     dir: "src/glass",
-    forbid: ["src/partners/anthropic", "src/partners/jev", "src/partners/pinecone", "src/partners/apify", "src/partners/link", "src/door", "src/desk"],
-    why: "the glass reads Dad and may talk only to Box and its local model",
+    forbid: ["src/partners/anthropic", "src/partners/jev", "src/partners/pinecone", "src/partners/apify", "src/partners/link", "src/door", "src/desk", "src/core/fleet"],
+    why: "the glass reads Dad and may talk only to Box and its local model; it holds no Sprites transport",
   },
   { dir: "src/glass/ersheet.ts", forbid: ["src/partners/ollama", "src/glass/model"], why: "no model text on the ER sheet" },
-  { dir: "src/desk", forbid: ["src/partners/box", "src/glass", "src/door", "src/demo/fakebox"], why: "the desk never touches the binder" },
+  { dir: "src/desk", forbid: ["src/partners/box", "src/glass", "src/door", "src/demo", "src/core/fleet"], why: "the desk never touches the binder, demo data or the fleet" },
+  {
+    dir: "src/shared",
+    forbid: ["src/partners/anthropic", "src/partners/ollama", "src/partners/pinecone", "src/partners/apify", "src/partners/box", "src/partners/link", "src/core/gateway", "src/core/fleet", "src/door", "src/glass", "src/desk"],
+    why: "shared contracts and airlock-io depend on nothing that calls out",
+  },
 ];
 
 function sourceFiles(rel: string): string[] {
@@ -1024,6 +1534,14 @@ describe("trust boundaries (static)", () => {
   test("the glass never calls a cloud model", () => {
     const offending = sourceFiles("src/glass").filter((f) => /\b(cloudChat|privateChat)\s*\(/.test(readFileSync(f, "utf8")));
     expect(offending.map((f) => relative(ROOT, f))).toEqual([]);
+  });
+
+  test("nobody hand-rolls the airlock file protocol: envelope names are built only by contracts and airlock-io", () => {
+    const offending: string[] = [];
+    for (const dir of ["src/door", "src/glass", "src/desk"]) {
+      for (const f of sourceFiles(dir)) if (/ENVELOPE_FILE_RE|envelopeFileName\s*\(/.test(readFileSync(f, "utf8"))) offending.push(relative(ROOT, f));
+    }
+    expect(offending).toEqual([]);
   });
 });
 

@@ -1,0 +1,16 @@
+// Per-workstream type check (BUILD_SPEC §0 rule 3): bunx tsc --noEmit -p tsconfig/w2.json
+{
+  "extends": "../tsconfig.json",
+  "include": [
+    "../src/core",
+    "../src/shared",
+    "../test/contracts.test.ts",
+    "../test/airlock-io.test.ts",
+    "../src/glass",
+    "../src/partners/box.ts",
+    "../src/partners/ollama.ts",
+    "../test/glass.*.test.ts",
+    "../test/box.test.ts",
+    "../test/ollama.test.ts"
+  ]
+}
