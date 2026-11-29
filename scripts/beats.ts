@@ -850,6 +850,8 @@ export interface Timings {
   postmortem: { box_writes_total: number; box_writes_outside_window: number } | null;
   lessons: { kept: number; superseded: number; rejected: number; namespace: string } | null;
   stream_gaps: Array<{ from: string; to: string | null; why: string }>;
+  /** The door's banners during the run (display grade), which say why a step did not happen ("airlock rejected …"). */
+  banners: Array<{ at: string; level: "info" | "warn"; text: string }>;
   beats: BeatResult[];
   event_counts: Partial<Record<UiEventType, number>>;
   issues: string[];
@@ -908,6 +910,7 @@ export function timingsOf(rec: Recorder, ctx: RunContext, results: BeatResult[],
     postmortem: pm ? { box_writes_total: pm.ev.result.box_writes_total, box_writes_outside_window: pm.ev.result.box_writes_outside_window } : null,
     lessons: lessons ? { kept: lessons.ev.stored.kept, superseded: lessons.ev.stored.superseded, rejected: lessons.ev.stored.rejected, namespace: lessons.ev.stored.namespace } : null,
     stream_gaps: rec.gaps.map((g) => ({ from: isoOf(g.from)!, to: isoOf(g.to), why: g.why })),
+    banners: ev.flatMap((s) => (s.ev.type === "banner" && s.ev.text !== null ? [{ at: isoOf(s.ev.t)!, level: s.ev.level, text: s.ev.text }] : [])).slice(0, 30),
     beats: results,
     event_counts: counts,
     issues: rec.issues.slice(0, 50),

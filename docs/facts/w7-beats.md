@@ -1,0 +1,57 @@
+# W7: beat checker runs (2026-11-29)
+
+MEASURED. What `scripts/beats.ts` saw against a live door, and against W4's fake door. All times UTC.
+
+## Live Setup B, first run (10:29:35–10:32:00)
+
+- Tree: commit a6e907f, run from a `git archive` export (so no one's uncommitted work was in it), with
+  `dist/glass.js` built there by `./break-glass bundle glass` (127,563 B).
+- Door: `BG_MODE=dev BG_DOOR_HOME=~/.bg/door PORT=8190 bun run src/door/main.ts serve` on the laptop. `/health`:
+  version 2.1.0, transport cli, pager webphones, box fake, jev fixtures, shelf off, desk hg-dev.
+- Desk: the `bg-desk` service already running on hg-dev (not redeployed for this run).
+- Slot: `/tmp/bg-slots/A` taken 10:29:15Z, released 10:32:48Z. `sprite list` showed only bg-door and hg-dev before
+  and after. `GET /v1/sprites/bgx-glass-d-800629` → `{"error":"sprite not found"}` after the run.
+- Command: `bun run scripts/beats.ts --door http://localhost:8190 --setup B --timeout-s 540`. Exit 1:
+  `FAIL: 10/12 required beats passed`. The timings JSON says `synthetic: false`.
+
+| Beat | Result | What the checker saw |
+|---|---|---|
+| pages first | pass | 3 on-call pages, the last 2.6 s before the glass was born; first page 8 ms after the POST |
+| ER sheet ≤ 15 s | pass | 14.9 s after the PIN (the door's `t_er_sheet_ms` 14,916) |
+| ack | pass | child_b acked p-800629-001 |
+| re-ring | pass | spouse's p-800629-003 delivered again, still unacked, 60.5 s after the first page (the pager's own shape: same page id and sent_at) |
+| ASK answered | pass | child_b answered yes on notify_relative; first desk decision 20.9 s after the PIN |
+| plan edit ≤ poll + 2 s | **fail** | on_call_changed → child_a **33.4 s** after the scripted edit; budget 7 s |
+| logistics from memory | pass | the desk's answer came from memory, with `latency_ms` **18,336**; seen 29.4 s after the request |
+| postmortem | pass | 8.4 s after Resolve, 8.9 s before the delete; files postmortem and review |
+| lessons kept | **fail** | no `lessons` event and no `IncidentView.lessons` |
+| glass deleted | pass | 17.3 s after Resolve; the glass lived 99 s (access window 100 s) |
+| box_writes_outside_window = 0 | pass | 0 of 26 agent writes (fake Box) |
+| contract | pass | 171 events and 9 responses, all valid; no stream gaps |
+| access before / during / after | not required | Box is not connected: desk 404 and glass 404 "no box connection configured…"; the laptop door's row is status 0 |
+
+The door's ledger (`~/.bg/door/agent/ledger.db`, read with `./break-glass report` into a scratch directory, and
+its `airlock` rows read directly) explains both failures:
+
+- **Plan edit.** The checker's POST `/edit` came at about 10:29:58.0. The door wrote `glass_in.fake_edit` at
+  10:30:22.631, **24.6 s later**: the write queued behind the timeline events going to the same glass, each one a
+  `sprite api` fs write. The glass's new roster was read at 10:30:31.369 (**8.7 s** after the fake_edit write), and
+  `on_call_changed` went to child_a 3 ms after that.
+- **Lessons.** `door>desk ops_lessons` passed at 10:31:10.552. No `desk>door lessons_stored` row exists at all, so
+  the desk on hg-dev did not answer it before the run ended (the door was stopped at about 10:32:40).
+- **Six airlock rejects** at 10:29:43.76, `logistics_answer` ×4 and `decisions` ×2: desk outputs for incidents
+  800625 and 800627, which are not this door's (`$.incident_id: … is not a live incident of this door`). They are
+  older desk files that the fresh door read from the desk's outbox. They match the six banners in the run.
+- Other hops: `logistics_query` at 10:30:34.059 → `logistics_answer` at 10:31:00.809 (26.7 s). `resolve` at
+  10:31:05.526 → `postmortem_ready` at 10:31:09.214 (3.7 s) → the `resolved` pages at 10:31:18.133.
+
+## Against W4's fake door (synthetic)
+
+`src/ui/fake-door.ts` at commit 23bd497, run from the same export (W4's working copy had a syntax error at the time).
+Every run is `synthetic: true`, since the fake door's `/health` version is "fake-door".
+
+| Where | Run | Result |
+|---|---|---|
+| laptop, :8197 | `--setup B`, `--auto off`, speed 1 | `PASS: 12/12`, exit 0, 13.6 s |
+| laptop, :8198 | `--setup A --runs 2`, `--auto off`, speed 10 | run 1 `PASS: 13/13`; run 2 waited out "429 queue_full: retrying in 30 s", then `PASS: 14/14` with 2 superseded; exit 0 |
+| hg-dev (Bun 1.4.4), :8397 | `--setup B`, `--auto off`, speed 1 | `PASS: 12/12`, exit 0 |

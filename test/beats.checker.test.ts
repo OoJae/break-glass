@@ -262,6 +262,7 @@ function fakeDoor(opts: FakeOpts = {}) {
       computer("ready");
       access("glass", "during", backends.box === "gateway" ? 200 : 404, backends.box === "gateway" ? "Break Glass (binder)" : "no box connection configured for this organization");
       if (opts.badEvent) send({ type: "banner", t: Date.now(), text: "<script>", level: "info" } as UiEvent);
+      else send({ type: "banner", t: Date.now(), text: `incident ${ID}: desk courier slow`, level: "warn" });
     });
     later(60, () => {
       view.decisions.push(ask);
@@ -612,6 +613,7 @@ describe("against a fake door", () => {
     expect(r.model_answer).toMatchObject({ required: false, status: "skip" });
     expect(r.lessons_superseded).toMatchObject({ required: false, status: "skip" });
     expect(out.timings).toMatchObject({ synthetic: true, incident_id: ID, glass: `bgx-glass-d-${ID}`, pass: true, setup: "B", mode: "demo", postmortem: { box_writes_total: 14, box_writes_outside_window: 0 }, lessons: { kept: 4, superseded: 0, namespace: "demo" }, stream_gaps: [] });
+    expect(out.timings.banners).toEqual([{ at: expect.any(String), level: "warn", text: `incident ${ID}: desk courier slow` }]);
     expect(out.timings.ms.er_sheet_door).toBe(6400);
     for (const k of ["first_page", "first_ack", "edit_to_on_call_changed", "logistics_seen", "resolve_to_postmortem", "resolve_to_lessons", "resolve_to_gone"]) expect(out.timings.ms[k]).toBeGreaterThanOrEqual(0);
     expect(out.timings.access_window.seconds).not.toBeNull();
