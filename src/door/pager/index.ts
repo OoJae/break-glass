@@ -5,6 +5,8 @@
  *   pushover   (bg-door only) the same UI copy, plus one Pushover message to each recipient with a user key: priority 2
  *              (retry 60, expire 1800, receipts polled every 10 s) only for emergency templates in a real incident,
  *              priority 0 otherwise. A recipient without a key gets the UI copy only (the Demo Family has no keys).
+ *              validateUsers() asks Pushover about each key once (at door start); a key it does not know is reported
+ *              and then treated as no key, so a typo never costs a real page a 400.
  * Escalation (escalation.ts) is the same for both: the door calls tick() about once a second, or run().
  * The pager is the only source of "page" UI events:
  *   - a re-ring re-emits the same page_id with a later sent_at (a new ring);
@@ -48,8 +50,18 @@ export type PagerEvent =
   | { kind: "escalated"; incident_id: string; from: RoleId; to: RoleId; minutes: number }
   /** timeout: 30 min after the first page; cap: 60 pages; closed: resolved (close() or a `resolved` page). */
   | { kind: "stopped"; incident_id: string; reason: "timeout" | "cap" | "closed" }
-  /** Something inside tick() could not be done (e.g. the door's escalation page was refused). */
+  /**
+   * Something inside tick() could not be done (e.g. the door's escalation page was refused); or validateUsers() found a
+   * Pushover key unknown, or could not check it: then incident_id is the family_id, and the message names the role only.
+   */
   | { kind: "error"; incident_id: string; message: string };
+
+/** validateUsers(): one roster member with a Pushover key. valid null: Pushover gave no answer, so it is still used. */
+export interface PushoverUserCheck {
+  role: RoleId;
+  valid: boolean | null;
+  devices: string[];
+}
 
 export interface PagerDeps {
   emit: Emit;
@@ -83,6 +95,11 @@ export interface DoorPager extends Pager {
   close(incidentId: string): Promise<void>;
   /** The current UI view of every page of an incident, in send order. */
   views(incidentId: string): PageView[];
+  /**
+   * Pushover only (webphones: []): ask Pushover (/1/users/validate.json) about each member's key, once per key. An
+   * unknown key, or one that could not be checked, is an `error` event; an unknown key then gets the UI copy only.
+   */
+  validateUsers(family: FamilyConfig): Promise<PushoverUserCheck[]>;
 }
 
 /** Pushover did not take a page (status 0: no answer). The UI copy was still shown; a 4xx is never re-sent. */
@@ -136,6 +153,8 @@ export function createPager(backend: PagerBackend, deps: PagerDeps): DoorPager {
   const incidents = new Map<string, IncidentPages>();
   const entries = new Map<string, Entry>();
   const pushover: PushoverClient | null = backend === "pushover" ? createPushover(deps.pushover) : null;
+  /** Keys Pushover said it does not know (validateUsers): treated as no key. */
+  const unknownKeys = new Set<string>();
   const systemMode = deps.systemMode ?? (() => "real" as const);
   const notify = (e: PagerEvent): void => {
     try {
@@ -190,7 +209,8 @@ export function createPager(backend: PagerBackend, deps: PagerDeps): DoorPager {
     // A re-ring is a new ring on every stream: the UI rings again and W7's beat checker counts it by its later sent_at.
     // The ack latency still counts from the first send (t.sent_ms).
     if (attempt > 1) e.view.sent_at = iso(started);
-    const user = pushover ? (e.family.roster.find((m) => m.role === e.t.page.role)?.pushover_user ?? null) : null;
+    const key = pushover ? (e.family.roster.find((m) => m.role === e.t.page.role)?.pushover_user ?? null) : null;
+    const user = key !== null && !unknownKeys.has(key) ? key : null;
     e.view.backend = user ? "pushover" : "webphones";
     e.inc.sends++;
     show(e);
@@ -321,6 +341,20 @@ export function createPager(backend: PagerBackend, deps: PagerDeps): DoorPager {
     }
   };
 
+  const checkUser = async (family: FamilyConfig, role: RoleId, key: string): Promise<PushoverUserCheck> => {
+    try {
+      const r = await pushover!.validate(key);
+      if (!r.valid) {
+        unknownKeys.add(key);
+        notify({ kind: "error", incident_id: family.family_id, message: `Pushover does not know the user key of ${role}: its pages reach the UI only until the key is fixed` });
+      }
+      return { role, valid: r.valid, devices: r.devices };
+    } catch (err) {
+      notify({ kind: "error", incident_id: family.family_id, message: `could not check the Pushover user key of ${role}: ${(err as Error).message}`.slice(0, 200) });
+      return { role, valid: null, devices: [] };
+    }
+  };
+
   const tick = async (): Promise<void> => {
     if (ticking) return;
     ticking = true;
@@ -371,6 +405,12 @@ export function createPager(backend: PagerBackend, deps: PagerDeps): DoorPager {
     },
     views(incidentId) {
       return [...entries.values()].filter((e) => e.inc.incident_id === incidentId).map((e) => ({ ...e.view }));
+    },
+    async validateUsers(family) {
+      if (!pushover) return [];
+      const out: PushoverUserCheck[] = [];
+      for (const m of family.roster) if (m.pushover_user) out.push(await checkUser(family, m.role, m.pushover_user));
+      return out;
     },
   };
 }

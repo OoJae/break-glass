@@ -4,7 +4,7 @@
  *   - one JSON request per call to <gateway>/1/…, with no Authorization header and no app token field;
  *   - priority 2 (retry 60, expire 1800) only for a real emergency page; receipts polled, cancelled on our own ack;
  *   - retries: 0: a 5xx or a timeout is tried once and only the 60 s re-ring sends it again; a 4xx is never re-sent;
- *   - users/validate.json for enrolment;
+ *   - validateUsers(): users/validate.json once per key; an unknown key is an `error` event and then gets the UI copy only;
  *   - the ledger row of each call has its path and status, never the message, its signed link or the user key.
  * The fake answers the way pushover.net/api documents; the live gateway is checked once the connector exists
  * (docs/facts/w6-pushover.md).
@@ -231,6 +231,45 @@ describe("pushover through a fake connector gateway", () => {
     await expect(client.send({ user: UNKNOWN_KEY, title: "Break Glass", message: "x", priority: 0 })).rejects.toThrow("user identifier is invalid");
     const again = await client.send({ user: UNKNOWN_KEY, title: "Break Glass", message: "x", priority: 0 }).catch((e: unknown) => e);
     expect(again).toBeInstanceOf(PushoverRejectedError);
+  });
+
+  test("validateUsers asks about each key once; an unknown key is an error event and its pages reach the UI only", async () => {
+    const family = familyWith({ child_b: BEN_KEY, child_a: UNKNOWN_KEY });
+    const d = door(family);
+    expect(await d.pager.validateUsers(family)).toEqual([
+      { role: "child_b", valid: true, devices: ["iphone"] },
+      { role: "child_a", valid: false, devices: [] },
+    ]);
+    expect(seen.map((s) => [s.path, s.body])).toEqual([
+      ["/1/users/validate.json", { user: BEN_KEY }],
+      ["/1/users/validate.json", { user: UNKNOWN_KEY }],
+    ]);
+    const errors = d.events.filter((e) => e.kind === "error");
+    expect(errors).toEqual([{ kind: "error", incident_id: "fam-test1", message: "Pushover does not know the user key of child_a: its pages reach the UI only until the key is fixed" }]);
+    // Asked again (a door restart in the same process): the unknown key is not sent to Pushover a second time.
+    expect((await d.pager.validateUsers(family)).map((c) => c.valid)).toEqual([true, false]);
+    expect(seen.filter((s) => s.body?.user === UNKNOWN_KEY)).toHaveLength(1);
+    // Ada's real page: no Pushover message with the unknown key, the UI copy instead, and the door re-rings it.
+    const ada = d.open("1207", "child_a");
+    expect(await d.pager.send(ada)).toMatchObject({ backend: "webphones", receipt: null });
+    await d.run(60);
+    expect(messagesTo(UNKNOWN_KEY)).toEqual([]);
+    expect(d.events.filter((e) => e.kind === "sent" && e.view.page_id === ada.page_id).map((e) => e.kind === "sent" && [e.attempt, e.view.backend])).toEqual([
+      [1, "webphones"],
+      [2, "webphones"],
+    ]);
+  });
+
+  test("validateUsers: no answer is reported and the key stays in use; the webphones pager asks nothing", async () => {
+    const family = familyWith({ child_b: BEN_KEY });
+    const d = door(family);
+    answers.set("/1/users/validate.json", [{ status: 502 }]);
+    expect(await d.pager.validateUsers(family)).toEqual([{ role: "child_b", valid: null, devices: [] }]);
+    expect(d.events.map((e) => e.kind === "error" && e.message.startsWith("could not check the Pushover user key of child_b"))).toEqual([true]);
+    expect(await d.pager.send(d.open("1207"))).toMatchObject({ backend: "pushover", receipt: "rc2" });
+    const webphones = createPager("webphones", { emit: () => undefined, family: () => family, modeOf: () => "real", escalationPage: () => d.open("1207") });
+    expect(await webphones.validateUsers(family)).toEqual([]);
+    expect(seen.filter((s) => s.path === "/1/users/validate.json")).toHaveLength(1);
   });
 
   test("a gateway that does not answer in time counts as no answer (status 0) and is not retried", async () => {

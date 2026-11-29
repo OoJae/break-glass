@@ -5,7 +5,7 @@
  *   POST /1/messages.json                 one message; priority 2 answers with a receipt
  *   GET  /1/receipts/<receipt>.json       acknowledged / expired, polled every 10 s
  *   POST /1/receipts/<receipt>/cancel.json stop Pushover re-ringing after an ack through our own link
- *   POST /1/users/validate.json           enrolment: is this user key real, on which devices
+ *   POST /1/users/validate.json           enrolment (DoorPager.validateUsers): is this user key real, on which devices
  * Every call goes out once (retries: 0). A request that got a 4xx is remembered and never sent again unchanged:
  * Pushover blocks the gateway's shared IP after repeated failures. The pager's own 60 s cadence is the only retry.
  */
