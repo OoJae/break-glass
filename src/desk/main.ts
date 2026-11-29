@@ -4,6 +4,8 @@
  *   bun run src/desk/main.ts once  --root <dir> [--jev fixtures|live] [--fixtures <dir>] [--record] [--city pinecone|off]
  *   bun run src/desk/main.ts serve [--root <dir>] [same options]          (root: BG_DESK_ROOT or /home/sprite/bg-desk)
  *   bun run src/desk/main.ts audit [--root <dir>] [--canaries <file>]     (live Pinecone; writes <root>/reports/audit.json)
+ *   bun run src/desk/main.ts prep  [--root <dir>] [--namespace demo] [--place <id>] [--kinds a,b] [--page <url>]…
+ *                                  [--budget 0.05]   (live Apify + Pinecone, local Ollama for --page; reports/prep.json)
  *
  * Defaults: Jev and Link from backendsFromEnv() (Setup B: fixtures, off); Jev fixtures from BG_JEV_FIXTURES or
  * <root>/fixtures/jev; city memory and lessons from Pinecone unless --city off or BG_CITY=off; the ledger in
@@ -21,10 +23,14 @@ import { ledger } from "../core/ledger.ts";
 import { JEV_BACKENDS, PATHS, backendsFromEnv, type JevBackend } from "../shared/contracts.ts";
 import { AUDIT_REPORT, dropCanariesFile, pineconeAudit, readCanaries, runAudit } from "./audit.ts";
 import { pineconeCity } from "./city.ts";
-import { deskConfigs } from "./config.ts";
+import { deskConfigs, loadDeskConfig } from "./config.ts";
 import { createJev } from "./jev-backend.ts";
 import { pineconeLessons } from "./lessons.ts";
+import { PLACE_KINDS, type PlaceKind } from "./places.ts";
+import { PREP_BUDGET_USD, runPrep } from "./prep.ts";
 import { openDesk, runDeskOnce, type DeskOptions } from "./runner.ts";
+import { apifyRuns, apifyStore } from "./sommelier.ts";
+import { ollamaReader } from "./webreader.ts";
 
 export { rrf } from "./city.ts";
 export { decideStep, type DialInput } from "./dial.ts";
@@ -35,19 +41,32 @@ const SERVE_POLL_MS = 500;
 const SERVE_ERROR_BACKOFF_MS = 2_000;
 const SERVE_STOP_GRACE_MS = 5_000;
 /** Commands of the full desk (BUILD_SPEC §5 W3) that this version does not have yet. */
-const NOT_BUILT = ["tabletop", "prep", "probe", "metrics"];
-const USAGE = "usage: desk once --root <dir> | desk serve [--root <dir>] | desk audit [--canaries <file>]\n";
+const NOT_BUILT = ["tabletop", "probe", "metrics"];
+const USAGE = "usage: desk once --root <dir> | serve [--root <dir>] | audit [--canaries <file>] | prep [--namespace <ns>] [--page <url>]\n";
+const PREP_KINDS: readonly PlaceKind[] = ["pharmacy", "parking", "hotel", "urgent_care"];
 
-type Values = { root?: string; jev?: string; fixtures?: string; record?: boolean; city?: string; canaries?: string };
+type Values = { root?: string; jev?: string; fixtures?: string; record?: boolean; city?: string; canaries?: string; namespace?: string; place?: string; kinds?: string; page?: string[]; budget?: string };
 
 async function main(argv: readonly string[]): Promise<number> {
   const { values, positionals } = parseArgs({
     args: [...argv],
     allowPositionals: true,
-    options: { root: { type: "string" }, jev: { type: "string" }, fixtures: { type: "string" }, record: { type: "boolean" }, city: { type: "string" }, canaries: { type: "string" } },
+    options: {
+      root: { type: "string" },
+      jev: { type: "string" },
+      fixtures: { type: "string" },
+      record: { type: "boolean" },
+      city: { type: "string" },
+      canaries: { type: "string" },
+      namespace: { type: "string" },
+      place: { type: "string" },
+      kinds: { type: "string" },
+      page: { type: "string", multiple: true },
+      budget: { type: "string" },
+    },
   });
   const cmd = positionals[0] ?? "";
-  if (!["once", "serve", "audit"].includes(cmd)) {
+  if (!["once", "serve", "audit", "prep"].includes(cmd)) {
     process.stderr.write(NOT_BUILT.includes(cmd) ? `desk: "${cmd}" is not built in this desk version\n` : USAGE);
     return 2;
   }
@@ -58,6 +77,7 @@ async function main(argv: readonly string[]): Promise<number> {
   const root = values.root ?? process.env.BG_DESK_ROOT ?? PATHS.desk.root;
   process.env.AGENT_HOME ??= join(root, "agent");
   if (cmd === "audit") return audit(root, values);
+  if (cmd === "prep") return prep(root, values);
   const opts = deskOptions(root, values);
   if (cmd === "once") {
     const r = await runDeskOnce(opts);
@@ -117,6 +137,35 @@ async function audit(root: string, v: Values): Promise<number> {
   ledger().record({ kind: "memory", actor: "desk-audit", provider: "pinecone", endpoint: "privacy audit", ms: report.ms, summary: `privacy audit: ${report.canaries} canaries, max ${report.max_similarity} vs positive_min ${report.positive_min}, ${report.exact_hits} exact → ${report.pass ? "pass" : "FAIL"}`, data: { ...report, exact: report.exact.length } });
   process.stdout.write(`${JSON.stringify(report)}\n`);
   return report.pass ? 0 : 1;
+}
+
+/** The geo-scoped prep for one place of one namespace (default: the demo family's hospital). Prints the report. */
+async function prep(root: string, v: Values): Promise<number> {
+  const namespace = v.namespace ?? "demo";
+  const { config, issues } = loadDeskConfig(root, namespace);
+  if (!config) throw new RangeError(`prep: no desk config for ${namespace} in ${root}: ${issues[0] ?? "missing"}`);
+  const place = config.places.find((p) => (v.place ? p.id === v.place : p.kind === "hosp"));
+  if (!place) throw new RangeError(`prep: no place ${v.place ?? "of kind hosp"} in the ${namespace} config`);
+  const kinds = (v.kinds?.split(",") ?? PREP_KINDS) as PlaceKind[];
+  for (const k of kinds) if (!Object.hasOwn(PLACE_KINDS, k)) throw new RangeError(`prep: unknown kind ${k} (${Object.keys(PLACE_KINDS).join(", ")})`);
+  const env = backendsFromEnv(process.env);
+  const report = await runPrep({
+    place,
+    namespace,
+    placeName: place.name.replace(/ ER$/, " Hospital"),
+    kinds,
+    pageUrls: v.page ?? [],
+    budgetUsd: v.budget ? Number(v.budget) : PREP_BUDGET_USD,
+    store: apifyStore("desk-prep"),
+    runs: apifyRuns("desk-prep"),
+    reader: v.page?.length ? ollamaReader("desk-prep") : null,
+    jev: env.jev === "live" ? createJev("live") : null,
+  });
+  const dir = join(root, "reports");
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, "prep.json"), `${JSON.stringify(report, null, 2)}\n`);
+  process.stdout.write(`${JSON.stringify(report)}\n`);
+  return 0;
 }
 
 if (import.meta.main) {

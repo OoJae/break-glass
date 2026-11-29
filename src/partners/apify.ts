@@ -474,3 +474,107 @@ function isRouteRefused(err: unknown): boolean {
 function isNotConnected(err: unknown): boolean {
   return err instanceof GatewayError && err.status === 0 && /is not available to this Sprite/.test(err.message);
 }
+
+// ---------------------------------------------------------------------------------------------
+// Keyless Store reads for the sommelier (docs/facts/spike-city.md §2): pricing, input schema, minimum cap
+// ---------------------------------------------------------------------------------------------
+
+/** One event of a pay-per-event Actor's price list, at the tier we pay. */
+export interface EventPrice {
+  name: string;
+  usd: number;
+  primary: boolean;
+}
+/** A Store listing with what the sommelier scores on. Third-party text (title, description) is only regex-matched. */
+export interface StoreCandidate {
+  fullName: string;
+  title: string;
+  description: string;
+  isVerified: boolean;
+  /** Store notice ("NONE" when clean). */
+  notice: string;
+  users30d: number;
+  rating: number | null;
+  reviews: number;
+  pricingModel: string;
+  /** Pay-per-event prices at `tier`; empty for other models. */
+  events: EventPrice[];
+  /** Property names of the Actor's input schema (the Store embeds names and types only). */
+  inputProps: string[];
+}
+/** The keyless /v2/acts/{id} read: the minimum cap a run may set, and the default memory. */
+export interface ActorDetails {
+  minimalMaxTotalChargeUsd: number | null;
+  defaultMemoryMbytes: number | null;
+  isDeprecated: boolean;
+}
+
+interface RawPricing {
+  pricingModel?: string;
+  startedAt?: string;
+  minimalMaxTotalChargeUsd?: number;
+  pricingPerEvent?: { actorChargeEvents?: Record<string, { eventPriceUsd?: number; isPrimaryEvent?: boolean; eventTieredPricingUsd?: Record<string, { tieredEventPriceUsd?: number }> }> };
+}
+interface RawCandidate extends RawStoreItem {
+  notice?: string;
+  stats?: RawStoreItem["stats"] & { actorReviewCount?: number };
+  currentPricingInfo?: RawPricing;
+  inputSchema?: { properties?: Record<string, unknown> };
+}
+
+/**
+ * Store search with pricing and input schema, keyless. `includeInputSchema` caps `limit` at 10 (Apify answers 400
+ * otherwise, MEASURED). Search by text, or list one developer's Actors with `username`.
+ */
+export async function storeCandidates(params: { search?: string; username?: string }, opts: { tier?: string; actor?: string } = {}): Promise<StoreCandidate[]> {
+  const shown = params.search ? `"${params.search.slice(0, 60)}"` : `username=${params.username}`;
+  const r = await callUrl<{ data?: { items?: RawCandidate[] } }>(PROVIDER, PUBLIC_STORE_URL, {
+    query: { ...params, limit: 10, includeInputSchema: true },
+    actor: opts.actor ?? DEFAULT_ACTOR,
+    label: `store candidates (public, no token) ${shown}`,
+    summarize: (p) => `Apify Store: ${((p as { data?: { items?: unknown[] } }).data?.items ?? []).length} Actor(s) for ${shown}`,
+  });
+  const tier = opts.tier ?? "FREE";
+  return (r.data.data?.items ?? []).map((raw) => {
+    const p = raw.currentPricingInfo;
+    const events = Object.entries(p?.pricingPerEvent?.actorChargeEvents ?? {}).map(([name, e]) => ({
+      name,
+      usd: e.eventTieredPricingUsd?.[tier]?.tieredEventPriceUsd ?? e.eventPriceUsd ?? 0,
+      primary: e.isPrimaryEvent === true,
+    }));
+    return {
+      fullName: `${raw.username ?? ""}/${raw.name ?? ""}`,
+      title: String(raw.title ?? raw.name ?? ""),
+      description: String(raw.description ?? ""),
+      isVerified: raw.isVerified === true,
+      notice: String(raw.notice ?? "NONE"),
+      users30d: Number(raw.stats?.totalUsers30Days ?? 0),
+      rating: typeof raw.stats?.actorReviewRating === "number" ? raw.stats.actorReviewRating : null,
+      reviews: Number(raw.stats?.actorReviewCount ?? 0),
+      pricingModel: String(p?.pricingModel ?? "UNKNOWN"),
+      events,
+      inputProps: Object.keys(raw.inputSchema?.properties ?? {}),
+    };
+  });
+}
+
+/** Keyless GET https://api.apify.com/v2/acts/<user>~<name>: the current pricing's minimum cap. null if unreadable. */
+export async function actorDetails(fullName: string, opts: { actor?: string; now?: () => Date } = {}): Promise<ActorDetails | null> {
+  try {
+    const r = await callUrl<{ data?: { defaultRunOptions?: { memoryMbytes?: number }; pricingInfos?: RawPricing[]; isDeprecated?: boolean } }>(PROVIDER, `https://api.apify.com/v2/acts/${actorPathId(fullName)}`, {
+      actor: opts.actor ?? DEFAULT_ACTOR,
+      label: `actor details (public, no token) ${fullName}`,
+      summarize: () => `Apify Actor details for ${fullName}`,
+    });
+    const d = r.data.data;
+    const now = (opts.now ?? (() => new Date()))().getTime();
+    const current = (d?.pricingInfos ?? []).filter((p) => !p.startedAt || Date.parse(p.startedAt) <= now).pop();
+    return {
+      minimalMaxTotalChargeUsd: typeof current?.minimalMaxTotalChargeUsd === "number" ? current.minimalMaxTotalChargeUsd : null,
+      defaultMemoryMbytes: d?.defaultRunOptions?.memoryMbytes ?? null,
+      isDeprecated: d?.isDeprecated === true,
+    };
+  } catch {
+    return null;
+  }
+}

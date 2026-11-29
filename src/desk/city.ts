@@ -14,13 +14,13 @@ import { ledger } from "../core/ledger.ts";
 import { rerank as pineconeRerank, search as pineconeSearch, type MetadataFilter, type MetadataValue, type SearchQuery, type SearchResult } from "../partners/pinecone.ts";
 import { PATTERNS, TEXT_PATTERNS, displayText, type LogisticsAnswer, type NeedKind, type Place } from "../shared/contracts.ts";
 import { hoursFromStruct, hoursToday, openAt, type Hours } from "./hours.ts";
+import { MAX_DISTANCE_M, haversineM } from "./places.ts";
 
 export const CITY_INDEX = { dense: "bg-city-dense", sparse: "bg-city-sparse" } as const;
 export const RRF_K = 60;
 export const TOP_K = 10;
 export const RERANK_MODEL = "bge-reranker-v2-m3";
-/** A record further than this from the family's place is not an answer (the spike's run returned one 2.2 km away). */
-export const MAX_DISTANCE_M = 2_000;
+export { MAX_DISTANCE_M };
 
 /**
  * Needs city memory can answer, with the record kind and the search text. Places come from a Maps Actor; page facts
@@ -180,12 +180,6 @@ function pick(cs: readonly Candidate[]): Candidate | null {
 function distanceKmOf(f: Readonly<Record<string, MetadataValue>>, place: Place): number | null {
   if (typeof f.lat === "number" && typeof f.lng === "number" && place.lat !== null && place.lon !== null) return Math.round(haversineM(place.lat, place.lon, f.lat, f.lng) / 10) / 100;
   return typeof f.distance_m === "number" && f.distance_m >= 0 ? Math.round(f.distance_m / 10) / 100 : null;
-}
-
-function haversineM(aLat: number, aLng: number, bLat: number, bLng: number): number {
-  const rad = (d: number) => (d * Math.PI) / 180;
-  const s = Math.sin(rad(bLat - aLat) / 2) ** 2 + Math.cos(rad(aLat)) * Math.cos(rad(bLat)) * Math.sin(rad(bLng - aLng) / 2) ** 2;
-  return 2 * 6_371_000 * Math.asin(Math.sqrt(s));
 }
 
 function actorOf(f: Readonly<Record<string, MetadataValue>>): string | null {
