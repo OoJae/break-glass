@@ -511,6 +511,14 @@ describe("SSE", () => {
     expect(rec.events.map((s) => s.backfilled ?? false)).toEqual([true, false]);
     expect(reRingOf(rec.events, ID)?.how).toContain("delivered again, still unacked");
   });
+  test("a reload's copy of an unacked page is its latest state, not a second delivery", () => {
+    const rec = new Recorder();
+    const pv = pageView("spouse", "incident_open", iso(1000), 3);
+    rec.add({ type: "page", t: 1000, page: pv }, 1000);
+    rec.backfill([{ ev: { type: "page", t: 9000, page: { ...pv, text: "DRILL · stored copy" } }, rx: 1000 }], 9000);
+    expect(rec.events).toHaveLength(2);
+    expect(reRingOf(rec.events, ID)).toBeNull();
+  });
 });
 
 // ---- pure beat rules -----------------------------------------------------------------------------

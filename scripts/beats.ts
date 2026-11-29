@@ -473,7 +473,8 @@ export function erSheetSeenOf(events: readonly Seen[], id: string): number | nul
  * The first escalation or re-ring. Any of: a page_escalated event; an escalation page; a page marked escalated; an
  * escalated phone; an ack-tracked page delivered again while still unacked (the door's pager re-sends the same page,
  * same page_id and sent_at, with acked_at null; an ack update carries acked_at); or a new ack-tracked page to the
- * same role with a later sent_at.
+ * same role with a later sent_at. A second delivery counts only when the stream carried it: a reload's copy of a page
+ * is its latest state, not another delivery.
  */
 export function reRingOf(events: readonly Seen[], id: string): { rx: number; how: string } | null {
   const found: Array<{ rx: number; how: string }> = [];
@@ -489,7 +490,7 @@ export function reRingOf(events: readonly Seen[], id: string): { rx: number; how
     if (p.acked_at === null && !p.escalated) {
       const n = (unacked.get(p.page_id) ?? 0) + 1;
       unacked.set(p.page_id, n);
-      if (n === 2) found.push({ rx: s.rx, how: `re-rang ${p.role}: ${p.page_id} (${p.template_id}) delivered again, still unacked` });
+      if (n >= 2 && !s.backfilled) found.push({ rx: s.rx, how: `re-rang ${p.role}: ${p.page_id} (${p.template_id}) delivered again, still unacked` });
     }
     const key = `${p.role}|${p.template_id}`;
     const sent = Date.parse(p.sent_at);
