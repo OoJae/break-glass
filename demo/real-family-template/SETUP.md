@@ -69,8 +69,9 @@ digits or `_`, starting with a letter.
 4. Each person uploads their own files from their own account: `README.md`, `plan.md`, `medical/dad.md`. Box then
    shows who wrote each version.
 5. Never upload `records/` or `Proposals/` yourself. Everything written through the connector is authored by the agent
-   account, and a proposal counts as approved only when a person ticked it. The checked `records/` files are written
-   as the agent account by `seedBox` from a test glass, a step the team runs on the first Box day.
+   account, and a proposal counts as approved only when a person ticked it. The team writes the checked `records/`
+   files as the agent account, from a glass that holds the binder's Box grant, on the first Box day. Until then the ER
+   sheet lists nothing as verified.
 
 ## 3. Before the first drill (5 minutes)
 
