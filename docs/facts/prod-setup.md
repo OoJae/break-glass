@@ -1,0 +1,74 @@
+# Prod setup done with the user's approval (2026-11-29, 06:20–06:30 UTC)
+
+The user approved four actions at 06:15 UTC: the restricted token, the GitHub repo, Bun on the laptop, and connector
+grants. This file records what exists now, so builders don't re-derive it. Nothing here is secret.
+
+## bg-door (exists)
+
+- Created 06:23 UTC with `POST /v1/sprites {"name":"bg-door"}` → 201. URL: `https://bg-door-b642d.sprites.app`.
+  - URL auth is still `sprite` (private).
+  - Make it public only when the door is deployed (`sprite url` / `url_settings.auth: public`).
+- **Network policy:** `DOOR_EGRESS` (`api.sprites.dev` allow, `*` deny), set before the token arrived and read back
+  exactly. Inside bg-door, `getent hosts example.com` returns rc 2, and `GET /v1/gateway/list` returns 200.
+- **Privileges policy:** `{"noNewPrivileges":true}`, applied **before any service existed**. Per spike-fleet #3, never
+  change it again on bg-door. `init --prod` must detect it and skip, not re-POST it.
+- No services and no code on it yet.
+
+## The restricted Sprites token (exists, on bg-door only)
+
+- Path: `/home/sprite/bg-door/secrets/token`, mode 0400, 113 bytes.
+  - It was minted with `POST /v1/tokens` (laptop `sprite api`) and piped straight into the file. It was never printed or logged.
+  - **Never print it, copy it off bg-door, or put it in a repo, a ledger or an env dump.**
+- Policy as the API returned it: `{"name_prefix":"bgx-","max_sprites_total":1000,"expires_at":"2027-02-27T06:24:26Z"}`.
+  - Description: "Break Glass door (bg-door): bgx- Sprites only".
+  - `max_sprites_total` caps **lifetime creations** (other tokens show a `sprites_created_count` counter), so soak tests count against it. 1 is used.
+- Measured from bg-door with this token, 06:26 UTC, each a single call:
+
+  | Call | Result | Time |
+  |---|---|---|
+  | `GET /v1/sprites` | 200, `[]`: it sees only `bgx-` Sprites | 0.19 s |
+  | `GET /v1/sprites/hg-dev` | **403** `{"error":"access denied: sprite name must start with 'bgx-'"}` | 0.19 s |
+  | `GET /v1/sprites/bg-door` | **403**, same body: the door cannot manage itself | 0.19 s |
+  | `POST /v1/sprites {"name":"bgx-glass-d-990001"}` | 201 | **0.30 s** |
+  | `POST .../exec?cmd=true` | 200 | 0.14 s |
+  | `DELETE /v1/sprites/bgx-glass-d-990001` | 204 | 0.31 s |
+  | `GET` after the delete | 404 `{"error":"sprite not found"}` | 0.19 s |
+
+- **Door-side REST calls take 0.14–0.31 s**, against 0.56–0.89 s through `sprite api` from the laptop (BUILD_SPEC §9).
+  Use these for the prod budget in §6.
+- The door cannot deploy, restart or delete itself with this token, because `bg-door` does not start with `bgx-`.
+  Door deploys come from the laptop CLI (`sprite api`). This is a feature: a compromised door cannot touch hg-dev or itself.
+- Not tested, on purpose: creating or deleting a non-`bgx-` name with this token. The permission classifier refuses even
+  a negative test that targets hg-dev. The 403 on reads above shows the prefix rule. W1's guard (`fleetOpAllowed`)
+  enforces the same rule offline.
+
+## GitHub
+
+- `origin` = `https://github.com/OoJae/break-glass` (**private**). `main` was pushed at 06:21 UTC.
+- GitHub Pages on a private repo needs a paid GitHub plan, so the static fallback (`site/`) goes live only when the repo
+  is made public before submission. Actions CI runs on private repos.
+- Commit metadata carries the user's personal email. Ask the user before the repo goes public, in case they want history
+  rewritten to their GitHub noreply address. Never do it unasked.
+
+## Bun on the laptop
+
+- `/opt/homebrew/bin/bun`, version **1.4.5**. hg-dev and fresh Sprites have 1.4.4 at `/.sprite/bin/bun`.
+- Laptop tools (`./break-glass`, the dev door) run on bun directly, so the `npx bun@1.4.4` fallback isn't needed. Pin CI to
+  1.4.4 to match the Sprites.
+
+## Capacity right now
+
+- 2 of the 3 trial slots are used (`hg-dev`, `bg-door`), leaving **one slot for a glass**.
+- There is no card yet; the user adds it this afternoon. Until then, the desk is hg-dev (`BG_DESK=hg-dev`) and at most one glass is live.
+
+## Connector grants (approved; being applied)
+
+| Connector | Policy | Status |
+|---|---|---|
+| anthropic, pinecone, apify, ollama | `{"sprite_labels":["bg-desk"]}`; hg-dev gets the label now, and `bgx-desk` is created with it | applied once the model bench on hg-dev is finished |
+| typesafe (when added) | `{"sprite_labels":["bg-desk"]}` | waits for the connector (afternoon) |
+| box (when added) | `{"name_prefix":"bgx-glass-"}`: only glass Sprites | waits for the connector (afternoon) |
+| pushover (when added) | `{"name_prefix":"bg-door"}`: only the door | waits for the connector (afternoon) |
+
+- `sprite_labels` means the caller must carry **all** listed labels (AccessPolicy in OpenAPI 0.1.70).
+- Labels are set with `sprite create --label` or `sprite config update --label <l> -s <name>`; `--clear-labels` replaces them.

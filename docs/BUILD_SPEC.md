@@ -1047,6 +1047,13 @@ These complement `docs/facts/spike-fleet.md` (20 births, policies with services,
 
 ## 10. Open questions for the user (morning)
 
+**Answers so far (2026-11-29, about 06:30 UTC; details in `docs/facts/prod-setup.md`):**
+- Q1 **done.** The restricted token (`bgx-`, 1000 lifetime creations, expires 2027-02-27) is on bg-door at `/home/sprite/bg-door/secrets/token`, mode 0400. bg-door exists with `DOOR_EGRESS` and `{noNewPrivileges:true}` already applied.
+- Q6 **done.** `origin` = github.com/OoJae/break-glass, private. Pages only after it goes public.
+- Q7 **done.** Bun 1.4.5 is at `/opt/homebrew/bin/bun` on the laptop.
+- **Grants approved.** The cloud connectors become `sprite_labels:["bg-desk"]`, with hg-dev and bgx-desk labeled. Box becomes `name_prefix:"bgx-glass-"` and Pushover `name_prefix:"bg-door"` when they are added.
+- **Pending, user back in the afternoon:** Q2 (card), Q3–Q5 (Box, Pushover and TypeSafe connectors) and Q8 (the binder, the family and the drill times). Until then: one glass slot, the desk on hg-dev, fake Box, webphones, Jev fixtures.
+
 1. **The restricted token.** Approve `POST /v1/tokens {policy:{name_prefix:"bgx-", max_sprites_total:N, expires_at:+90d}}`. It is written straight to bg-door's token file and never shown.
 2. **Capacity.** Delete hg-dev before recording, or add a card? If hg-dev stays with no card, may the desk connectors allow hg-dev (`BG_DESK=hg-dev`)?
 3. **Box.**
