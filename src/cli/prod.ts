@@ -142,7 +142,7 @@ export async function initDesk(d: ProdDeps, o: { card: boolean }): Promise<{ out
   return { outcome: "created", findings: await createDesk(d) };
 }
 
-/** site/config.json (W4's file; init fills its values): the door's URL, the family's Box link and label. */
+/** site/config.json (W4's file; init fills its values): the door's URL, the family's Box link and label. init passes the Demo Family only (initSiteConfig). */
 export function siteConfigFor(doorUrl: string, family: FamilyConfig): SiteConfig {
   return V.siteConfig.parse({ v: 1, door_url: doorUrl, box_binder_url: family.box_shared_url ?? null, family_label: family.label });
 }

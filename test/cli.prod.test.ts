@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { REPO_ROOT } from "../src/cli/io.ts";
@@ -164,7 +164,56 @@ describe("init --prod and bgx-desk", () => {
   });
 });
 
+/** A synthetic real family: the Demo Family under another id and label, with an "anyone with the link" Box URL. */
+function syntheticRealFamily(dir: string): string {
+  const demo = loadFamily(DEMO);
+  const path = join(dir, "family.synthetic-real.json");
+  writeFileSync(path, JSON.stringify({ ...demo, family_id: "fam-synth1", label: "The Synthetic-Surname Family", box_root: "Family Binder", auth: { ...demo.auth, demo_pin: null }, box_shared_url: "https://app.box.com/s/SYNTHETICLINKFORTEST0001" }, null, 2));
+  return path;
+}
+
 describe("init --prod and W4's site", () => {
+  test("with --family <real>, site/config.json gets the Demo Family's label and no Box link (SEC-10)", async () => {
+    const real = syntheticRealFamily(mkdtempSync(join(tmpdir(), "bg-real-")));
+    const { code, io, site } = await initProd(door(), ["--no-deploy", "--family", real]);
+    expect(code).toBe(0);
+    const written = readFileSync(join(site, "config.json"), "utf8");
+    expect(JSON.parse(written)).toEqual({ v: 1, door_url: "https://bg-door-b642d.sprites.app", box_binder_url: null, family_label: loadFamily(DEMO).label });
+    expect(written).not.toContain("Synthetic-Surname");
+    expect(written).not.toContain("SYNTHETICLINK");
+    expect(io.lines.join("\n")).toContain("fam-synth1's label and Box link never go on the public site");
+  });
+
+  test("the default path, in a temp copy of the repo: init --prod --family <real> with no --site keeps the tracked site/config.json on the Demo Family", () => {
+    const copy = realpathSync(mkdtempSync(join(tmpdir(), "bg-repo-copy-")));
+    for (const d of ["src", "site", "demo", "test/fixtures/cli"]) cpSync(join(REPO_ROOT, d), join(copy, d), { recursive: true });
+    const tracked = { v: 1, door_url: "https://bg-door-b642d.sprites.app", box_binder_url: null, family_label: "Demo Family" };
+    writeFileSync(join(copy, "site/config.json"), `${JSON.stringify(tracked, null, 2)}\n`);
+    const real = syntheticRealFamily(copy);
+    // the copy's own main() and fakes, so REPO_ROOT (and the default site directory) is the copy
+    writeFileSync(
+      join(copy, "run-init.ts"),
+      [
+        `import { main } from "./src/cli/main.ts";`,
+        `import { SITE_DIR } from "./src/cli/init.ts";`,
+        `import { TOKEN_STAT_ARGV } from "./src/cli/prod.ts";`,
+        `import { DOOR_EGRESS, PRIVILEGES } from "./src/shared/contracts.ts";`,
+        `import { execOk, fakeFleet, fakeSpriteCli, memIo, sprite } from "./test/fixtures/cli/fakes.ts";`,
+        `const fleet = fakeFleet({ sprites: [{ ...sprite("bg-door"), url: "https://bg-door-b642d.sprites.app" }], policies: { "bg-door": { network: { rules: [...DOOR_EGRESS] }, privileges: { ...PRIVILEGES } } }, exec: (_n, argv) => (argv === TOKEN_STAT_ARGV ? execOk("400 sprite 113\\n") : execOk("")) });`,
+        `const io = memIo({ BG_APPROVED_ADMIN: "1", BG_DEMO_FAMILY: ${JSON.stringify(join(copy, "test/fixtures/cli/family.demo.json"))}, HOME: "/nonexistent-home" }, { fleet, cli: fakeSpriteCli(fleet, { "bg-door": { labels: ["bg-door"] } }) });`,
+        `const code = await main(["init", "--prod", "--family", ${JSON.stringify(real)}, "--no-deploy"], io);`,
+        `console.log(JSON.stringify({ code, siteDir: SITE_DIR, errors: io.errors }));`,
+      ].join("\n"),
+    );
+    const p = Bun.spawnSync([process.execPath, "run", join(copy, "run-init.ts")], { cwd: copy, env: { PATH: process.env.PATH ?? "", HOME: "/nonexistent-home", AGENT_HOME: mkdtempSync(join(tmpdir(), "bg-agent-")) } });
+    const out = JSON.parse(p.stdout.toString().trim().split("\n").at(-1)!) as { code: number; siteDir: string; errors: string[] };
+    expect(out).toEqual({ code: 0, siteDir: join(copy, "site"), errors: [] });
+    const after = JSON.parse(readFileSync(join(copy, "site/config.json"), "utf8"));
+    expect(after.box_binder_url).toBeNull();
+    expect(after.family_label).toBe(loadFamily(DEMO).label);
+    expect(JSON.stringify(after)).not.toContain("Synthetic");
+  });
+
   test("site/config.json goes to --site; the repo's site/config.json is byte-identical before and after", async () => {
     const repoSite = join(SITE_DIR, "config.json");
     const before = existsSync(repoSite) ? readFileSync(repoSite) : null;

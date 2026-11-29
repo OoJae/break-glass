@@ -3,7 +3,7 @@
  * `./break-glass init --prod`: BG_APPROVED_ADMIN=1 only; checks bg-door and skips what it has, then bgx-desk (src/cli/prod.ts).
  */
 import { join, relative } from "node:path";
-import { DOOR_SPRITE, ENV } from "../shared/contracts.ts";
+import { DOOR_SPRITE, ENV, type FamilyConfig, type SiteConfig } from "../shared/contracts.ts";
 import { flagValue, hasFlag, targetMode, type Args } from "./args.ts";
 import { deskProd, deskSettings, printDeploy, prodFamilies } from "./deploy-cmd.ts";
 import { deployDeskFromHome } from "./desk.ts";
@@ -14,6 +14,15 @@ import { lanIp, scanUrl, terminalQr } from "./qr.ts";
 
 /** W4's site, whose config.json init fills (`--site <dir>` writes elsewhere, e.g. a test's temp dir). */
 export const SITE_DIR = join(REPO_ROOT, "site");
+
+/**
+ * site/config.json is tracked and GitHub Pages publishes it to every visitor, so it only ever gets the Demo Family's
+ * label and Box link (none), whatever --family is: a real family's label and Box shared link never go into the repo or
+ * onto the public scan page (§3.9, I-22, I-27).
+ */
+export function initSiteConfig(doorUrl: string, families: { demo: FamilyConfig }): SiteConfig {
+  return siteConfigFor(doorUrl, families.demo);
+}
 
 const findingLine = (where: string, f: Finding) => `  ${f.ok ? "ok  " : "FAIL"} ${where} ${f.what}: ${f.detail}`;
 
@@ -34,10 +43,11 @@ async function initProd(args: Args, io: CliIo): Promise<number> {
   for (const f of desk.findings) io.out(findingLine("bgx-desk", f));
   const doorUrl = (await deps.fleet.get(DOOR_SPRITE))?.url?.replace(/\/+$/, "");
   if (doorUrl) {
-    const site = siteConfigFor(doorUrl, real ?? demo);
+    const site = initSiteConfig(doorUrl, { demo });
     const siteDir = flagValue(args, "site");
     const written = writeSiteConfig(siteDir ? userPath(io, siteDir) : SITE_DIR, site);
     io.out(written ? `site config: ${written}` : `site config (no site directory, W4): ${JSON.stringify(site)}`);
+    if (real) io.out(`  the site keeps the Demo Family's label and no Box link: ${real.family_id}'s label and Box link never go on the public site`);
   }
   const ok = [...door, ...desk.findings].every((f) => f.ok);
   if (!ok) return 1;
