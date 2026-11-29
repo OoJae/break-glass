@@ -9,6 +9,7 @@
     "../src/door",
     "../test/door.*.test.ts",
     "../test/fleet.*.test.ts",
-    "../test/fixtures/door"
+    "../test/fixtures/door",
+    "../scripts/w1-*.ts"
   ]
 }
