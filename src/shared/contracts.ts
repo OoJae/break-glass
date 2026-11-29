@@ -625,6 +625,8 @@ export const TEXT_PATTERNS = {
   token: "^[A-Za-z0-9_-]{8,600}\\.[A-Za-z0-9_-]{43}$",
   argon2: "^\\$argon2id\\$[A-Za-z0-9$=,+/.-]{20,200}$",
   pushoverUser: "^[A-Za-z0-9]{30}$",
+  /** Pushover device names (pushover.net/api: 1-25 of A-Z a-z 0-9 _ -), one or up to 4 joined by commas, as `device` takes them. */
+  pushoverDevice: "^[A-Za-z0-9_-]{1,25}(,[A-Za-z0-9_-]{1,25}){0,3}$",
   boxUserId: "^[A-Za-z0-9_-]{1,40}$",
   /** On-page and joined phones: "ph-" + 4-12 lowercase base36 chars. */
   phoneId: "^ph-[0-9a-z]{4,12}$",
@@ -1323,6 +1325,12 @@ export interface RosterMember {
   /** On-call rank, 1 = first. null = notify only: never paged at the scan (e.g. the aunt). */
   rank: number | null;
   pushover_user: string | null;
+  /**
+   * Optional (v2.2): the Pushover device name(s) that ring for this person, sent as the `device` parameter of
+   * /1/messages.json, so one Pushover account can serve two people on two phones (MEASURED 16:31 UTC: one user key,
+   * devices ada-android and ben-iphone). Absent or null: every device of the pushover_user account rings.
+   */
+  pushover_device?: string | null;
   can: Ability[];
   /** This person's Box user id, so the glass can tell who edited plan.md (RosterBody.edited_by). */
   box_user_id: string | null;
@@ -1375,14 +1383,18 @@ export const FAMILY_SCHEMA: JsonSchema = S.obj({
   box_root: S.enum(BINDER_ROOTS),
   owner: S.role(),
   roster: S.arr(
-    S.obj({
-      role: S.role(),
-      display_name: S.display(40),
-      rank: S.nullable(S.int(1, 9)),
-      pushover_user: S.nullable(S.text("pushoverUser", 30)),
-      can: S.arr(S.enum(ABILITIES), ABILITIES.length, 0, true),
-      box_user_id: S.nullable(S.text("boxUserId", 40)),
-    }),
+    S.obj(
+      {
+        role: S.role(),
+        display_name: S.display(40),
+        rank: S.nullable(S.int(1, 9)),
+        pushover_user: S.nullable(S.text("pushoverUser", 30)),
+        pushover_device: S.nullable(S.text("pushoverDevice", 103)),
+        can: S.arr(S.enum(ABILITIES), ABILITIES.length, 0, true),
+        box_user_id: S.nullable(S.text("boxUserId", 40)),
+      },
+      ["pushover_device"],
+    ),
     16,
     1,
   ),
@@ -1406,6 +1418,7 @@ export function familyIssues(f: FamilyConfig): string[] {
   const ranks = f.roster.flatMap((m) => (m.rank === null ? [] : [m.rank])).sort((a, b) => a - b);
   if (ranks.length === 0) issues.push("roster: nobody is on call (every rank is null)");
   if (!ranks.every((r, i) => r === i + 1)) issues.push(`roster: on-call ranks must be 1..${ranks.length} with no gaps or repeats (got ${ranks.join(",")})`);
+  for (const m of f.roster) if (m.pushover_device && !m.pushover_user) issues.push(`roster: ${m.role} has a pushover_device but no pushover_user`);
   const ids = f.places.map((p) => p.id);
   if (new Set(ids).size !== ids.length) issues.push("places: an id is listed twice");
   for (const s of f.allow_auto) if (STEPS[s].tier !== "T1" && STEPS[s].tier !== "T2") issues.push(`allow_auto: ${s} is ${STEPS[s].tier}; only T1 and T2 steps may run alone`);

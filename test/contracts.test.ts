@@ -1176,6 +1176,24 @@ describe("config files", () => {
     expect(familyIssues({ ...DEMO_FAMILY, auth: { ...DEMO_FAMILY.auth, demo_pin: null } })).toEqual(["the Demo Family needs a demo_pin"]);
   });
 
+  test("pushover_device is optional: one Pushover account can ring one person's phone; old family files still validate", () => {
+    const KEY = "u".padEnd(30, "0"); // synthetic user key
+    const withMember = (patch: Partial<FamilyConfig["roster"][number]>) => ({ ...DEMO_FAMILY, roster: DEMO_FAMILY.roster.map((m) => (m.role === "child_b" ? { ...m, ...patch } : m)) });
+    for (const file of ["demo/family.demo.json", "test/fixtures/cli/family.demo.json"]) {
+      const f = JSON.parse(readFileSync(join(ROOT, file), "utf8")) as FamilyConfig;
+      expect({ file, issues: [...V.family.check(f).issues, ...familyIssues(f)] }).toEqual({ file, issues: [] });
+    }
+    for (const device of ["ben-iphone", "ada_android", "A".repeat(25), "ben-iphone,ben-ipad", "a,b,c,d", null]) {
+      const f = withMember({ pushover_user: KEY, pushover_device: device });
+      expect({ device, issues: [...V.family.check(f).issues, ...familyIssues(f)] }).toEqual({ device, issues: [] });
+    }
+    for (const device of ["", "ben iphone", "A".repeat(26), "ben-iphone,", ",ben-iphone", "a,b,c,d,e", "ben-iphone;all", "ben.iphone"]) {
+      expect({ device, ok: V.family.check(withMember({ pushover_user: KEY, pushover_device: device })).ok }).toEqual({ device, ok: false });
+    }
+    expect(familyIssues(withMember({ pushover_user: null, pushover_device: "ben-iphone" }))).toEqual(["roster: child_b has a pushover_device but no pushover_user"]);
+    expect(JSON.stringify(deskConfigFromFamily(withMember({ pushover_user: KEY, pushover_device: "ben-iphone" })))).not.toContain("ben-iphone");
+  });
+
   test("desk.json is generated from family.json: roles, places and owner match, and no names, keys or auth travel", () => {
     const desk = deskConfigFromFamily(DEMO_FAMILY);
     expect(V.deskConfig.check(desk).issues).toEqual([]);
