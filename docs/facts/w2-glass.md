@@ -23,6 +23,8 @@ Everything here was run, not assumed. Synthetic data only (the W2 fixtures and W
 
 - `bun test test/glass test/box test/ollama test/contracts test/airlock-io`: 195 pass, 0 fail, 9.55 s (Bun 1.4.4).
 - `bunx tsc --noEmit -p tsconfig/w2.json`: clean.
+- Again at 08:11 UTC on the final pass-1 tree (commit 91201c9): 199 pass, 0 fail, 11.65 s; tsc clean; the render `cmp`
+  passed with the same sha256 as above.
 
 ## Design choices that follow from measurements
 
