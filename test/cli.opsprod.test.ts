@@ -10,12 +10,14 @@ import { main } from "../src/cli/main.ts";
 import { oneBirth, summarize, takeSlot, type DoorHttp } from "../src/cli/soak.ts";
 import { pushUsage, startOfDay, usageSnapshot } from "../src/cli/usage.ts";
 import { verifyAccess } from "../src/cli/verify.ts";
+import { readLedger, rowsOf } from "../src/cli/ledger-rows.ts";
 import { ledgerData, PATHS, V, type AccessRow } from "../src/shared/contracts.ts";
 import { execOk, fakeFleet, memIo, sprite } from "./fixtures/cli/fakes.ts";
 
 const NOW = new Date("2026-11-29T10:30:00.000Z");
 const tmp = () => mkdtempSync(join(tmpdir(), "bg-ops-"));
 const refused = `{"error":"sprite name must start with 'bgx-glass-'"}`;
+const rowsOfAccess = (db: string) => rowsOf(readLedger(db), "access").map((r) => r.payload.status);
 
 function ledgerWith(rows: Array<{ kind: "access" | "birth"; payload: unknown }>): string {
   const db = join(tmp(), "ledger.db");
@@ -52,14 +54,18 @@ describe("verify-access", () => {
     expect((await verifyAccess(fakeFleet(), db, "999999")).ok).toBe(false);
   });
 
-  test("Setup A copies bg-door's ledger with its WAL through the fleet, under the door's tree only", async () => {
+  test("Setup A copies bg-door's ledger with its WAL through the fleet, folds the WAL in, and reads it read-only", async () => {
+    // a live door's ledger: WAL mode, with rows still in ledger.db-wal (no checkpoint yet)
+    const live = tmp();
+    const L = new Ledger(join(live, "ledger.db"));
+    L.db.exec("PRAGMA wal_autocheckpoint=0");
+    L.record({ kind: "access", actor: "door", summary: "access", data: ledgerData("public", access("800500", "glass", "bgx-glass-d-800500", "during", 200, "Break Glass Agent").payload as AccessRow) });
     const fleet = fakeFleet({ sprites: [sprite("bg-door")] });
-    fleet.files.set(`bg-door:${PATHS.door.agentHome}/ledger.db`, new TextEncoder().encode("DB"));
-    fleet.files.set(`bg-door:${PATHS.door.agentHome}/ledger.db-wal`, new TextEncoder().encode("WAL"));
+    for (const f of ["ledger.db", "ledger.db-wal", "ledger.db-shm"]) if (existsSync(join(live, f))) fleet.files.set(`bg-door:${PATHS.door.agentHome}/${f}`, new Uint8Array(readFileSync(join(live, f))));
+    L.db.close();
+    expect(fleet.files.has(`bg-door:${PATHS.door.agentHome}/ledger.db-wal`)).toBe(true);
     const copy = await copyDoorLedger(fleet, tmp());
-    expect(readFileSync(copy.path, "utf8")).toBe("DB");
-    expect(readFileSync(`${copy.path}-wal`, "utf8")).toBe("WAL");
-    expect(existsSync(`${copy.path}-shm`)).toBe(false);
+    expect(rowsOfAccess(copy.path)).toEqual([200]);
     copy.cleanup();
     expect(existsSync(copy.path)).toBe(false);
     expect(fleet.calls.every((c) => c.ctx.path!.startsWith(PATHS.door.root))).toBe(true);

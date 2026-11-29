@@ -225,6 +225,22 @@ describe("report --from-desk", () => {
     expect(fleet.calls.map((c) => c.ctx.path)).toEqual([`${PATHS.desk.reports}/metrics.json`, `${PATHS.desk.reports}/probe.json`]);
   });
 
+  test("--prod reads bg-door's ledger through the fleet and bgx-desk's reports, and removes its copy", async () => {
+    const db = join(tmp(), "ledger.db");
+    ledgerFromJson(FIXTURE, db);
+    const fleet = fakeFleet({ sprites: [sprite("bg-door"), sprite("bgx-desk")] });
+    fleet.files.set(`bg-door:${PATHS.door.agentHome}/ledger.db`, new Uint8Array(readFileSync(db)));
+    const metrics = { v: 1, generated_at: "2026-11-29T07:00:00.000Z", git_sha: null, records: [] };
+    fleet.files.set(`bgx-desk:${PATHS.desk.reports}/metrics.json`, new TextEncoder().encode(JSON.stringify(metrics)));
+    const out = tmp();
+    const io = memIo({}, { fleet });
+    expect(await main(["report", "--prod", "--from-desk", "--out", out], io)).toBe(0);
+    expect(io.lines.join("\n")).toContain(`from bgx-desk:${PATHS.desk.reports}: desk-metrics.json`);
+    const report = JSON.parse(readFileSync(join(out, "metrics.json"), "utf8")) as MetricsReport;
+    expect(byKey(report, "m1.births")).toMatchObject({ value: 5, synthetic: true });
+    expect(fleet.calls.filter((c) => c.name === "bg-door").map((c) => c.ctx.path)).toEqual([`${PATHS.door.agentHome}/ledger.db`, `${PATHS.door.agentHome}/ledger.db-wal`, `${PATHS.door.agentHome}/ledger.db-shm`]);
+  });
+
   test("--from-desk with --desk-metrics is a usage error", async () => {
     expect(await main(["report", "--ledger-json", FIXTURE, "--from-desk", "--desk-metrics", "x.json"], memIo())).toBe(2);
   });

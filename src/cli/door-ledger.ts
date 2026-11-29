@@ -1,9 +1,10 @@
 /**
- * The door's ledger.db for the commands that read it (verify-access, soak). Setup B: the laptop door's own file,
+ * The door's ledger.db for the commands that read it (verify-access, soak, report --prod). Setup B: the laptop door's own file,
  * $BG_DOOR_HOME/agent/ledger.db. Setup A: bg-door's, copied through the fleet (fs/read under /home/sprite/bg-door) into a
- * temp directory with its -wal and -shm files, so rows still in the write-ahead log are read too. The caller removes
- * the copy with `cleanup()`.
+ * temp directory with its -wal and -shm files, so rows still in the write-ahead log are read too, then folded into the
+ * copy. The caller removes the copy with `cleanup()`.
  */
+import { Database } from "bun:sqlite";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -23,6 +24,13 @@ export async function copyDoorLedger(fleet: Fleet, dir: string = mkdtempSync(joi
   for (const suffix of ["-wal", "-shm"]) {
     const extra = await fleet.readFile(DOOR_SPRITE, `${remote}${suffix}`);
     if (extra) writeFileSync(join(dir, `ledger.db${suffix}`), extra);
+  }
+  // The copy is ours: fold the WAL in and leave WAL mode, so a read-only open needs no -shm (it fails without one).
+  const db = new Database(join(dir, "ledger.db"));
+  try {
+    db.exec("PRAGMA journal_mode=DELETE");
+  } finally {
+    db.close();
   }
   return { path: join(dir, "ledger.db"), cleanup: () => rmSync(dir, { recursive: true, force: true }) };
 }

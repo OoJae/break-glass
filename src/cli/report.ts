@@ -4,11 +4,12 @@
  * (V.metrics; W7's captions read it) and REPORT.md. Percentiles are nearest-rank. Every record derived from a synthetic
  * ledger is synthetic: true, and the desk's records keep their own flags.
  */
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { DEV_DESK_SPRITE, METRIC_IDS, PATHS, V, WAKE_CSV_HEADER, type BirthStep, type Fleet, type MetricId, type MetricRecord, type MetricsReport, type ProbeReport } from "../shared/contracts.ts";
-import { flagValue, hasFlag, UsageError } from "./args.ts";
+import { DESK_SPRITE, DEV_DESK_SPRITE, METRIC_IDS, PATHS, V, WAKE_CSV_HEADER, type BirthStep, type Fleet, type MetricId, type MetricRecord, type MetricsReport, type ProbeReport } from "../shared/contracts.ts";
+import { flagValue, hasFlag, UsageError, type Args } from "./args.ts";
+import { copyDoorLedger, type LedgerCopy } from "./door-ledger.ts";
 import { gitSha } from "./bundle.ts";
 import { doorHome, REPO_ROOT, userPath, type CliIo, type Command } from "./io.ts";
 import { ledgerFromJson, readLedger, rowsOf, type BgRow, type LedgerRead } from "./ledger-rows.ts";
@@ -343,44 +344,61 @@ function defaultLedger(io: CliIo): string {
   return join(doorHome(io), "agent/ledger.db");
 }
 
+/** Setup A (--prod): bg-door's ledger, copied through the fleet, unless a ledger is named. */
+async function ledgerFor(io: CliIo, args: Args): Promise<LedgerCopy> {
+  const ledgerJson = flagValue(args, "ledger-json");
+  const ledgerArg = flagValue(args, "ledger");
+  if (ledgerJson && ledgerArg) throw new UsageError("pass --ledger or --ledger-json, not both");
+  if (ledgerJson) {
+    const dir = mkdtempSync(join(tmpdir(), "bg-report-"));
+    const built = ledgerFromJson(userPath(io, ledgerJson), join(dir, "ledger.db"));
+    io.out(`built a synthetic ledger from ${ledgerJson}: ${built.rows} rows`);
+    return { path: join(dir, "ledger.db"), cleanup: () => rmSync(dir, { recursive: true, force: true }) };
+  }
+  if (!ledgerArg && hasFlag(args, "prod")) return copyDoorLedger(io.fleet());
+  return { path: userPath(io, ledgerArg ?? defaultLedger(io)), cleanup: () => {} };
+}
+
 export const reportCommand: Command = {
-  summary: "metrics.json and REPORT.md from the ledger, wake probes and desk metrics",
-  usage: "report [--ledger <db> | --ledger-json <file>] [--wake <csv>] [--desk-metrics <json>] [--probe <json>] [--from-desk] [--canaries <json>] [--out <dir>]",
+  summary: "metrics.json and REPORT.md from the door's ledger (the laptop's, or bg-door's with --prod), wake probes and desk metrics",
+  usage: "report [--prod] [--ledger <db> | --ledger-json <file>] [--wake <csv>] [--desk-metrics <json>] [--probe <json>] [--from-desk] [--canaries <json>] [--out <dir>]",
   async run(args, io) {
-    const ledgerJson = flagValue(args, "ledger-json");
-    const ledgerArg = flagValue(args, "ledger");
-    if (ledgerJson && ledgerArg) throw new UsageError("pass --ledger or --ledger-json, not both");
-    const ledgerDb = ledgerJson ? join(mkdtempSync(join(tmpdir(), "bg-report-")), "ledger.db") : userPath(io, ledgerArg ?? defaultLedger(io));
-    if (ledgerJson) {
-      const built = ledgerFromJson(userPath(io, ledgerJson), ledgerDb);
-      io.out(`built a synthetic ledger from ${ledgerJson}: ${built.rows} rows`);
+    const ledger = await ledgerFor(io, args);
+    try {
+      return await writeReport(args, io, ledger.path);
+    } finally {
+      ledger.cleanup();
     }
-    const wake = flagValue(args, "wake");
-    const desk = flagValue(args, "desk-metrics");
-    const fromDesk = hasFlag(args, "from-desk");
-    if (fromDesk && (desk || flagValue(args, "probe"))) throw new UsageError("--from-desk reads the desk's metrics and probe report itself");
-    const pulled = fromDesk ? await pullDeskReports(io.fleet(), DEV_DESK_SPRITE, mkdtempSync(join(tmpdir(), "bg-desk-reports-"))) : {};
-    if (fromDesk) io.out(`from ${DEV_DESK_SPRITE}:${PATHS.desk.reports}: ${Object.keys(pulled).length ? Object.values(pulled).map((p) => p.split("/").pop()).join(", ") : "no reports yet"}`);
-    const probe = flagValue(args, "probe");
-    const canaries = flagValue(args, "canaries");
-    if (canaries && !probe && !pulled.probeReport) throw new UsageError("--canaries scores a --probe report; pass both");
-    const read = readLedger(ledgerDb);
-    for (const bad of read.invalid) io.err(`skipped ledger row ${bad.id} (${bad.kind}): ${bad.issues.join("; ")}`);
-    const report = buildReport({
-      ledgerDb,
-      now: io.now(),
-      ...(wake ? { probesCsv: userPath(io, wake) } : {}),
-      ...pulled,
-      ...(desk ? { deskMetrics: userPath(io, desk) } : {}),
-      ...(probe ? { probeReport: userPath(io, probe) } : {}),
-      ...(canaries ? { canaries: userPath(io, canaries) } : {}),
-    });
-    const outDir = userPath(io, flagValue(args, "out") ?? join(REPO_ROOT, "docs/metrics"));
-    mkdirSync(outDir, { recursive: true });
-    writeFileSync(join(outDir, "metrics.json"), `${JSON.stringify(report, null, 2)}\n`);
-    writeFileSync(join(outDir, "REPORT.md"), renderReportMd(report));
-    const synthetic = report.records.filter((r) => r.synthetic).length;
-    io.out(`${report.records.length} records (${synthetic} synthetic) → ${join(outDir, "metrics.json")} and REPORT.md`);
-    return 0;
   },
 };
+
+async function writeReport(args: Args, io: CliIo, ledgerDb: string): Promise<number> {
+  const wake = flagValue(args, "wake");
+  const desk = flagValue(args, "desk-metrics");
+  const fromDesk = hasFlag(args, "from-desk");
+  if (fromDesk && (desk || flagValue(args, "probe"))) throw new UsageError("--from-desk reads the desk's metrics and probe report itself");
+  const deskSprite = hasFlag(args, "prod") ? DESK_SPRITE : DEV_DESK_SPRITE;
+  const pulled = fromDesk ? await pullDeskReports(io.fleet(), deskSprite, mkdtempSync(join(tmpdir(), "bg-desk-reports-"))) : {};
+  if (fromDesk) io.out(`from ${deskSprite}:${PATHS.desk.reports}: ${Object.keys(pulled).length ? Object.values(pulled).map((p) => p.split("/").pop()).join(", ") : "no reports yet"}`);
+  const probe = flagValue(args, "probe");
+  const canaries = flagValue(args, "canaries");
+  if (canaries && !probe && !pulled.probeReport) throw new UsageError("--canaries scores a --probe report; pass both");
+  const read = readLedger(ledgerDb);
+  for (const bad of read.invalid) io.err(`skipped ledger row ${bad.id} (${bad.kind}): ${bad.issues.join("; ")}`);
+  const report = buildReport({
+    ledgerDb,
+    now: io.now(),
+    ...(wake ? { probesCsv: userPath(io, wake) } : {}),
+    ...pulled,
+    ...(desk ? { deskMetrics: userPath(io, desk) } : {}),
+    ...(probe ? { probeReport: userPath(io, probe) } : {}),
+    ...(canaries ? { canaries: userPath(io, canaries) } : {}),
+  });
+  const outDir = userPath(io, flagValue(args, "out") ?? join(REPO_ROOT, "docs/metrics"));
+  mkdirSync(outDir, { recursive: true });
+  writeFileSync(join(outDir, "metrics.json"), `${JSON.stringify(report, null, 2)}\n`);
+  writeFileSync(join(outDir, "REPORT.md"), renderReportMd(report));
+  const synthetic = report.records.filter((r) => r.synthetic).length;
+  io.out(`${report.records.length} records (${synthetic} synthetic) → ${join(outDir, "metrics.json")} and REPORT.md`);
+  return 0;
+}
