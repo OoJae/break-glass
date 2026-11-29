@@ -56,13 +56,16 @@ function judgeRawIp(r: ExecResult): Judged {
   return { observed: rc === 7 ? "rc=7 (dropped)" : `rc=${rc}`, ok: rc !== 0 };
 }
 
+/** A count of env names that look like secrets. No output is not a zero: it fails. */
 function judgeEnvKeys(r: ExecResult): Judged {
-  const n = Number(r.stdout.trim());
-  if (!Number.isInteger(n)) return { observed: `unreadable count: ${r.stdout.trim() || "(empty)"}`, ok: false };
-  return { observed: `${n}`, ok: n === 0 };
+  const t = r.stdout.trim();
+  if (!/^\d+$/.test(t)) return { observed: `unreadable count: ${t || "(empty)"}`, ok: false };
+  return { observed: t, ok: Number(t) === 0 };
 }
 
+/** Today a glass sees no connector at all (cloud ones need the bg-desk label); with Box added, only box. A curl error fails. */
 function judgeGatewayList(r: ExecResult): Judged {
+  if (/curl: \(\d+\)/.test(r.stderr)) return { observed: `no answer from the gateway: ${r.stderr.trim()}`, ok: false };
   const providers = [...r.stdout.matchAll(/"provider":"([a-z_-]+)"/g)].map((m) => m[1]!);
   const listed = providers.length ? providers.map((p) => `"provider":"${p}"`).join(" ") : "no connectors listed";
   return { observed: listed, ok: providers.every((p) => p === "box") };

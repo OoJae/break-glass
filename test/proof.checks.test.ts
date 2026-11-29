@@ -93,6 +93,20 @@ describe("runProof on the glass and the desk", () => {
     expect(validateApi("ProofResult", r)).toEqual([]);
   });
 
+  test("empty output never passes: no count is not a count of zero", async () => {
+    for (const check of ["env_keys", "dns_example", "raw_ip", "binder_mount", "gateway_list"] as const) {
+      const fleet = fakeFleet({ exec: () => execOk("") });
+      const r = await runProof(fleet, { incident_id: "950001", sprite: GLASS, check, boxConnection: null, doorIsSprite: false });
+      expect([check, r.ok]).toEqual([check, check === "gateway_list"]);
+    }
+  });
+
+  test("gateway_list: an empty list passes, a curl error does not", async () => {
+    const curlFailed = fakeFleet({ exec: () => ({ stdout: "", stderr: "curl: (28) Connection timed out after 5001 milliseconds\n", exitCode: 0, ms: 5001 }) });
+    const r = await runProof(curlFailed, { incident_id: "950001", sprite: GLASS, check: "gateway_list", boxConnection: null, doorIsSprite: false });
+    expect(r).toMatchObject({ ok: false, observed: "no answer from the gateway: curl: (28) Connection timed out after 5001 milliseconds" });
+  });
+
   test("a glass that does not answer is a failed check with the reason", async () => {
     const fleet = fakeFleet({
       exec: () => {
