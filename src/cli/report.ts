@@ -36,7 +36,7 @@ interface Base {
 const latest = (rows: ReadonlyArray<{ ts: string }>, fallback: string) => rows.reduce((m, r) => (r.ts > m ? r.ts : m), rows[0]?.ts ?? fallback);
 
 /** A single value. `n` defaults to the value itself for counts; give it for ratios, bytes and money. */
-function count(base: Base, id: MetricId, key: string, label: string, value: number, source: string, o: { note?: string | null; unit?: Unit; n?: number } = {}): MetricRecord {
+function count(base: Base, id: MetricId, key: string, label: string, value: number | null, source: string, o: { note?: string | null; unit?: Unit; n?: number } = {}): MetricRecord {
   const unit = o.unit ?? "count";
   return { id, key, label, value, unit, n: o.n ?? (unit === "count" ? value : null), p50: null, p95: null, source, ...base, note: o.note ?? null };
 }
@@ -57,7 +57,21 @@ function groupBy<T>(items: readonly T[], keyOf: (t: T) => string): Map<string, T
   return m;
 }
 
-const STEP_RECORDS: readonly BirthStep[] = ["create", "egress_set", "egress_readback", "privileges", "push", "service"];
+/** Steps timed on their own. No "privileges": since v2.1 no glass gets that policy (I-25), so no birth records it. */
+const STEP_RECORDS: readonly BirthStep[] = ["create", "egress_set", "egress_readback", "push", "service"];
+
+/**
+ * Failed birth attempts, one per (incident, attempt), each with the error of its first failing step. The "failed" row
+ * that closes an attempt repeats that error, so it counts only when no step before it failed.
+ */
+function failedAttempts(births: ReadonlyArray<BgRow<"birth">>): string[] {
+  const byAttempt = groupBy(births, (r) => `${r.payload.incident_id}/${r.payload.attempt}`);
+  return [...byAttempt.values()].flatMap((rows) => {
+    const failing = rows.filter((r) => !r.payload.ok);
+    const first = failing.find((r) => r.payload.step !== "failed") ?? failing[0];
+    return first ? [first.payload.error ?? "other"] : [];
+  });
+}
 
 function m1Births(read: LedgerRead, synthetic: boolean, now: string): MetricRecord[] {
   const births = rowsOf(read, "birth");
@@ -69,7 +83,7 @@ function m1Births(read: LedgerRead, synthetic: boolean, now: string): MetricReco
   const stepOk = (rows: Array<BgRow<"birth">>, step: BirthStep) => rows.find((r) => r.payload.step === step && r.payload.ok);
   const reached = (step: BirthStep) => started.flatMap((rows) => (stepOk(rows, step) ? [stepOk(rows, step)!.payload.t_ms / 1000] : []));
   const erSheet = reached("er_sheet");
-  const failures = births.filter((r) => !r.payload.ok);
+  const failures = failedAttempts(births);
   const out: MetricRecord[] = [
     count(base, "M1", "m1.births", "Glass births started", started.length, `${src} (step create)`),
     count(base, "M1", "m1.birth_success_rate", "Births that reached the ER sheet", started.length ? round(erSheet.length / started.length, 3) : 0, `${src} (step er_sheet, ok)`, { unit: "ratio", n: started.length }),
@@ -87,7 +101,7 @@ function m1Births(read: LedgerRead, synthetic: boolean, now: string): MetricReco
   });
   out.push(dist(base, "M1", "m1.delete_to_404_ms", "Resolve: DELETE → GET 404", "ms", deleteToGone, `${src} (steps delete + confirm_404, ms)`));
   out.push(count(base, "M1", "m1.confirmed_404", "Births whose deletion was confirmed by a 404", started.filter((rows) => stepOk(rows, "confirm_404")).length, `${src} (step confirm_404, ok)`));
-  out.push(count(base, "M1", "m1.failed_steps", "Birth steps that failed", failures.length, `${src} (ok false)`, { note: failures.length ? `by error: ${histogram(failures.map((r) => r.payload.error ?? "other"))}` : null }));
+  out.push(count(base, "M1", "m1.failed_births", "Birth attempts that failed", failures.length, `${src} (first failing step per attempt)`, { note: failures.length ? `by error: ${histogram(failures)}` : null }));
   return out;
 }
 
@@ -108,19 +122,61 @@ function m1Other(read: LedgerRead, synthetic: boolean, now: string): MetricRecor
   return out;
 }
 
-/** I-1: per incident, the gateway refuses before, opens for the glass during, and refuses after. */
-function m2Access(read: LedgerRead, synthetic: boolean, now: string): MetricRecord[] {
-  const rows = rowsOf(read, "access").filter((r) => r.payload.incident_id !== null);
-  if (rows.length === 0) return [];
+/** The laptop door's own probe row (Setup B): it makes no call, so it says nothing about access (§2.3). */
+const isLaptopDoorRow = (r: BgRow<"access">) => r.payload.caller === "door" && r.payload.sprite === null && r.payload.status === 0;
+
+/**
+ * I-1, per incident: before and after, every probe is refused (4xx); during, the glass reads 200 and every other caller
+ * is still refused. A desk or door that reads 200 at any phase breaks the window. The laptop door's status-0 rows are
+ * left out (they make no call); before and after must each keep at least one judged row.
+ */
+export function accessWindowOk(rows: ReadonlyArray<BgRow<"access">>): boolean {
+  const judged = rows.filter((r) => !isLaptopDoorRow(r));
   const refused = (s: number) => s >= 400 && s < 500;
-  const byIncident = [...groupBy(rows, (r) => r.payload.incident_id!).values()];
-  const windows = byIncident.filter((rs) => {
-    const phase = (p: string) => rs.filter((r) => r.payload.phase === p);
-    const during = phase("during").filter((r) => r.payload.caller === "glass");
-    return phase("before").length > 0 && phase("before").every((r) => refused(r.payload.status)) && during.some((r) => r.payload.status === 200) && phase("after").length > 0 && phase("after").every((r) => refused(r.payload.status));
-  });
-  const note = `statuses: ${histogram(rows.map((r) => `${r.payload.phase} ${r.payload.caller} ${r.payload.status}`))}`;
-  return [count({ synthetic, measured_at: latest(rows, now) }, "M2", "m2.access_windows", "Incidents whose probes read refused → 200 → refused", windows.length, "ledger: access rows", { note, n: byIncident.length })];
+  const glassDuring = (r: BgRow<"access">) => r.payload.caller === "glass" && r.payload.phase === "during";
+  const has = (phase: string) => judged.some((r) => r.payload.phase === phase);
+  return (
+    has("before") &&
+    has("after") &&
+    judged.some((r) => glassDuring(r) && r.payload.status === 200) &&
+    judged.filter((r) => !glassDuring(r)).every((r) => refused(r.payload.status))
+  );
+}
+
+interface ClosedSum {
+  /** null when no closed incident reported the field: not measured, never 0. */
+  total: number | null;
+  measured: number;
+  unmeasured: number;
+  at: string;
+}
+
+/** Sum of a v2.1 field of the incident rows that close an incident (resolved, expired), over those that report it. */
+function closedSum(read: LedgerRead, field: "box_writes_outside_window" | "provider_bytes_out", now: string): ClosedSum | null {
+  const closed = rowsOf(read, "incident").filter((r) => r.payload.event === "resolved" || r.payload.event === "expired");
+  if (closed.length === 0) return null;
+  const values = closed.map((r) => r.payload[field]).filter((v): v is number => typeof v === "number");
+  return { total: values.length ? values.reduce((a, b) => a + b, 0) : null, measured: values.length, unmeasured: closed.length - values.length, at: latest(closed, now) };
+}
+
+const unmeasuredNote = (c: ClosedSum) => (c.unmeasured ? `${c.unmeasured} closed incident(s) did not report it` : null);
+
+function m2Access(read: LedgerRead, synthetic: boolean, now: string): MetricRecord[] {
+  const out: MetricRecord[] = [];
+  const rows = rowsOf(read, "access").filter((r) => r.payload.incident_id !== null);
+  if (rows.length) {
+    const byIncident = [...groupBy(rows, (r) => r.payload.incident_id!).values()];
+    const windows = byIncident.filter(accessWindowOk);
+    const laptop = rows.filter(isLaptopDoorRow).length;
+    const note = `statuses: ${histogram(rows.filter((r) => !isLaptopDoorRow(r)).map((r) => `${r.payload.phase} ${r.payload.caller} ${r.payload.status}`))}${laptop ? `; ${laptop} laptop door rows (status 0, no call) not judged` : ""}`;
+    out.push(count({ synthetic, measured_at: latest(rows, now) }, "M2", "m2.access_windows", "Incidents whose probes read refused → 200 → refused", windows.length, "ledger: access rows", { note, n: byIncident.length }));
+  }
+  const writes = closedSum(read, "box_writes_outside_window", now);
+  if (writes) {
+    const src = "ledger: incident rows (resolved, expired)";
+    out.push(count({ synthetic, measured_at: writes.at }, "M2", "m2.box_writes_outside_window", "Box writes outside the access window (expected 0)", writes.total, src, { n: writes.measured, note: unmeasuredNote(writes) }));
+  }
+  return out;
 }
 
 function m9Airlock(read: LedgerRead, synthetic: boolean, now: string): MetricRecord[] {
@@ -138,6 +194,14 @@ function m9Airlock(read: LedgerRead, synthetic: boolean, now: string): MetricRec
     }),
     count(base, "M9", "m9.airlock_rejects", "Airlock files quarantined", rejects.length, "ledger: airlock rows (verdict reject)", { note: rejects.length ? `by kind: ${histogram(rejects.map((r) => r.payload.kind))}` : null }),
   ];
+}
+
+/** I-19: bytes the glass sent to model providers, from each closed incident's last glass status (expected 0). */
+function m9ProviderBytes(read: LedgerRead, synthetic: boolean, now: string): MetricRecord[] {
+  const bytes = closedSum(read, "provider_bytes_out", now);
+  if (!bytes) return [];
+  const src = "ledger: incident rows (resolved, expired), from the last glass status";
+  return [count({ synthetic, measured_at: bytes.at }, "M9", "m9.provider_bytes_out", "Bytes from the glass to model providers (expected 0)", bytes.total, src, { unit: "bytes", n: bytes.measured, note: unmeasuredNote(bytes) })];
 }
 
 function m12Drills(read: LedgerRead, synthetic: boolean, now: string): MetricRecord[] {
@@ -214,6 +278,7 @@ export function buildReport(opts: ReportOptions): MetricsReport {
     ...m2Access(read, s, generatedAt),
     ...(opts.probesCsv ? wakeRecords(readFileSync(opts.probesCsv, "utf8"), s, generatedAt) : []),
     ...m9Airlock(read, s, generatedAt),
+    ...m9ProviderBytes(read, s, generatedAt),
     ...(opts.probeReport
       ? m10Probe(V.probe.parse(JSON.parse(readFileSync(opts.probeReport, "utf8"))), canaryDrugs(JSON.parse(readFileSync(opts.canaries ?? CANARIES_SOURCE, "utf8"))), s, generatedAt)
       : []),

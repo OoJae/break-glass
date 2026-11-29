@@ -5,7 +5,7 @@
  * carries no absolute paths, so the sha256 depends on the commit and the Bun version only (both are in the manifest).
  */
 import { createHash } from "node:crypto";
-import { cpSync, existsSync, mkdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { TEXT_PATTERNS } from "../shared/contracts.ts";
 import { flagValue, UsageError } from "./args.ts";
@@ -81,11 +81,24 @@ export function bundleSizeIssue(name: BundleName, bytes: number): string | null 
   return `glass bundle is ${bytes} B, over the ${GLASS_BUNDLE_MAX_BYTES} B limit (§6 step 4.4)`;
 }
 
-/** Build dist/<entry>.js and its manifest. The glass bundle must stay ≤ 1 MiB; the door bundle carries dist/public. */
-export async function buildBundle(entry: BundleName, outDir: string = join(REPO_ROOT, "dist")): Promise<BundleResult> {
-  const result = await bundleFile(join(REPO_ROOT, BUNDLE_ENTRIES[entry]), outDir, entry);
-  const tooBig = bundleSizeIssue(entry, result.bytes);
-  if (tooBig) throw new Error(tooBig);
+/**
+ * Build dist/<entry>.js and its manifest. The bundle is built in a scratch directory next to `outDir` and moved in only
+ * after the size rule passes, so an oversized glass.js never sits beside an older manifest. The door bundle carries
+ * dist/public.
+ */
+export async function buildBundle(entry: BundleName, outDir: string = join(REPO_ROOT, "dist"), entryPath: string = join(REPO_ROOT, BUNDLE_ENTRIES[entry])): Promise<BundleResult> {
+  mkdirSync(outDir, { recursive: true });
+  const scratch = mkdtempSync(join(outDir, `.${entry}-`));
+  let result: BundleResult;
+  try {
+    const built = await bundleFile(entryPath, scratch, entry);
+    const tooBig = bundleSizeIssue(entry, built.bytes);
+    if (tooBig) throw new Error(tooBig);
+    result = { ...built, path: join(outDir, `${entry}.js`) };
+    renameSync(built.path, result.path);
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
+  }
   if (entry === "door") copyPublic(join(REPO_ROOT, UI_PUBLIC_DIR), join(outDir, "public"));
   const manifest: BundleManifest = {
     v: 1,

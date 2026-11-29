@@ -10,6 +10,7 @@ import {
   GLASS_EGRESS,
   networkPolicyMatches,
   PROOFS,
+  validateApi,
   type ExecResult,
   type FixedCommandId,
   type Fleet,
@@ -63,12 +64,24 @@ function judgeEnvKeys(r: ExecResult): Judged {
   return { observed: t, ok: Number(t) === 0 };
 }
 
-/** Today a glass sees no connector at all (cloud ones need the bg-desk label); with Box added, only box. A curl error fails. */
+/** The one line gateway_list may print on a glass once Box is added (contracts D33: JSON-quoted, one per provider). */
+export const BOX_PROVIDER_LINE = '"provider":"box"';
+
+const lastLine = (text: string): string | undefined => text.split("\n").map((l) => l.trim()).filter(Boolean).at(-1);
+
+/**
+ * gateway_list prints one JSON-quoted `"provider":…` line per connection the glass can use. Today it can use none (cloud
+ * connectors need the bg-desk label), and once Box is added only box. Any other line fails, compared as the exact
+ * string, so a JSON-escaped name cannot hide. A non-zero exit (a non-200, no answer, a body that is not JSON) fails.
+ */
 function judgeGatewayList(r: ExecResult): Judged {
-  if (/curl: \(\d+\)/.test(r.stderr)) return { observed: `no answer from the gateway: ${r.stderr.trim()}`, ok: false };
-  const providers = [...r.stdout.matchAll(/"provider":"([a-z_-]+)"/g)].map((m) => m[1]!);
-  const listed = providers.length ? providers.map((p) => `"provider":"${p}"`).join(" ") : "no connectors listed";
-  return { observed: listed, ok: providers.every((p) => p === "box") };
+  const lines = r.stdout.split("\n").map((l) => l.trim()).filter(Boolean);
+  if (r.exitCode !== 0) {
+    const why = lines.find((l) => l.startsWith("status=")) ?? lastLine(r.stderr) ?? lines.at(-1) ?? "no output";
+    return { observed: `exit ${r.exitCode ?? "unknown"}: ${why}`, ok: false };
+  }
+  if (lines.length === 0) return { observed: "no connectors listed", ok: true };
+  return { observed: lines.join(" "), ok: lines.every((l) => l === BOX_PROVIDER_LINE) };
 }
 
 /** W2's `glass.js proof box-delete` prints one JSON line: {refused, status, simulated?}, or {refused: null, error} if it could not try. */
@@ -94,14 +107,14 @@ function judgeOllamaPs(r: ExecResult): Judged {
   }
 }
 
-/** du size, file count, then the df line for /dev/shm. */
+/** du size, file count, then df's line for /dev/shm (device, size, used, available, use%, mount point; no type column). */
 function judgeBinderMount(r: ExecResult): Judged {
   const [size = "", count = "", df = ""] = r.stdout.trim().split("\n").map((l) => l.trim());
   const files = Number(count);
   const cols = df.split(/\s+/);
-  const inShm = cols[cols.length - 1] === "/dev/shm";
-  const observed = `binder ${size || "?"} in ${Number.isInteger(files) ? files : "?"} files; /dev/shm ${cols[1] ?? "?"} tmpfs, ${cols[4] ?? "?"} used`;
-  return { observed, ok: inShm && Number.isInteger(files) && files > 0 };
+  const mount = cols[cols.length - 1];
+  const observed = `binder ${size || "?"} in ${Number.isInteger(files) ? files : "?"} files; ${mount || "?"} ${cols[1] ?? "?"} (${cols[0] || "?"}), ${cols[4] ?? "?"} used`;
+  return { observed, ok: mount === "/dev/shm" && Number.isInteger(files) && files > 0 };
 }
 
 /** glass: the binder must open (200). desk and door: the gateway must refuse (4xx), in its own words. */
@@ -166,7 +179,11 @@ function runCheck(fleet: Fleet, ctx: ProofCtx, deps: ProbeDeps): Promise<Outcome
   return runExecCheck(fleet, ctx, def.command, judge);
 }
 
-/** Run one proof check. A call that fails (a glass that no longer answers) is a failed check, not an exception. */
+/**
+ * Run one proof check. A call that fails (a glass that no longer answers) is a failed check, not an exception. The
+ * result is checked against API_SCHEMAS.ProofResult before it is returned, so only a bad ctx (an incident id that is
+ * not one) can throw.
+ */
 export async function runProof(fleet: Fleet, ctx: ProofCtx, deps: ProbeDeps = {}): Promise<ProofResult> {
   const at = (deps.now ?? (() => new Date()))().toISOString();
   const t0 = performance.now();
@@ -177,7 +194,7 @@ export async function runProof(fleet: Fleet, ctx: ProofCtx, deps: ProbeDeps = {}
     const message = e instanceof Error ? e.message : String(e);
     outcome = { observed: `no answer: ${message}`, ok: false, rc: null, transcript: transcriptOf(message) };
   }
-  return {
+  const result: ProofResult = {
     incident_id: ctx.incident_id,
     check: ctx.check,
     ok: outcome.ok,
@@ -187,4 +204,7 @@ export async function runProof(fleet: Fleet, ctx: ProofCtx, deps: ProbeDeps = {}
     transcript: outcome.transcript,
     at,
   };
+  const issues = validateApi("ProofResult", result);
+  if (issues.length) throw new Error(`proof ${ctx.check}: the result fails its schema (${issues.join("; ")})`);
+  return result;
 }

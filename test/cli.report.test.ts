@@ -56,14 +56,22 @@ describe("buildReport on the synthetic fixture ledger", () => {
     // first page per incident 0.38, 0.39, 0.40, 0.42, 0.61 → 0.4 / 0.61
     expect(byKey(r, "m1.pin_to_first_page_s")).toMatchObject({ p50: 0.4, p95: 0.61, n: 5 });
     expect(byKey(r, "m1.confirmed_404")).toMatchObject({ value: 5 });
-    expect(byKey(r, "m1.failed_steps")).toMatchObject({ value: 2, note: "by error: service_failed ×2" });
+    // 950005 fails once: its service step (service_failed) and the "failed" row that closes the attempt are one failure
+    expect(byKey(r, "m1.failed_births")).toMatchObject({ value: 1, note: "by error: service_failed ×1" });
+    expect(r.records.some((x) => x.key === "m1.step.privileges_ms")).toBe(false);
     expect(byKey(r, "m1.reaps")).toMatchObject({ value: 1, note: "by reason: max_age ×1" });
     expect(byKey(r, "m1.shelf_push_s")).toMatchObject({ p50: 88, n: 1, note: "up to 2.58 GB per push" });
   });
 
   test("M2, M3, M9, M12, M13", () => {
     const r = fixtureReport();
-    expect(byKey(r, "m2.access_windows")).toMatchObject({ value: 1, n: 2 });
+    // 950001: desk 403 → glass 200 → desk 403 (the laptop door's status-0 rows are not judged): a window.
+    // 950002: the glass got 404; 950003: the desk read 200 during; 950004: only the laptop door probed before. 1 of 4.
+    expect(byKey(r, "m2.access_windows")).toMatchObject({ value: 1, n: 4 });
+    expect(byKey(r, "m2.access_windows").note).toEndWith("; 3 laptop door rows (status 0, no call) not judged");
+    // resolved rows: 950001, 950002 and 950004 report 0; 950003's glass sent none (null = not measured, never 0)
+    expect(byKey(r, "m2.box_writes_outside_window")).toMatchObject({ value: 0, n: 3, note: "1 closed incident(s) did not report it" });
+    expect(byKey(r, "m9.provider_bytes_out")).toMatchObject({ value: 0, n: 3, unit: "bytes" });
     // ttfb of the five 200s: 0.29, 0.30, 0.31, 0.33, 1.42 → 0.31 / 1.42; 5 of 6 answered
     expect(byKey(r, "m3.wake_ttfb_s")).toMatchObject({ p50: 0.31, p95: 1.42, n: 5 });
     expect(byKey(r, "m3.wake_success_rate")).toMatchObject({ value: 0.833, n: 6 });
@@ -105,9 +113,25 @@ describe("measured ledgers", () => {
       ["m1.step.create_ms", false],
       ["m1.delete_to_404_ms", false],
       ["m1.confirmed_404", false],
-      ["m1.failed_steps", false],
+      ["m1.failed_births", false],
     ]);
     expect(renderReportMd(r)).not.toContain("synthetic");
+  });
+
+  test("box writes and provider bytes that no glass reported are 'not measured' (null), never 0", () => {
+    const db = join(tmp(), "ledger.db");
+    const L = new Ledger(db);
+    L.record({ kind: "incident", actor: "door", summary: "x", data: ledgerData("public", { incident_id: "800124", mode: "demo", event: "resolved", situation: null, t_ms: 9000, box_writes_outside_window: null, provider_bytes_out: null }) });
+    L.record({ kind: "incident", actor: "door", summary: "x", data: ledgerData("family", { incident_id: "1300", mode: "drill", event: "expired", situation: null, t_ms: 9000, box_writes_outside_window: 2, provider_bytes_out: 512 }) });
+    L.db.close();
+    const r = buildReport({ ledgerDb: db, now: NOW });
+    expect(byKey(r, "m2.box_writes_outside_window")).toMatchObject({ value: 2, n: 1, note: "1 closed incident(s) did not report it", synthetic: false });
+    expect(byKey(r, "m9.provider_bytes_out")).toMatchObject({ value: 512, n: 1 });
+    const none = join(tmp(), "ledger.db");
+    const L2 = new Ledger(none);
+    L2.record({ kind: "incident", actor: "door", summary: "x", data: ledgerData("public", { incident_id: "800125", mode: "demo", event: "resolved", situation: null, t_ms: 9000 }) });
+    L2.db.close();
+    expect(byKey(buildReport({ ledgerDb: none, now: NOW }), "m9.provider_bytes_out")).toMatchObject({ value: null, n: 0 });
   });
 
   test("rows that fail the frozen ledger schemas are skipped and listed, never counted", () => {

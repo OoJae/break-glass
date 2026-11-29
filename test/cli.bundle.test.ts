@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { buildBundle, BUNDLE_ENTRIES, bundleFile, bundleSizeIssue, copyPublic, GLASS_BUNDLE_MAX_BYTES, gitSha } from "../src/cli/bundle.ts";
@@ -63,6 +63,19 @@ describe("bundles", () => {
     const manifest = JSON.parse(readFileSync(join(dirA, "glass.manifest.json"), "utf8"));
     expect(manifest).toMatchObject({ v: 1, name: "glass", sha256: a.sha256, bytes: a.bytes, bun: Bun.version });
     expect(manifest.built_at).toMatch(/^\d{4}-\d\d-\d\dT/);
+  });
+
+  test("a glass bundle over 1 MiB never reaches dist/: the previous glass.js and its manifest stay a matching pair", async () => {
+    const src = tmp();
+    const big = join(src, "big.ts");
+    writeFileSync(big, `export const blob = ${JSON.stringify(Array.from({ length: 200_000 }, (_, i) => `x${i}`).join(""))};\nconsole.log(blob.length);\n`);
+    const out = tmp();
+    writeFileSync(join(out, "glass.js"), "PREVIOUS");
+    writeFileSync(join(out, "glass.manifest.json"), '{"sha256":"PREVIOUS"}');
+    await expect(buildBundle("glass", out, big)).rejects.toThrow("over the 1048576 B limit");
+    expect(readFileSync(join(out, "glass.js"), "utf8")).toBe("PREVIOUS");
+    expect(readFileSync(join(out, "glass.manifest.json"), "utf8")).toBe('{"sha256":"PREVIOUS"}');
+    expect(readdirSync(out).sort()).toEqual(["glass.js", "glass.manifest.json"]);
   });
 
   test("the bundle command refuses an unknown name with a usage error", async () => {

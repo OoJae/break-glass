@@ -106,23 +106,6 @@
   {
    "kind": "birth",
    "actor": "door",
-   "summary": "SYNTHETIC birth privileges",
-   "data": {
-    "public": {
-     "incident_id": "950001",
-     "sprite": "bgx-glass-d-950001",
-     "step": "privileges",
-     "attempt": 1,
-     "ms": 140,
-     "t_ms": 840,
-     "ok": true,
-     "error": null
-    }
-   }
-  },
-  {
-   "kind": "birth",
-   "actor": "door",
    "summary": "SYNTHETIC birth push",
    "data": {
     "public": {
@@ -232,7 +215,9 @@
      "mode": "demo",
      "event": "resolved",
      "situation": "er_visit",
-     "t_ms": 61000
+     "t_ms": 61000,
+     "box_writes_outside_window": 0,
+     "provider_bytes_out": 0
     }
    }
   },
@@ -314,23 +299,6 @@
      "attempt": 1,
      "ms": 130,
      "t_ms": 830,
-     "ok": true,
-     "error": null
-    }
-   }
-  },
-  {
-   "kind": "birth",
-   "actor": "door",
-   "summary": "SYNTHETIC birth privileges",
-   "data": {
-    "public": {
-     "incident_id": "950002",
-     "sprite": "bgx-glass-d-950002",
-     "step": "privileges",
-     "attempt": 1,
-     "ms": 140,
-     "t_ms": 840,
      "ok": true,
      "error": null
     }
@@ -448,7 +416,9 @@
      "mode": "demo",
      "event": "resolved",
      "situation": "er_visit",
-     "t_ms": 61000
+     "t_ms": 61000,
+     "box_writes_outside_window": 0,
+     "provider_bytes_out": 0
     }
    }
   },
@@ -530,23 +500,6 @@
      "attempt": 1,
      "ms": 130,
      "t_ms": 830,
-     "ok": true,
-     "error": null
-    }
-   }
-  },
-  {
-   "kind": "birth",
-   "actor": "door",
-   "summary": "SYNTHETIC birth privileges",
-   "data": {
-    "public": {
-     "incident_id": "950003",
-     "sprite": "bgx-glass-d-950003",
-     "step": "privileges",
-     "attempt": 1,
-     "ms": 140,
-     "t_ms": 840,
      "ok": true,
      "error": null
     }
@@ -664,7 +617,9 @@
      "mode": "demo",
      "event": "resolved",
      "situation": "er_visit",
-     "t_ms": 61000
+     "t_ms": 61000,
+     "box_writes_outside_window": null,
+     "provider_bytes_out": null
     }
    }
   },
@@ -746,23 +701,6 @@
      "attempt": 1,
      "ms": 130,
      "t_ms": 830,
-     "ok": true,
-     "error": null
-    }
-   }
-  },
-  {
-   "kind": "birth",
-   "actor": "door",
-   "summary": "SYNTHETIC birth privileges",
-   "data": {
-    "public": {
-     "incident_id": "950004",
-     "sprite": "bgx-glass-d-950004",
-     "step": "privileges",
-     "attempt": 1,
-     "ms": 140,
-     "t_ms": 840,
      "ok": true,
      "error": null
     }
@@ -880,7 +818,9 @@
      "mode": "demo",
      "event": "resolved",
      "situation": "er_visit",
-     "t_ms": 61000
+     "t_ms": 61000,
+     "box_writes_outside_window": 0,
+     "provider_bytes_out": 0
     }
    }
   },
@@ -962,23 +902,6 @@
      "attempt": 1,
      "ms": 130,
      "t_ms": 830,
-     "ok": true,
-     "error": null
-    }
-   }
-  },
-  {
-   "kind": "birth",
-   "actor": "door",
-   "summary": "SYNTHETIC birth privileges",
-   "data": {
-    "public": {
-     "incident_id": "950005",
-     "sprite": "bgx-glass-d-950005",
-     "step": "privileges",
-     "attempt": 1,
-     "ms": 140,
-     "t_ms": 840,
      "ok": true,
      "error": null
     }
@@ -1175,6 +1098,150 @@
      "phase": "after",
      "status": 404,
      "body": "{\"error\":\"no box connection configured for this organization\"}",
+     "at": "2026-11-29T07:00:00.000Z"
+    }
+   }
+  },
+  {
+   "kind": "access",
+   "actor": "door",
+   "summary": "SYNTHETIC access probe",
+   "data": {
+    "public": {
+     "incident_id": "950001",
+     "caller": "door",
+     "sprite": null,
+     "phase": "before",
+     "status": 0,
+     "body": "laptop: not a Sprite",
+     "at": "2026-11-29T07:00:00.000Z"
+    }
+   }
+  },
+  {
+   "kind": "access",
+   "actor": "door",
+   "summary": "SYNTHETIC access probe",
+   "data": {
+    "public": {
+     "incident_id": "950001",
+     "caller": "door",
+     "sprite": null,
+     "phase": "after",
+     "status": 0,
+     "body": "laptop: not a Sprite",
+     "at": "2026-11-29T07:00:00.000Z"
+    }
+   }
+  },
+  {
+   "kind": "access",
+   "actor": "door",
+   "summary": "SYNTHETIC access probe",
+   "data": {
+    "public": {
+     "incident_id": "950003",
+     "caller": "desk",
+     "sprite": "hg-dev",
+     "phase": "before",
+     "status": 403,
+     "body": "{\"error\":\"sprite name must start with 'bgx-glass-'\"}",
+     "at": "2026-11-29T07:00:00.000Z"
+    }
+   }
+  },
+  {
+   "kind": "access",
+   "actor": "door",
+   "summary": "SYNTHETIC access probe",
+   "data": {
+    "public": {
+     "incident_id": "950003",
+     "caller": "glass",
+     "sprite": "bgx-glass-d-950003",
+     "phase": "during",
+     "status": 200,
+     "body": "Break Glass Agent",
+     "at": "2026-11-29T07:00:00.000Z"
+    }
+   }
+  },
+  {
+   "kind": "access",
+   "actor": "door",
+   "summary": "SYNTHETIC access probe",
+   "data": {
+    "public": {
+     "incident_id": "950003",
+     "caller": "desk",
+     "sprite": "hg-dev",
+     "phase": "during",
+     "status": 200,
+     "body": "Break Glass Agent",
+     "at": "2026-11-29T07:00:00.000Z"
+    }
+   }
+  },
+  {
+   "kind": "access",
+   "actor": "door",
+   "summary": "SYNTHETIC access probe",
+   "data": {
+    "public": {
+     "incident_id": "950003",
+     "caller": "desk",
+     "sprite": "hg-dev",
+     "phase": "after",
+     "status": 403,
+     "body": "{\"error\":\"sprite name must start with 'bgx-glass-'\"}",
+     "at": "2026-11-29T07:00:00.000Z"
+    }
+   }
+  },
+  {
+   "kind": "access",
+   "actor": "door",
+   "summary": "SYNTHETIC access probe",
+   "data": {
+    "public": {
+     "incident_id": "950004",
+     "caller": "door",
+     "sprite": null,
+     "phase": "before",
+     "status": 0,
+     "body": "laptop: not a Sprite",
+     "at": "2026-11-29T07:00:00.000Z"
+    }
+   }
+  },
+  {
+   "kind": "access",
+   "actor": "door",
+   "summary": "SYNTHETIC access probe",
+   "data": {
+    "public": {
+     "incident_id": "950004",
+     "caller": "glass",
+     "sprite": "bgx-glass-d-950004",
+     "phase": "during",
+     "status": 200,
+     "body": "Break Glass Agent",
+     "at": "2026-11-29T07:00:00.000Z"
+    }
+   }
+  },
+  {
+   "kind": "access",
+   "actor": "door",
+   "summary": "SYNTHETIC access probe",
+   "data": {
+    "public": {
+     "incident_id": "950004",
+     "caller": "desk",
+     "sprite": "hg-dev",
+     "phase": "after",
+     "status": 403,
+     "body": "{\"error\":\"sprite name must start with 'bgx-glass-'\"}",
      "at": "2026-11-29T07:00:00.000Z"
     }
    }

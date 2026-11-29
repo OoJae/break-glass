@@ -1,4 +1,7 @@
 import { describe, expect, test } from "bun:test";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { runProof, TRANSCRIPT_MAX } from "../src/door/proof.ts";
 import {
   FIXED_COMMANDS,
@@ -17,7 +20,10 @@ const GLASS = "bgx-glass-d-950001";
 const CONN = "AbCdEfGh12345678";
 const NOW = () => new Date("2026-11-29T08:00:00.000Z");
 
-/** Outputs as the fixed commands print them (dig/getent/curl formats; box_access as MEASURED on hg-dev). */
+/**
+ * Outputs as the fixed commands print them (dig/getent/curl formats; box_access as MEASURED on hg-dev; gateway_list as
+ * the v2.1 script prints it, checked against the real script below).
+ */
 const LOCKED: Partial<Record<ProofCheck, string>> = {
   dns_example: ";; ->>HEADER<<- opcode: QUERY, status: REFUSED, id: 4242\nrc=2\n",
   dns_registry: ";; ->>HEADER<<- opcode: QUERY, status: REFUSED, id: 4243\nrc=2\n",
@@ -79,7 +85,7 @@ describe("runProof on the glass and the desk", () => {
     expect(r.transcript).toContain("opcode: QUERY");
     expect(r.rc).toBe(0);
     const mount = await runProof(fleetPrinting(LOCKED, "binder_mount"), { incident_id: "950001", sprite: GLASS, check: "binder_mount", boxConnection: null, doorIsSprite: false });
-    expect(mount.observed).toBe("binder 1.3M in 37 files; /dev/shm 64M tmpfs, 2% used");
+    expect(mount.observed).toBe("binder 1.3M in 37 files; /dev/shm 64M (shm), 2% used");
   });
 
   test("hostile command output still yields a display-grade observed line and a bounded transcript", async () => {
@@ -107,10 +113,45 @@ describe("runProof on the glass and the desk", () => {
     expect(r).toMatchObject({ ok: false, observed: "not tried: no_er_sheet", rc: 2 });
   });
 
-  test("gateway_list: an empty list passes, a curl error does not", async () => {
-    const curlFailed = fakeFleet({ exec: () => ({ stdout: "", stderr: "curl: (28) Connection timed out after 5001 milliseconds\n", exitCode: 0, ms: 5001 }) });
-    const r = await runProof(curlFailed, { incident_id: "950001", sprite: GLASS, check: "gateway_list", boxConnection: null, doorIsSprite: false });
-    expect(r).toMatchObject({ ok: false, observed: "no answer from the gateway: curl: (28) Connection timed out after 5001 milliseconds" });
+  test("gateway_list judges what the real v2.1 script prints from a {available, connections} body", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "bg-proof-gwlist-"));
+    try {
+      const mock = join(dir, "mock-fetch.ts");
+      writeFileSync(mock, "globalThis.fetch = (async () => new Response(process.env.MOCK_BODY ?? '', { status: Number(process.env.MOCK_STATUS) })) as typeof fetch;\n");
+      const script = FIXED_COMMANDS.gateway_list.argv[2]!;
+      const printed = (body: string, status = 200): ExecResult => {
+        const p = Bun.spawnSync([process.execPath, "--preload", mock, "-e", script], { env: { ...process.env, MOCK_BODY: body, MOCK_STATUS: String(status) } });
+        return { stdout: p.stdout.toString(), stderr: p.stderr.toString(), exitCode: p.exitCode, ms: 1 };
+      };
+      // Synthetic bodies in the measured shape: the whole catalogue under `available`, the glass's own connections apart.
+      const available = ["agentmail", "anthropic", "apify", "assemblyai", "blotato", "box", "ollama", "pinecone"].map((provider) => ({ provider, name: provider }));
+      const body = (connections: unknown) => JSON.stringify({ available, connections });
+      const judge = async (r: ExecResult) => {
+        const result = await runProof(fakeFleet({ exec: () => r }), { incident_id: "950001", sprite: GLASS, check: "gateway_list", boxConnection: null, doorIsSprite: false });
+        expect(validateApi("ProofResult", result)).toEqual([]);
+        return { ok: result.ok, observed: result.observed };
+      };
+      expect(await judge(printed(body([])))).toEqual({ ok: true, observed: "no connectors listed" });
+      expect(await judge(printed(body([{ provider: "box", id: "a" }])))).toEqual({ ok: true, observed: '"provider":"box"' });
+      expect(await judge(printed(body([{ provider: "anthropic" }, { provider: "box" }])))).toEqual({ ok: false, observed: '"provider":"anthropic" "provider":"box"' });
+      expect((await judge(printed(body([{ provider: 'box","provider":"apify' }])))).ok).toBe(false);
+      expect(await judge(printed('{"error":"forbidden"}', 403))).toEqual({ ok: false, observed: "exit 1: status=403" });
+      expect((await judge(printed("<html>"))).ok).toBe(false);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("gateway_list: a non-zero exit fails with the status line or stderr's last line; an escaped name never passes", async () => {
+    const run = (r: ExecResult) => runProof(fakeFleet({ exec: () => r }), { incident_id: "950001", sprite: GLASS, check: "gateway_list", boxConnection: null, doorIsSprite: false });
+    expect(await run({ stdout: "status=403\n", stderr: "", exitCode: 1, ms: 1 })).toMatchObject({ ok: false, observed: "exit 1: status=403", rc: 1 });
+    expect(await run({ stdout: "", stderr: "error: Unable to connect\n    at fetch\nTimeoutError: The operation timed out.\n", exitCode: 1, ms: 1 })).toMatchObject({
+      ok: false,
+      observed: "exit 1: TimeoutError: The operation timed out.",
+    });
+    expect(await run({ stdout: '"provider":"box"\n', stderr: "", exitCode: null, ms: 1 })).toMatchObject({ ok: false, observed: 'exit unknown: "provider":"box"' });
+    expect((await run(execOk('"provider":"bo\\u0078"\n'))).ok).toBe(false);
+    expect((await run(execOk('"provider":"box" \n"provider":null\n'))).ok).toBe(false);
   });
 
   test("a glass that does not answer is a failed check with the reason", async () => {

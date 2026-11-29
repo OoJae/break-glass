@@ -110,4 +110,29 @@ describe("parseBoxAccess", () => {
   test("a 200 with no name says so", () => {
     expect(parseBoxAccess("status=200\n\n")).toEqual({ status: 200, body: "(no name in the answer)" });
   });
+
+  test("a code that is not an HTTP status reads as 0, with the line quoted, so the row still validates", async () => {
+    expect(parseBoxAccess("status=999\nwhatever\n")).toEqual({ status: 0, body: "bad status line: status=999" });
+    expect(parseBoxAccess("status=042\n").status).toBe(0);
+    const fleet = fakeFleet({ exec: () => execOk("status=999\nwhatever\n") });
+    const row = await probeAccess(fleet, { incident_id: "1207", caller: "glass", sprite: "bgx-glass-d-1207", phase: "during", boxConnection: CONN });
+    expect(validateApi("AccessRow", row)).toEqual([]);
+  });
+});
+
+describe("probeAccess rows always validate", () => {
+  test("a gateway that throws gives the door status 0 and the reason", async () => {
+    const row = await probeAccess(null, { incident_id: "1207", caller: "door", sprite: "bg-door", phase: "before", boxConnection: CONN }, {
+      gatewayGet: async () => {
+        throw new Error("The operation timed out.");
+      },
+    });
+    expect(row).toMatchObject({ status: 0, body: "no answer from the gateway: The operation timed out." });
+    expect(validateApi("AccessRow", row)).toEqual([]);
+  });
+
+  test("a bad incident id is the caller's error and throws before a row is returned", async () => {
+    const fleet = fakeFleet({ exec: () => execOk(`status=404\n${NO_CONNECTION}\n`) });
+    await expect(probeAccess(fleet, { incident_id: "12x", caller: "desk", sprite: "hg-dev", phase: "before", boxConnection: null })).rejects.toThrow("fails its schema");
+  });
 });
