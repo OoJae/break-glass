@@ -3,7 +3,7 @@ import { describe, expect, test } from "bun:test";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { HOLD_AFTER_MS, STALL_LOG_MS, awakeHold, ioFullReader, stallOf, stallSummary } from "../src/desk/awake.ts";
+import { HOLD_AFTER_MS, STALL_LOG_MS, awakeHold, ioFullReader, stallOf, stallRows, stallSummary } from "../src/desk/awake.ts";
 import { DeskStore } from "../src/desk/judgments.ts";
 import { defaultHold } from "../src/desk/main.ts";
 
@@ -63,6 +63,20 @@ describe("a sleep that overran is a stall", () => {
     expect(stallSummary(disk, false)).toBe("desk stalled: a 500 ms sleep took 6190 ms (monotonic 6188 ms; I/O-stalled 5703 ms (PSI full); 1 job(s) in flight; not held)");
     expect(stallSummary(stallOf(500, 15_500, 15_498, 0, 0)!, true)).toBe("desk stalled: a 500 ms sleep took 15500 ms (monotonic 15498 ms; I/O-stalled 0 ms (PSI full); 0 job(s) in flight; held awake)");
     expect(stallSummary(stallOf(500, 3_000, 3_000, 0)!, false)).toContain("no I/O pressure data");
+  });
+
+  test("at most one stall row per 30 s, and the next one counts the stalls in between", () => {
+    const rows = stallRows();
+    expect([0, 3_000, 9_000, 29_999, 30_000, 31_000, 70_000].map((t) => rows(t))).toEqual([
+      { write: true, more: 0 },
+      { write: false, more: 0 },
+      { write: false, more: 0 },
+      { write: false, more: 0 },
+      { write: true, more: 3 },
+      { write: false, more: 0 },
+      { write: true, more: 1 },
+    ]);
+    expect(stallSummary(stallOf(500, 3_000, 3_000, 0, 0)!, false, 3)).toEndWith("; 3 more since the last row");
   });
 
   test("PSI is read as ms of 'full' stall; without PSI the reader says null and stops trying", () => {

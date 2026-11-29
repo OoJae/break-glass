@@ -30,7 +30,7 @@ import { heartbeat, isSprite } from "../core/sprite.ts";
 import { upsertRecords, warmGateway, type PineconeRecord } from "../partners/pinecone.ts";
 import { JEV_BACKENDS, PATHS, backendsFromEnv, type JevBackend } from "../shared/contracts.ts";
 import { AUDIT_REPORT, dropCanariesFile, pineconeAudit, readCanaries, runAudit, type AuditReport } from "./audit.ts";
-import { HOLD_NAME, awakeHold, ioFullReader, stallOf, stallSummary, type StartHold } from "./awake.ts";
+import { HOLD_NAME, awakeHold, ioFullReader, stallOf, stallRows, stallSummary, type StartHold } from "./awake.ts";
 import { pineconeCity } from "./city.ts";
 import { deskConfigs, loadDeskConfig } from "./config.ts";
 import { createJev } from "./jev-backend.ts";
@@ -168,6 +168,7 @@ async function serve(opts: DeskOptions, hold: StartHold | null = defaultHold(opt
   }
   const awake = hold ? awakeHold(hold, record) : null;
   const ioFull = ioFullReader();
+  const stallRow = stallRows();
   while (!stop) {
     try {
       const r = await desk.tick();
@@ -178,7 +179,8 @@ async function serve(opts: DeskOptions, hold: StartHold | null = defaultHold(opt
       await Bun.sleep(SERVE_POLL_MS);
       const io1 = ioFull();
       const stall = stallOf(SERVE_POLL_MS, Date.now() - w0, performance.now() - m0, desk.pending(), io0 === null || io1 === null ? null : io1 - io0);
-      if (stall) record(stallSummary(stall, awake?.held() ?? false), { ...stall, held: awake?.held() ?? null });
+      const row = stall ? stallRow(Date.now()) : null;
+      if (stall && row?.write) record(stallSummary(stall, awake?.held() ?? false, row.more), { ...stall, held: awake?.held() ?? null, more: row.more });
     } catch (err) {
       record(`desk tick failed: ${(err as Error).message}`);
       await Bun.sleep(SERVE_ERROR_BACKOFF_MS);

@@ -79,10 +79,29 @@ export function stallOf(askedMs: number, wallMs: number, monoMs: number, jobs: n
   return Math.max(wallMs, monoMs) - askedMs >= STALL_LOG_MS ? { asked_ms: askedMs, wall_ms: Math.round(wallMs), mono_ms: Math.round(monoMs), io_full_ms: ioFullMs === null ? null : Math.round(ioFullMs), jobs } : null;
 }
 
-/** The stall's one-line reading for the ledger. */
-export function stallSummary(s: Stall, held: boolean): string {
+/** The stall's one-line reading for the ledger; `more` stalls since the last row were not written on their own. */
+export function stallSummary(s: Stall, held: boolean, more = 0): string {
   const io = s.io_full_ms === null ? "no I/O pressure data" : `I/O-stalled ${s.io_full_ms} ms (PSI full)`;
-  return `desk stalled: a ${s.asked_ms} ms sleep took ${s.wall_ms} ms (monotonic ${s.mono_ms} ms; ${io}; ${s.jobs} job(s) in flight; ${held ? "held awake" : "not held"})`;
+  return `desk stalled: a ${s.asked_ms} ms sleep took ${s.wall_ms} ms (monotonic ${s.mono_ms} ms; ${io}; ${s.jobs} job(s) in flight; ${held ? "held awake" : "not held"})${more ? `; ${more} more since the last row` : ""}`;
+}
+
+/** At most one stall row per this long: each row is a ledger write, and the disk may be what is stalling. */
+export const STALL_ROW_EVERY_MS = 30_000;
+
+/** Decides which stalls get a ledger row: the first, then one per STALL_ROW_EVERY_MS, each counting those skipped. */
+export function stallRows(every = STALL_ROW_EVERY_MS): (nowMs: number) => { write: boolean; more: number } {
+  let last: number | null = null;
+  let skipped = 0;
+  return (nowMs) => {
+    if (last !== null && nowMs - last < every) {
+      skipped++;
+      return { write: false, more: 0 };
+    }
+    const more = skipped;
+    last = nowMs;
+    skipped = 0;
+    return { write: true, more };
+  };
 }
 
 /**
