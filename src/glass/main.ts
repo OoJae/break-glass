@@ -46,6 +46,7 @@ import { proofBoxDelete } from "./proof.ts";
 import { compileNeeds, compilePlan, compileRoster } from "./plan.ts";
 import { awaitEgressLock, REGISTRY_LOCK_WAIT_MS, REGISTRY_RECHECK_MS, selfCheck, systemResolver, type Resolver } from "./selfcheck.ts";
 
+export { createGatewayBox } from "./box-gateway.ts";
 export { renderErSheet, type ErSheetInput } from "./ersheet.ts";
 export type { UnverifiedDiff } from "./unverified.ts";
 

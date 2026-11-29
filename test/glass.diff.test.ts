@@ -64,7 +64,7 @@ describe("lineDiff", () => {
 
   test("CRLF, CR, a BOM, blank lines and trailing spaces are not changes, and lines are quoted as written", () => {
     const src = "- Warfarin 5 mg nightly\n\n- Metformin 500 mg\n";
-    expect(lineDiff(src, "﻿- Warfarin 5 mg nightly  \r\n\r\n\r\n- Metformin 500 mg\r")).toEqual({ added: [], removed: [] });
+    expect(lineDiff(src, "\uFEFF- Warfarin 5 mg nightly  \r\n\r\n\r\n- Metformin 500 mg\r")).toEqual({ added: [], removed: [] });
     expect(lineDiff(src, `${src}  Started *lisinopril* <10mg> | daily\t`).added).toEqual(["  Started *lisinopril* <10mg> | daily\t"]);
     expect(textLines("a\r\nb\rc\n")).toEqual(["a", "b", "c", ""]);
   });

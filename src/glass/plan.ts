@@ -52,7 +52,7 @@ export function compilePlan(file: PlanFile | null): CompiledPlan | null {
 /** Structured sections present in plan.md, matched exactly as parsePlanMd() matches its headings. */
 export function planSections(text: string): Set<PlanSection> {
   const found = new Set<PlanSection>();
-  for (const raw of text.replace(/^﻿/, "").replace(/\r\n?/g, "\n").split("\n")) {
+  for (const raw of text.replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n").split("\n")) {
     const h = /^##\s+(.+)$/.exec(raw.trim());
     const s = h && PLAN_SECTIONS.find((name) => name.toLowerCase() === h[1]!.trim().toLowerCase());
     if (s) found.add(s);

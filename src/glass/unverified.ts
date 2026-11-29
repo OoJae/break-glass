@@ -24,7 +24,7 @@ export interface UnverifiedDiff {
 
 /** Lines of a text, tolerating a BOM and CRLF or CR line endings (a phone editor may write either). */
 export function textLines(text: string): string[] {
-  return text.replace(/^﻿/, "").replace(/\r\n?/g, "\n").split("\n");
+  return text.replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n").split("\n");
 }
 
 export function lineDiff(verified: string, current: string): { added: string[]; removed: string[] } {

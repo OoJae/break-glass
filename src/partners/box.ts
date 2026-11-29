@@ -668,7 +668,7 @@ export function toMarkdown(doc: MarkdownDoc): string {
 
 /** Parse what toMarkdown() writes, tolerating edits from a phone (CRLF, BOM, extra spaces). */
 export function parseMarkdown(markdown: string): ParsedMarkdown {
-  const text = markdown.replace(/^﻿/, "").replace(/\r\n?/g, "\n");
+  const text = markdown.replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n");
   const fields: Record<string, string> = {};
   let body = text;
   const fm = /^---\n([\s\S]*?)\n---[ \t]*(?:\n|$)/.exec(text);
