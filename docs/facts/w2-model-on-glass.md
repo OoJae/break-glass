@@ -103,3 +103,63 @@ bun build src/glass/main.ts --target=bun --outfile glass.js
 # and demo/binder.seed.json, PUT services/glass with hardenedService(...), then watch /dev/shm/bg/out and lock egress
 # when the first status says model loading. Delete the Sprite and confirm the 404.
 ```
+
+# W2: the pushed shelf on a real glass, and why the 11:05 warm-up failed (14:40–15:03 UTC)
+
+## Cause (W2-WARMUP)
+
+W1's live push at 11:05 UTC (`docs/facts/w1-setup-b.md` §7): all 53 files passed their sha256 on the glass and `ollama
+serve` answered, then the 1-token warm-up failed 5.5 s later with `error: null`.
+
+- **The runner was not executable.** Ollama 0.40.19 runs every model in a separate `lib/ollama/llama-server` process
+  (hg-dev's own service runs `/usr/local/lib/ollama/llama-server --model … --embedding …`). `llama-server` is an ELF
+  executable, 0755 in Ollama's install. W5's `shelf build` writes mode `0644` for every file but `runtime/bin/ollama`
+  (`src/cli/shelf-fetch.ts`, `shelfFiles`). The live manifest `/home/sprite/bg-door/shelf/manifest.json`, read back at
+  14:57 UTC, lists `runtime/lib/ollama/llama-server` and `llama-quantize` as `"mode": "0644"`. The glass applied the
+  manifest's mode. My registry-phase extraction keeps the archive's modes, which is why that path warmed at 10:21.
+- **Reproduced on hg-dev, 14:40 UTC** (`/tmp/bg-ollama.lock` held 14:40–14:42:35). I started a private `ollama serve`
+  on 127.0.0.1:11499, never the hg-dev service. It ran from a copy of `/usr/local/{bin,lib}/ollama` in the shelf's layout:
+  47 runtime files, symlinks copied, lib files at 0644, the qwen3:4b-instruct manifest, and links to its 6 blobs.
+  `OLLAMA_NOPRUNE=1` was set. Then I sent the glass's warm-up chat:
+
+  | `llama-server` mode | Result |
+  |---|---|
+  | 0644 (the shelf's) | HTTP 500 in 2.39 s: `error starting llama-server: fork/exec …/runtime/lib/ollama/llama-server: permission denied`. The log also says `failure during llama-server GPU discovery`. `localChat` retries a 500 once, so about 5.5 s in all, as on the glass |
+  | 0755 | HTTP 200, `content "Hi"`, in 129.8 s. `load_duration` was 129.6 s because hg-dev's blob was not in its page cache |
+
+- **Fix (83420e4).** `joinShelf` makes an ELF program under `runtime/` executable, whatever the manifest says. An ELF
+  program here means type EXEC, or DYN with a PT_INTERP header. The file's bytes are already checked against their
+  sha256. Libraries, text and model blobs keep the manifest's mode. A failed model now says `model_failed`, or
+  `model_sha_mismatch` for a file that fails its check, in the status `error`. The phase stays as it was, and the door
+  fails an incident only on phase `failed`. Writes into the joined file loop until each chunk is complete.
+
+## The live push with the fix (14:59:48–15:02:40 UTC, slot A held by a trap-guarded script)
+
+I ran `scripts/w1-door-selftest.ts --shelf /home/sprite/bg-door/shelf` on bg-door in one exec session, with the
+restricted token and dev ids. It used W5's shelf of 10:30 UTC: qwen3:4b-instruct, Ollama 0.40.19, 53 files,
+2,607,986,808 B. Both bundles were built from a clean `git archive 83420e4`, not the working tree:
+- glass.js: 215,112 B, sha256 `86c5cc6c…6d8b`;
+- w1-door-selftest.js: 296,215 B.
+
+This was one door-token birth, my first today. Output, exit 0:
+
+```
+incident 800899: glass bgx-glass-d-800899, PIN → ER sheet 2820 ms
+incident 800899: model ready 154010 ms after the ER sheet (glass timings_ms.model_ready 155144)
+incident 800899: resolved; GET /v1/sprites/bgx-glass-d-800899 → 404
+```
+
+| Step | From the run's ledger and ops.db replay on bg-door |
+|---|---|
+| Birth | create 330, egress_set 139, egress_readback 110, push 203, service 235 ms; er_sheet 1323 ms after the service PUT |
+| Shelf push | 203/203 chunks; the `shelf` row at 15:01:34.8, about 102 s after the service PUT (about 25.6 MB/s; 66.9 s at 11:05) |
+| Model states (the glass's statuses) | waiting → verifying 15:01:35.2 → **loading 15:01:56.7** (21.5 s: join, sha256 of 53 files, server up) → **ready 15:02:28.2** (31.5 s: the 1-token warm-up) |
+| Status `error` | null in every status |
+| End | resolved; delete 826 ms, 404 confirmed; `sprite list` after: bg-door, hg-dev |
+
+- bg-door's own calls stalled twice in this run. A timeline-event `fs_rename` got no answer within 15 s (that event
+  was not resent), and one courier `fs/list` got none within 5 s. At 10:53–11:07 there had been none in 288 attempts.
+- The warm-up took 31.5 s, against 4–6 s from the page cache on hg-dev and 24 s after the registry pull. Ollama logs
+  `disabling mmap for llama-server load by default … reason=cpu`, so the runner reads the whole 2.5 GB blob. This is off
+  every request path: the ER sheet was in Box 151 s before the model was ready.
+- So a live push of the real shelf has now passed its sha256 check and served a chat on the glass.
