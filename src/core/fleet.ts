@@ -19,8 +19,9 @@
  *   - checkpoint, restore and the two fixed commands that change state (install_ollama, box_delete) are sent once.
  *
  * The ledger gets one "call" row per state-changing call, and one per failed or retried read. It records the path
- * only, never a body, a query or the token. Rows about a -r- glass go under data.family, so a real incident's name
- * never reaches a public stream (I-27).
+ * only, never a body, a query or the token. Only rows about a demo glass (-d-) are public. Rows about a -r- glass,
+ * the desk or the door go under data.family, so neither a real incident's name nor its desk traffic reaches a public
+ * stream (I-27).
  */
 import { readFileSync, statSync } from "node:fs";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
@@ -478,7 +479,7 @@ function recordCall(actor: FleetActor, c: Call, attempts: Attempt[], bytesOut: n
     bytesOut,
     bytesIn,
     summary: `${c.op}${c.sprite ? ` ${c.sprite}` : ""} → ${outcome}${attempts.length > 1 ? ` (${attempts.length} attempts)` : ""}`,
-    data: c.sprite && parseGlassName(c.sprite)?.letter === "r" ? { family: payload } : { public: payload },
+    data: c.sprite === null || parseGlassName(c.sprite)?.letter === "d" ? { public: payload } : { family: payload },
   });
 }
 

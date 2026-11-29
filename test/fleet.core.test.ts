@@ -311,16 +311,17 @@ describe("exports kept from v1", () => {
   });
 });
 
-describe("the ledger records the path only, and keeps a real incident's name off public rows (I-27)", () => {
-  test("a -r- glass row is under data.family; a -d- glass row is under data.public; no body is recorded", async () => {
-    const { fleet } = fleetOf([reply(204), reply(204)]);
+describe("the ledger records the path only, and keeps real incidents and desk traffic off public rows (I-27)", () => {
+  test("only a -d- glass row is public; -r- glass and desk rows are under data.family; no body is recorded", async () => {
+    const { fleet } = fleetOf([reply(204), reply(204), reply(200, { path: "/home/sprite/bg-desk/in/x", size: 2, mode: "0644" })]);
     await fleet.setPolicy(RGLASS, "network", { rules: GLASS_EGRESS });
     await fleet.setPolicy(GLASS, "network", { rules: GLASS_EGRESS });
-    const rows = ledger().recent(10, "call").filter((r) => r.endpoint.endsWith("/policy/network"));
-    const r = rows.find((x) => x.endpoint.includes(RGLASS))!;
-    const d = rows.find((x) => x.endpoint.includes(GLASS))!;
-    expect(Object.keys(r.data as object)).toEqual(["family"]);
-    expect(Object.keys(d.data as object)).toEqual(["public"]);
+    await fleet.writeFile("hg-dev", "/home/sprite/bg-desk/in/x", "{}");
+    const rows = ledger().recent(20, "call");
+    const scope = (needle: string) => Object.keys([...rows].reverse().find((x) => x.endpoint.includes(needle))!.data as object);
+    expect(scope(`${RGLASS}/policy`)).toEqual(["family"]);
+    expect(scope(`${GLASS}/policy`)).toEqual(["public"]);
+    expect(scope("hg-dev/fs/write")).toEqual(["family"]);
     expect(JSON.stringify(rows)).not.toContain("api.sprites.dev");
   });
 });
