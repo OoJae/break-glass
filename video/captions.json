@@ -1,6 +1,6 @@
 {
   "v": 1,
-  "generated_at": "2026-11-29T10:45:31.087Z",
+  "generated_at": "2026-11-29T10:53:11.797Z",
   "metrics_path": "scratch/metrics-dev-live/metrics.json",
   "metrics_generated_at": "2026-11-29T10:44:55.998Z",
   "metrics_git_sha": "463242b1f01228d4dc8a75185994a58e24c48273",
@@ -97,7 +97,7 @@
       "id": "decisions",
       "from_s": 28,
       "to_s": 36,
-      "text": "It acts alone only on steps that graduated and that the family allows. Otherwise it asks.",
+      "text": "It acts alone only on steps the family allows, and only when the plan already answers or the step has graduated. When unsure, it asks.",
       "sources": [],
       "synthetic": false
     },

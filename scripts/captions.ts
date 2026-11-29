@@ -53,7 +53,7 @@ export const CAPTIONS: readonly CaptionSpec[] = [
   { id: "er_sheet", from_s: 13, to_s: 16, text: "PIN to ER sheet: {m1.pin_to_er_sheet_s:p50} s (median of {m1.pin_to_er_sheet_s:n} births). Only this computer can open the binder.", fakeBoxLabel: SIMULATED },
   { id: "unedited", from_s: 16, to_s: 22, text: "Unedited." },
   { id: "er_sheet_code", from_s: 22, to_s: 28, text: "Put together by code from records the family checked. No model wrote this page.", fakeBoxLabel: SIMULATED },
-  { id: "decisions", from_s: 28, to_s: 36, text: "It acts alone only on steps that graduated and that the family allows. Otherwise it asks." },
+  { id: "decisions", from_s: 28, to_s: 36, text: "It acts alone only on steps the family allows, and only when the plan already answers or the step has graduated. When unsure, it asks." },
   { id: "logistics", from_s: 36, to_s: 44, text: "{m8.search_from_memory_s:p50} s from memory, {m7.live_run_s:p50} s live." },
   { id: "plan_edit", from_s: 44, to_s: 52, text: "Ada's edit to plan.md makes her #1, and she is paged within one poll. No model is in that loop.", fakeBoxLabel: " (simulated edit: fake Box)" },
   { id: "model_answer", from_s: 52, to_s: 60, text: "A local model wrote this answer, on a computer that has no internet.", needsShelf: true },
