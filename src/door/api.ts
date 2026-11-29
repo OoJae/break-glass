@@ -11,11 +11,14 @@
  * and every on-call role is paged BEFORE the birth starts (I-14); ctx.startBirth runs it in the background.
  */
 import { timingSafeEqual } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { ledger } from "../core/ledger.ts";
 import {
   GLASS_ANY_PREFIX,
   MODE_RULES,
   PAGE_TEMPLATES,
+  PROOFS,
+  V,
   audienceFor,
   ledgerData,
   ledgerScopeFor,
@@ -30,6 +33,7 @@ import {
   type Fleet,
   type LinkAction,
   type OutgoingPage,
+  type ProofCheck,
   type PageSlots,
   type RoleId,
   type SignedLinkPayload,
@@ -37,9 +41,10 @@ import {
   type UiViewer,
 } from "../shared/contracts.ts";
 import type { DoorPager } from "./pager/index.ts";
+import { runProof } from "./proof.ts";
 import { capabilityMatches, type PinGate } from "./auth.ts";
 import { computerRows, phoneRows, type PhoneRegistry } from "./computers.ts";
-import { familyFor, renderContextOf, type DoorConfig, type Families } from "./config.ts";
+import { doorPaths, familyFor, renderContextOf, type DoorConfig, type Families } from "./config.ts";
 import type { Courier } from "./courier.ts";
 import { isLive, liveIncidents, openIncident, summaryOf, transition } from "./incidents.ts";
 import type { IncidentRow, Ops } from "./opslog.ts";
@@ -339,6 +344,39 @@ export function createDoorApi(ctx: DoorContext) {
     const page = ctx.pager.views(p.i!).find((v) => v.page_id === body.page_id);
     if (!page || page.role !== p.r) return fail(404, "not_found");
     return (await ctx.pager.ack(body.page_id, ctx.now())) ? json(200, { ok: true }) : fail(404, "not_found");
+  });
+
+  on("POST", /^\/api\/incidents\/([0-9]{4,6})\/proof$/, async (req, _url, [id]) => {
+    const body = await bodyOf<{ token: string; check: ProofCheck }>(req, "ProofRequest");
+    if (body instanceof Response) return body;
+    const s = sessionIncident(body.token, id!);
+    if (s instanceof Response) return s;
+    const desk = ctx.cfg.backends.desk;
+    const where = PROOFS[body.check].where;
+    const sprite = where === "desk" ? (desk.startsWith("local:") ? null : desk) : s.row.glass;
+    if (!sprite) return fail(503, "not_available");
+    const boxConnection = s.row.mode === "demo" ? ctx.cfg.boxConnections.demo : ctx.cfg.boxConnections.binder;
+    const audience = audienceFor(s.row.mode, s.row.incident_id);
+    void runProof(ctx.fleet, { incident_id: s.row.incident_id, sprite, check: body.check, boxConnection, doorIsSprite: ctx.cfg.mode === "prod" })
+      .then((result) => {
+        ctx.emit("proof", { result }, audience);
+        const { transcript: _t, ...kept } = result;
+        ledger().record({ kind: "proof", actor: "door", summary: `proof ${result.check}: ${result.ok ? "ok" : "not ok"}`, ms: result.ms, data: ledgerData(ledgerScopeFor(s.row.mode), kept) });
+      })
+      .catch((err: unknown) => {
+        console.error(`door: proof ${body.check} failed: ${(err as Error).message}`);
+        ctx.emit("banner", { text: `proof ${body.check} could not run`, level: "warn" }, audience);
+      });
+    return json(202, { ok: true });
+  });
+
+  on("GET", /^\/api\/metrics$/, async () => {
+    try {
+      const checked = V.metrics.check(JSON.parse(readFileSync(`${doorPaths(ctx.cfg.doorHome).state}/metrics.json`, "utf8")));
+      return checked.ok ? json(200, checked.value) : fail(404, "not_found");
+    } catch {
+      return fail(404, "not_found");
+    }
   });
 
   on("GET", /^\/api\/incidents$/, async (_req, url) => {

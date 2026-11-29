@@ -311,3 +311,22 @@ describe("phones", () => {
     expect((await s.call("POST", "/api/phones/join", { role: "aunt", incident_id: real!.body.incident_id }))?.status).toBe(409);
   });
 });
+
+describe("proof and metrics", () => {
+  test("a proof runs one fixed command on the glass and arrives as an SSE proof event; metrics are 404 until a report exists", async () => {
+    const s = setup();
+    const demo = await s.call("POST", "/api/demo", { demo_pin: "4242" });
+    const id = demo!.body.incident_id as string;
+    const glass = `bgx-glass-d-${id}`;
+    await s.fake.fleet.create(glass);
+    transition(s.ops, id, "birthing", { glass });
+    s.fake.on((c) => (c.op === "exec" ? { stdout: ";; ->>HEADER<<- opcode: QUERY, status: REFUSED, id: 1\nrc=2\n", stderr: "", exitCode: 0, ms: 3 } : undefined));
+    expect((await s.call("POST", `/api/incidents/${id}/proof`, { token: demo!.body.token, check: "dns_example" }))?.status).toBe(202);
+    await Bun.sleep(10);
+    const proof = s.events.find((e) => e.type === "proof");
+    expect(proof?.audience).toBe("public");
+    expect(validate(API_SCHEMAS.ProofResult, (proof?.payload as { result: unknown }).result)).toEqual([]);
+    expect(s.fake.calls.filter((c) => c.op === "exec").map((c) => c.sprite)).toEqual([glass]);
+    expect((await s.call("GET", "/api/metrics"))?.status).toBe(404);
+  });
+});
