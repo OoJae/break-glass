@@ -61,7 +61,7 @@ The Demo Family people are made up. Variant 2 needs the family's consent before 
 
 Times are from the PIN. "Wait" means do nothing on camera. The times are the plan; wait for each event, not for the
 clock. In the four live Setup B runs (`docs/facts/w7-beats.md`) the ER sheet came 8.8–21.6 s after the PIN, the ASK
-21–65 s after it, and the re-ring about 60 s after the first page.
+20–65 s after it, and the re-ring about 60 s after the first page.
 
 | When | Who | Does | Beat |
 |---|---|---|---|
