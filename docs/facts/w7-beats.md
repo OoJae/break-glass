@@ -72,6 +72,15 @@ The hg-dev desk's own directories, listed read-only after the runs: `/home/sprit
 (its newest files are `desk_status` and `logistics_answer`, seq 13–16 of one epoch). The desk takes in `ops_lessons`
 but has never answered one.
 
+## The captions draft from these runs
+
+`./break-glass report --ledger ~/.bg/door/agent/ledger.db --out scratch/metrics-dev-live` after the two runs: 18
+records, 0 synthetic, `m1.births` 2, `m1.pin_to_er_sheet_s` p50 14.92 (nearest rank of 14.9 and 21.6),
+`m1.confirmed_404` 2, `m9.glass_out_bytes` 6,950 in 18 files, `m9.provider_bytes_out` 0, `m2.box_writes_outside_window`
+0. `docs/submission/captions.md` is generated from it with `--draft yes`; the four placeholders without a record are
+`m7.live_run_s`, `m8.search_from_memory_s` (W3 has not named the desk's records yet) and `m10.canary_hits` (no probe
+report yet).
+
 ## Against W4's fake door (synthetic)
 
 `src/ui/fake-door.ts` at commit 23bd497, run from the same export (W4's working copy had a syntax error at the time).

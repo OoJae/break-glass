@@ -37,6 +37,7 @@ describe("numbers", () => {
   test("each unit has one format, and pct needs a ratio", () => {
     expect(formatValue(rec("a", "s", 0.49), "p50")).toBe("0.49");
     expect(formatValue(rec("a", "s", 10.14), "value")).toBe("10.1");
+    expect(formatValue(rec("a", "s", 0), "p50")).toBe("<0.01");
     expect(formatValue(rec("a", "ms", 312.6), "value")).toBe("313");
     expect(formatValue(rec("a", "bytes", 2_580_000), "value")).toBe("2,580,000");
     expect(formatValue(rec("a", "usd", 0.0042), "value")).toBe("$0.0042");
@@ -89,10 +90,12 @@ describe("filling", () => {
     expect(b.find((c) => c.id === "birth")!.text).toContain("laptop door");
     expect(b.find((c) => c.id === "access")!.text).toContain("answers 404 to every caller");
     expect(b.find((c) => c.id === "plan_edit")!.text).toEndWith("(simulated edit: fake Box)");
+    expect(b.find((c) => c.id === "numbers")!.text).not.toContain("refused, 200, refused");
     const a = ids(FULL);
     expect(a.find((c) => c.id === "birth")!.text).toContain("bgx- names");
     expect(a.find((c) => c.id === "access")!.text).toContain("the glass gets 200");
     expect(a.find((c) => c.id === "er_sheet")!.text).not.toContain("simulated");
+    expect(a.find((c) => c.id === "numbers")!.text).toContain("3 of 7 incidents read refused, 200, refused.");
   });
 });
 

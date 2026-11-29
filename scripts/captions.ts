@@ -40,6 +40,7 @@ export interface CaptionSpec {
 }
 
 const SIMULATED = " (simulated: fake Box)";
+const NUMBERS = "{m1.births:value} births; {m1.birth_success_rate:pct} reached the ER sheet. {m9.glass_out_bytes:value} bytes left the glass, all typed, and {m9.provider_bytes_out:value} went to model providers.";
 
 export const CAPTIONS: readonly CaptionSpec[] = [
   {
@@ -68,7 +69,10 @@ export const CAPTIONS: readonly CaptionSpec[] = [
     id: "numbers",
     from_s: 82,
     to_s: 90,
-    text: "{m1.births:value} births; {m1.birth_success_rate:pct} reached the ER sheet. {m9.glass_out_bytes:value} bytes left the glass, all typed, and {m9.provider_bytes_out:value} went to model providers. {m2.access_windows:value} of {m2.access_windows:n} incidents read refused, 200, refused.",
+    text: {
+      gateway: `${NUMBERS} {m2.access_windows:value} of {m2.access_windows:n} incidents read refused, 200, refused.`,
+      fake: NUMBERS,
+    },
   },
   { id: "resolve", from_s: 90, to_s: 100, text: "Resolved and deleted: {m1.confirmed_404:value} of {m1.births:value} glasses read 404 afterwards. {m2.box_writes_outside_window:value} Box writes fell outside the access window." },
   { id: "family_drills", from_s: 110, to_s: 120, text: "{m12.drills:value} family drills. Page to ack: {m12.ack_latency_s:p50} s (median).", needsFamily: true },
@@ -129,7 +133,7 @@ export function formatValue(r: MetricRecord, field: Field): string | null {
   if (v === null) return null;
   switch (r.unit) {
     case "s":
-      return v.toFixed(v < 1 ? 2 : 1);
+      return v < 0.01 ? "<0.01" : v.toFixed(v < 1 ? 2 : 1);
     case "ms":
     case "count":
     case "bytes":
