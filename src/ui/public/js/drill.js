@@ -80,7 +80,7 @@ function render(panels) {
     if (p === "computers") sync(bodyOf("computers"), renderComputers(computersModel(state, id), { tz, now }));
     if (p === "phones") {
       const join = !ui.familyToken && inc?.mode === "demo" && isOpen(inc) ? ui.join : null;
-      const canAct = !ui.familyToken && !!actToken();
+      const canAct = !ui.familyToken && !!actToken() && isOpen(inc);
       sync(bodyOf("phones"), renderPhones({ phones: phonesModel(state, id, canAct), join }, { tz, busy }));
     }
     if (p === "timeline") sync(bodyOf("timeline"), renderTimeline(timelineModel(state, id)));
@@ -219,5 +219,8 @@ $("#start").addEventListener("submit", async (e) => {
   } else ui.message = errorText(r.status, r.body);
   render(ALL);
 });
+
+// A new #t= means a different viewer: start over rather than mix two incidents' state.
+window.addEventListener("hashchange", () => location.reload());
 
 void boot();
