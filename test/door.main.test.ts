@@ -15,7 +15,8 @@ import { openOps } from "../src/door/opslog.ts";
 import { createTokens, loadOrCreateKey } from "../src/door/tokens.ts";
 import { createPager } from "../src/door/pager/index.ts";
 import { API_SCHEMAS, validateReplay } from "../src/shared/contracts.ts";
-import { demoFamily, testFamily } from "./fixtures/door/families.ts";
+import { ledger } from "../src/core/ledger.ts";
+import { TEST_CAPABILITY, demoFamily, testFamily } from "./fixtures/door/families.ts";
 import { fakeFleet } from "./fixtures/door/fake-fleet.ts";
 
 process.env.AGENT_HOME ??= mkdtempSync(join(tmpdir(), "bg-main-ledger-"));
@@ -72,6 +73,15 @@ describe("startDoor", () => {
       expect(validateReplay(replay, () => true)).toEqual([]);
       expect([...new Set((replay as { events: Array<{ type: string }> }).events.map((e) => e.type))]).toEqual(expect.arrayContaining(["incident", "timeline", "page", "phone", "computer", "access", "airlock"]));
       await expect(startDoor({ env, fleet: fake.fleet, port: 0 })).rejects.toThrow(/another door/);
+      // 5 bad PINs through startDoor's own wiring: 423, and lockout_alert (p-sys-NNN) to the on-call roster and the owner.
+      const scan = (pin: string) => fetch(`${door.url}/api/scan`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ cap: TEST_CAPABILITY, pin }) });
+      const statuses: number[] = [];
+      for (let i = 0; i < 5; i++) statuses.push((await scan("0000")).status);
+      expect(statuses).toEqual([401, 401, 401, 401, 423]);
+      await until("the lockout pages", 2_000, () => ledger().recent(200, "page").some((r) => JSON.stringify(r.data).includes('"template_id":"lockout_alert"')));
+      const lockout = ledger().recent(200, "page").map((r) => (r.data as { family?: { page_id: string; template_id: string; role: string } }).family).filter((d) => d?.template_id === "lockout_alert");
+      expect(lockout.every((d) => /^p-sys-\d{3}$/.test(d!.page_id))).toBe(true);
+      expect(new Set(lockout.map((d) => d!.role))).toEqual(new Set(["child_b", "child_a", "spouse"]));
       nowMs += 11 * 60_000; // past the demo's 600 s max age: the reaper, poked by the create, resolves it
       await until("the reaper", 5_000, () => !fake.sprites.has(glass));
       const view = (await (await fetch(`${door.url}/api/incidents/${demo.incident_id}`)).json()) as { state: string };
