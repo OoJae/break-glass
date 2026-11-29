@@ -219,9 +219,10 @@ async function rollBack(fleet: Fleet, t: AppTarget, before: Snapshot, p: Progres
 
 export async function deployApp(fleet: Fleet, t: AppTarget, bundle: Uint8Array, o: DeployOptions): Promise<DeployResult> {
   if (!isHardened(t.def)) throw new Error(`service ${t.service} is not hardened (I-24)`);
+  const sleep = o.sleep ?? Bun.sleep;
   const before: Snapshot = {
-    bundle: await fleet.readFile(t.sprite, t.bundlePath),
-    files: await eachLimited(t.files, (f) => fleet.readFile(t.sprite, f.path)),
+    bundle: await twice(() => fleet.readFile(t.sprite, t.bundlePath), sleep),
+    files: await eachLimited(t.files, (f) => twice(() => fleet.readFile(t.sprite, f.path), sleep)),
   };
   const want: Expected = { bundle: sha256Hex(bundle), files: t.files.map((f) => sha256Hex(f.data)) };
   const next = `${t.bundlePath}.next`;
