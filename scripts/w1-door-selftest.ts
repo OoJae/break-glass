@@ -9,6 +9,8 @@
  *   bun build test/fixtures/door/stub-glass.ts --target=bun --outfile stub-glass.js
  *   sprite exec -s bg-door -- /.sprite/bin/bun run /home/sprite/bg-door/spike/w1-door-selftest.js \
  *     --dir /home/sprite/bg-door/spike/w1-st --glass …/stub-glass.js --demo-family …/family.demo.json --seed …/binder.seed.json
+ * With --shelf /home/sprite/bg-door/shelf (W5's `shelf build`) the door also pushes the real model shelf (8 streams,
+ * §4.5) and waits for W2's glass to join it, check every sha256 and report the model ready.
  * It uses dev incident ids (8xxxxx), a local desk and its own door home under --dir (the ledger in <dir>/home/agent);
  * the token is read by the token transport from BG_TOKEN_FILE and never printed. One door-token birth (two if the
  * first attempt fails).
@@ -26,9 +28,11 @@ function need(k: string): string {
 }
 const dir = need("dir");
 
+const shelf = args.get("shelf");
 const code = await selftest({
   bundle: new Uint8Array(readFileSync(need("glass"))),
   fakeSeed: new Uint8Array(readFileSync(need("seed"))),
+  ...(shelf ? { shelfDir: shelf } : {}),
   env: {
     ...process.env,
     BG_MODE: "dev",

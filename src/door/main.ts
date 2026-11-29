@@ -47,6 +47,8 @@ export interface StartDoorOptions {
   reapIntervalMs?: number;
   /** Reap strays of this door's id range (default true; the selftest's throwaway door passes false). */
   reapStrays?: boolean;
+  /** The model shelf to push from (default: PATHS.door.shelf on bg-door, none in dev). */
+  shelfDir?: string | null;
 }
 
 /** The desk's tree as a SpriteFs: hg-dev or bgx-desk through the fleet, or a local directory (local:<dir>). */
@@ -139,7 +141,7 @@ export async function startDoor(opts: StartDoorOptions = {}): Promise<DoorHandle
     fakeSeed: opts.fakeSeed ?? (() => new Uint8Array(readFileSync(seedPath))),
     pokeReaper: () => reaperRef.poke?.(),
     holdAwake: cfg.mode === "prod" ? () => heartbeat("bg-door") : undefined,
-    shelfDir: cfg.mode === "prod" ? PATHS.door.shelf : null,
+    shelfDir: opts.shelfDir !== undefined ? opts.shelfDir : cfg.mode === "prod" ? PATHS.door.shelf : null,
   });
   runtimeRef.r = runtime;
   attachRuntime(ctx, runtime);
@@ -198,30 +200,50 @@ async function waitFor<T>(what: string, ms: number, probe: () => Promise<T | nul
   }
 }
 
+/** The selftest's wait for the model after a push (2.6 GB at 8 streams, the join and sha256 check, the warm-up chat). */
+export const MODEL_WAIT_MS = 300_000;
+
 /**
  * Setup B live check (M2): a laptop door births one demo glass in the org's one slot, waits for its ER sheet, resolves
  * it and checks the 404. Its own door home and a local desk by default, so it never touches ~/.bg/door or hg-dev's desk.
+ * With `shelfDir` (a shelf from W5's `shelf build`) the door also pushes the model and the selftest waits for the
+ * glass to report it ready (or failed) before resolving.
  */
-export async function selftest(o: { bundle: Uint8Array; fakeSeed?: Uint8Array; env?: Record<string, string | undefined> }): Promise<number> {
+export async function selftest(o: { bundle: Uint8Array; fakeSeed?: Uint8Array; shelfDir?: string; env?: Record<string, string | undefined> }): Promise<number> {
   const base = o.env ?? process.env;
   if ((base.BG_MODE ?? "dev") !== "dev") throw new Error("selftest runs with dev ids only (BG_MODE=dev)");
   const tmp = mkdtempSync(join(tmpdir(), "bg-selftest-"));
-  const env = { ...base, BG_MODE: "dev", BG_DOOR_HOME: base.BG_DOOR_HOME ?? join(tmp, "home"), BG_DESK: base.BG_DESK ?? `local:${join(tmp, "desk")}`, BG_FAMILY: base.BG_FAMILY ?? "" };
+  const env = {
+    ...base,
+    BG_MODE: "dev",
+    BG_DOOR_HOME: base.BG_DOOR_HOME ?? join(tmp, "home"),
+    BG_DESK: base.BG_DESK ?? `local:${join(tmp, "desk")}`,
+    BG_FAMILY: base.BG_FAMILY ?? "",
+    ...(o.shelfDir ? { BG_SHELF: "push" } : {}),
+  };
   const seed = o.fakeSeed;
-  const door = await startDoor({ env, port: 0, bundle: () => o.bundle, reapStrays: false, ...(seed ? { fakeSeed: () => seed } : {}) });
+  const door = await startDoor({ env, port: 0, bundle: () => o.bundle, reapStrays: false, shelfDir: o.shelfDir ?? null, ...(seed ? { fakeSeed: () => seed } : {}) });
   const fleet = createFleet(transportFromEnv(env), "door", { mode: "dev" });
   try {
     const pin = loadFamilies(doorConfigFromEnv(env)).demo.auth.demo_pin!;
     const res = await fetch(`${door.url}/api/demo`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ demo_pin: pin }) });
     const demo = (await res.json()) as { incident_id?: string; token?: string; error?: string };
     if (!demo.incident_id || !demo.token) throw new Error(`POST /api/demo: ${res.status} ${demo.error ?? ""}`);
-    const view = () => fetch(`${door.url}/api/incidents/${demo.incident_id}?token=${demo.token}`).then((r) => r.json() as Promise<{ state: string; glass: string | null; t_er_sheet_ms: number | null }>);
+    const view = () => fetch(`${door.url}/api/incidents/${demo.incident_id}?token=${demo.token}`).then((r) => r.json() as Promise<{ state: string; glass: string | null; t_er_sheet_ms: number | null; glass_status: { model: string; timings_ms: { model_ready: number | null } } | null }>);
     const live = await waitFor("the ER sheet", 120_000, async () => {
       const v = await view();
       if (v.state === "failed") throw new Error(`incident ${demo.incident_id} failed (glass ${v.glass ?? "none"})`);
       return v.state === "live" ? v : null;
     });
     console.log(`incident ${demo.incident_id}: glass ${live.glass}, PIN → ER sheet ${live.t_er_sheet_ms} ms`);
+    if (o.shelfDir) {
+      const t0 = Date.now();
+      const model = await waitFor("the model", MODEL_WAIT_MS, async () => {
+        const st = (await view()).glass_status;
+        return st && (st.model === "ready" || st.model === "failed") ? st : null;
+      });
+      console.log(`incident ${demo.incident_id}: model ${model.model} ${Date.now() - t0} ms after the ER sheet (glass timings_ms.model_ready ${model.timings_ms.model_ready})`);
+    }
     await fetch(`${door.url}/api/incidents/${demo.incident_id}/resolve`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ token: demo.token }) });
     const done = await waitFor("the resolve", 120_000, async () => {
       const v = await view();
