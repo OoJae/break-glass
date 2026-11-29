@@ -429,3 +429,37 @@ function describe(label: string, m: MessagesResponse): string {
   const unpriced = priceCard(m.model) ? "" : " · unpriced model";
   return `${label}: ${m.model} ${u.input_tokens} in${cache} / ${u.output_tokens} out${thinking} → ${m.stop_reason}${unpriced}`;
 }
+
+// ---------------------------------------------------------------------------------------------
+// One turn with tools (the caller runs the tools and sends tool_result blocks back)
+// ---------------------------------------------------------------------------------------------
+
+export interface ToolDef {
+  name: string;
+  description: string;
+  input_schema: JsonSchema;
+}
+export interface TurnOptions extends BaseOptions {
+  messages: MessageParam[];
+  tools: ToolDef[];
+}
+export interface TurnResult {
+  /** The assistant's content blocks, to append to the conversation as they are. */
+  content: ContentBlock[];
+  text: string;
+  toolUses: Array<{ id: string; name: string; input: unknown }>;
+  stopReason: StopReason;
+  usage: Usage;
+  costUsd: number;
+  model: string;
+  ms: number;
+}
+
+/** One Messages call with tools and `tool_choice: auto`. Throws ClaudeRefusalError on a refusal. */
+export async function turn(opts: TurnOptions): Promise<TurnResult> {
+  const model = resolveModel(opts.model);
+  const body = buildBody(model, opts, { messages: opts.messages, tools: opts.tools, tool_choice: { type: "auto" } });
+  const { res, ms, costUsd } = await send(body, opts, "turn");
+  const toolUses = res.content.filter((b): b is Extract<ContentBlock, { type: "tool_use" }> => b.type === "tool_use").map((b) => ({ id: b.id, name: b.name, input: b.input }));
+  return { content: res.content, text: textOf(res), toolUses, stopReason: res.stop_reason ?? "end_turn", usage: res.usage, costUsd, model: res.model, ms };
+}

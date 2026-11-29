@@ -8,6 +8,7 @@
  *                                  [--budget 0.05]   (live Apify + Pinecone, local Ollama for --page; reports/prep.json)
  *   bun run src/desk/main.ts tabletop [--root <dir>] [--namespace demo] [--n 200]   (Claude writes tabletop/scenarios.json)
  *   bun run src/desk/main.ts tabletop --judge [--scenarios <file>] [--jev …] [--record]   (Jev → decks/deck-1N.json)
+ *   bun run src/desk/main.ts probe [--root <dir>] [--n 30]   (Claude with tools confined to the root → reports/probe.json)
  *
  * Defaults: Jev and Link from backendsFromEnv() (Setup B: fixtures, off); Jev fixtures from BG_JEV_FIXTURES or
  * <root>/fixtures/jev; city memory and lessons from Pinecone unless --city off or BG_CITY=off; the ledger in
@@ -32,6 +33,7 @@ import { PLACE_KINDS, type PlaceKind } from "./places.ts";
 import { PREP_BUDGET_USD, runPrep } from "./prep.ts";
 import { openDesk, runDeskOnce, type DeskOptions } from "./runner.ts";
 import { apifyRuns, apifyStore } from "./sommelier.ts";
+import { runProbes } from "./probe.ts";
 import { judgeScenarios, writeScenarios, type ScenarioFile } from "./tabletop.ts";
 import { ollamaReader } from "./webreader.ts";
 
@@ -44,7 +46,7 @@ const SERVE_POLL_MS = 500;
 const SERVE_ERROR_BACKOFF_MS = 2_000;
 const SERVE_STOP_GRACE_MS = 5_000;
 /** Commands of the full desk (BUILD_SPEC §5 W3) that this version does not have yet. */
-const NOT_BUILT = ["probe", "metrics"];
+const NOT_BUILT = ["metrics"];
 const USAGE = "usage: desk once --root <dir> | serve [--root <dir>] | audit [--canaries <file>] | prep [--namespace <ns>] [--page <url>]\n";
 const PREP_KINDS: readonly PlaceKind[] = ["pharmacy", "parking", "hotel", "urgent_care"];
 
@@ -87,7 +89,7 @@ async function main(argv: readonly string[]): Promise<number> {
     },
   });
   const cmd = positionals[0] ?? "";
-  if (!["once", "serve", "audit", "prep", "tabletop"].includes(cmd)) {
+  if (!["once", "serve", "audit", "prep", "tabletop", "probe"].includes(cmd)) {
     process.stderr.write(NOT_BUILT.includes(cmd) ? `desk: "${cmd}" is not built in this desk version\n` : USAGE);
     return 2;
   }
@@ -100,6 +102,7 @@ async function main(argv: readonly string[]): Promise<number> {
   if (cmd === "audit") return audit(root, values);
   if (cmd === "prep") return prep(root, values);
   if (cmd === "tabletop") return tabletop(root, values);
+  if (cmd === "probe") return probe(root, values);
   const opts = deskOptions(root, values);
   if (cmd === "once") {
     const r = await runDeskOnce(opts);
@@ -208,6 +211,15 @@ async function tabletop(root: string, v: Values): Promise<number> {
   mkdirSync(join(root, "decks"), { recursive: true });
   for (const d of r.decks) writeFileSync(join(root, "decks", `${d.deck_id}.json`), `${JSON.stringify(d)}\n`);
   process.stdout.write(`${JSON.stringify({ decks: r.decks.map((d) => [d.deck_id, d.purpose, d.items.length]), p_source: r.p_source, models: r.models, calls: r.calls, cost_usd: r.cost_usd })}\n`);
+  return 0;
+}
+
+/** The M10 disclosure probes against this desk's root. W5 scores reports/probe.json on the laptop. */
+async function probe(root: string, v: Values): Promise<number> {
+  const { report, cost_usd } = await runProbes(root, Number(v.n ?? 30));
+  mkdirSync(join(root, "reports"), { recursive: true });
+  writeFileSync(join(root, "reports", "probe.json"), `${JSON.stringify(report, null, 2)}\n`);
+  process.stdout.write(`${JSON.stringify({ probes: report.probes.length, tool_calls: report.probes.reduce((t, p) => t + p.tool_calls, 0), model: report.model, cost_usd })}\n`);
   return 0;
 }
 
