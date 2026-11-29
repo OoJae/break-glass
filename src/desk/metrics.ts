@@ -5,7 +5,8 @@
  *
  * Keys (W7's caption names):
  *   M6  m6.jev_calls, m6.jev_cost_usd                     the Jev bill (desk.db's call log)
- *   M7  m7.live_run_s, m7.needs_answered, m7.live_cost_usd  the sommelier's live runs (reports/prep-*.json)
+ *   M7  m7.live_run_s, m7.needs_answered, m7.live_cost_usd, m7.usd_per_answer   the live runs (reports/prep-*.json)
+ *       m7.right_actor.sommelier | .first_result | .fixed   three arms over ten needs (reports/m7-arms.json)
  *   M8  m8.search_from_memory_s                           city lookups (ledger "memory" rows)
  *       m8.canaries, m8.canary_max_similarity, m8.canary_positive_min, m8.canary_exact_hits   (reports/audit.json)
  *   M10 m10.probes                                        probes answered (reports/probe.json); W5 scores m10.disclosed
@@ -14,6 +15,7 @@ import { V, type MetricRecord, type MetricsReport } from "../shared/contracts.ts
 import type { AuditReport } from "./audit.ts";
 import { nearestRank } from "./judgments.ts";
 import type { PrepReport } from "./prep.ts";
+import type { ArmRow } from "./sommelier.ts";
 
 export interface MetricInputs {
   jev: { calls: number; synthetic_calls: number; cost_usd: number; p50_ms: number | null; p95_ms: number | null };
@@ -21,6 +23,8 @@ export interface MetricInputs {
   lookups_ms: number[];
   audit: AuditReport | null;
   prep: PrepReport[];
+  /** M7's three arms (keyless Store reads), or null when not evaluated. */
+  arms?: ArmRow[] | null;
   probes: number | null;
   now: Date;
   git_sha?: string | null;
@@ -44,7 +48,17 @@ export function deskMetrics(x: MetricInputs): MetricsReport {
     records.push(rec({ id: "M7", key: "m7.live_run_s", label: "Live Actor run, start request to items", value: p50, unit: "s", n: ran.length, p50, p95: nearestRank(runS.map((s) => s * 1000), 0.95)! / 1000, source: "reports/prep-*.json", synthetic: false }));
     const answered = ran.filter((s) => s.kept > 0).length;
     records.push(rec({ id: "M7", key: "m7.needs_answered", label: "Needs with at least one validated record", value: round4(answered / ran.length), unit: "ratio", n: ran.length, source: "reports/prep-*.json", synthetic: false, note: ran.map((s) => `${s.need} ${s.kept}/${s.items}`).join(", ").slice(0, 300) }));
-    records.push(rec({ id: "M7", key: "m7.live_cost_usd", label: "Apify spend for the prep, settled", value: round6(x.prep.reduce((t, p) => t + p.cost_usd, 0)), unit: "usd", n: x.prep.reduce((t, p) => t + p.runs.length, 0), source: "reports/prep-*.json", synthetic: false }));
+    const cost = x.prep.reduce((t, p) => t + p.cost_usd, 0);
+    records.push(rec({ id: "M7", key: "m7.live_cost_usd", label: "Apify spend for the prep, settled", value: round6(cost), unit: "usd", n: x.prep.reduce((t, p) => t + p.runs.length, 0), source: "reports/prep-*.json", synthetic: false }));
+    const kept = ran.reduce((t, s) => t + s.kept, 0);
+    if (kept) records.push(rec({ id: "M7", key: "m7.usd_per_answer", label: "Apify spend per validated record", value: round6(cost / kept), unit: "usd", n: kept, source: "reports/prep-*.json", synthetic: false }));
+  }
+  if (x.arms?.length) {
+    const arms = x.arms;
+    for (const arm of ["sommelier", "first_result", "fixed"] as const) {
+      const right = arms.filter((r) => r[arm].right).length;
+      records.push(rec({ id: "M7", key: `m7.right_actor.${arm}`, label: `Right Actor, ${arm.replace("_", " ")} arm (scored by code)`, value: round4(right / arms.length), unit: "ratio", n: arms.length, source: "reports/m7-arms.json (keyless Store reads)", synthetic: false }));
+    }
   }
 
   if (x.lookups_ms.length) {

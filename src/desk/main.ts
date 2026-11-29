@@ -6,6 +6,7 @@
  *   bun run src/desk/main.ts audit [--root <dir>] [--canaries <file>]     (live Pinecone; writes <root>/reports/audit.json)
  *   bun run src/desk/main.ts prep  [--root <dir>] [--namespace demo] [--place <id>] [--kinds a,b] [--page <url>]…
  *                                  [--budget 0.05]   (live Apify + Pinecone, local Ollama for --page; reports/prep-<time>.json)
+ *   bun run src/desk/main.ts prep --arms [--root <dir>]   (M7 shrunk: three arms over ten needs, keyless Store reads only)
  *   bun run src/desk/main.ts tabletop [--root <dir>] [--namespace demo] [--n 200]   (Claude writes tabletop/scenarios.json)
  *   bun run src/desk/main.ts tabletop --judge [--scenarios <file>] [--jev …] [--record]   (Jev → decks/deck-1N.json)
  *   bun run src/desk/main.ts probe [--root <dir>] [--n 30]   (Claude with tools confined to the root → reports/probe.json)
@@ -37,7 +38,7 @@ import { deskMetrics } from "./metrics.ts";
 import { PLACE_KINDS, type PlaceKind } from "./places.ts";
 import { PREP_BUDGET_USD, runPrep, type PrepReport } from "./prep.ts";
 import { openDesk, runDeskOnce, type DeskOptions } from "./runner.ts";
-import { apifyRuns, apifyStore } from "./sommelier.ts";
+import { apifyRuns, apifyStore, evaluateArms, type ArmRow } from "./sommelier.ts";
 import { runProbes } from "./probe.ts";
 import { judgeScenarios, writeScenarios, type ScenarioFile } from "./tabletop.ts";
 import { ollamaReader } from "./webreader.ts";
@@ -68,6 +69,7 @@ type Values = {
   n?: string;
   judge?: boolean;
   scenarios?: string;
+  arms?: boolean;
 };
 
 async function main(argv: readonly string[]): Promise<number> {
@@ -88,6 +90,7 @@ async function main(argv: readonly string[]): Promise<number> {
       budget: { type: "string" },
       n: { type: "string" },
       judge: { type: "boolean" },
+      arms: { type: "boolean" },
       scenarios: { type: "string" },
     },
   });
@@ -171,6 +174,14 @@ async function audit(root: string, v: Values): Promise<number> {
 
 /** The geo-scoped prep for one place of one namespace (default: the demo family's hospital). Prints the report. */
 async function prep(root: string, v: Values): Promise<number> {
+  if (v.arms) {
+    const rows = await evaluateArms(apifyStore("desk-prep"));
+    const report = { v: 1, generated_at: new Date().toISOString(), scored_by: "code: a feasible Actor whose schema fits the kind of need", rows };
+    mkdirSync(join(root, "reports"), { recursive: true });
+    writeFileSync(join(root, "reports", "m7-arms.json"), `${JSON.stringify(report, null, 2)}\n`);
+    process.stdout.write(`${JSON.stringify(report)}\n`);
+    return 0;
+  }
   const namespace = v.namespace ?? "demo";
   const { config, issues } = loadDeskConfig(root, namespace);
   if (!config) throw new RangeError(`prep: no desk config for ${namespace} in ${root}: ${issues[0] ?? "missing"}`);
@@ -252,6 +263,7 @@ async function metrics(root: string): Promise<number> {
     lookups_ms: ledger().recent(5000, "memory").filter((r) => r.endpoint === "city lookup").map((r) => r.ms),
     audit: read<AuditReport>(AUDIT_REPORT),
     prep: names.flatMap((n) => read<PrepReport>(n) ?? []),
+    arms: read<{ rows: ArmRow[] }>("m7-arms.json")?.rows ?? null,
     probes: read<{ probes?: unknown[] }>("probe.json")?.probes?.length ?? null,
     now: new Date(),
   });

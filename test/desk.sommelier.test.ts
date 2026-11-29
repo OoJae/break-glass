@@ -8,7 +8,7 @@ import { RUN_CEILING_USD, startRun } from "../src/partners/apify.ts";
 import { hoursFromStruct, openAt } from "../src/desk/hours.ts";
 import { parseDayHours, placeRecord, weekHours, type RunMeta } from "../src/desk/places.ts";
 import { keepRelevant, runPrep } from "../src/desk/prep.ts";
-import { RUN_CAP_USD, chooseActor, estimateUsd, runWithFallback, scoreCard, sommelierCandidates } from "../src/desk/sommelier.ts";
+import { M7_NEEDS, RUN_CAP_USD, chooseActor, estimateUsd, evaluateArms, runWithFallback, scoreCard, sommelierCandidates } from "../src/desk/sommelier.ts";
 import { readPageFacts, timesIn, verifiedFact, type ReaderPort } from "../src/desk/webreader.ts";
 import type { PineconeRecord } from "../src/partners/pinecone.ts";
 import { validateEnvelope, type JevPort } from "../src/shared/contracts.ts";
@@ -79,6 +79,19 @@ describe("the feasibility gate and the score", () => {
     expect([out.card.actor, out.items.length]).toEqual(["compass/google-maps-extractor", 1]);
     const none = runs({}, new Set(["scraperlink", "compass"]));
     await expect(runWithFallback(none, c, "places", { query: "x", lat: 0, lng: 0, radiusKm: 1, startUrls: [] })).rejects.toThrow(/no places Actor answered/);
+  });
+});
+
+describe("M7, shrunk: three arms over ten needs, scored by code", () => {
+  test("the sommelier picks a feasible Actor it can fill; the raw first result and the fixed favourite do not", async () => {
+    expect(M7_NEEDS.length).toBe(10);
+    expect(new Set(M7_NEEDS.map((n) => n.cls))).toEqual(new Set(["places", "page_facts"]));
+    const rows = await evaluateArms(store(), M7_NEEDS.filter((n) => ["pharmacy_24h", "visiting_hours"].includes(n.need)));
+    expect(rows.map((r) => [r.need, r.sommelier.actor, r.sommelier.right, r.first_result.actor, r.first_result.right, r.fixed.right])).toEqual([
+      ["pharmacy_24h", "scraperlink/google-maps-scraper", true, "someone/etsy-scraper", false, false],
+      ["visiting_hours", "apify/website-content-crawler", true, "someone/etsy-scraper", false, false],
+    ]);
+    expect(rows[0]!.fixed.reason).toBe("minimum cap $0.5 above our $0.1");
   });
 });
 

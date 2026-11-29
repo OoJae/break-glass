@@ -244,3 +244,61 @@ export async function runWithFallback(runs: RunPort, choice: Choice, cls: NeedCl
 
 const clamp01 = (x: number) => Math.min(1, Math.max(0, x));
 const r3 = (x: number) => Math.round(x * 1000) / 1000;
+
+// ---------------------------------------------------------------------------------------------
+// M7, shrunk: three arms over about ten needs, scored by code from keyless Store reads (no run, no cost)
+// ---------------------------------------------------------------------------------------------
+
+export interface ArmNeed {
+  need: string;
+  cls: NeedClass;
+  /** How a family member would say it: the "first search result" arm searches the Store with this. */
+  phrase: string;
+  /** The sommelier's tool query. */
+  tool: string;
+}
+/** Ten needs across both kinds (BUILD_SPEC §5 W3 "M7, shrunk"). */
+export const M7_NEEDS: readonly ArmNeed[] = [
+  { need: "pharmacy_24h", cls: "places", phrase: "24 hour pharmacy near the hospital", tool: "google maps pharmacy" },
+  { need: "parking", cls: "places", phrase: "hospital parking tonight", tool: "google maps parking" },
+  { need: "hotel_near", cls: "places", phrase: "hotel near the hospital", tool: "google maps hotel" },
+  { need: "urgent_care", cls: "places", phrase: "urgent care open now", tool: "google maps urgent care" },
+  { need: "pet_boarding", cls: "places", phrase: "pet boarding tonight", tool: "google maps pet boarding" },
+  { need: "grocery_24h", cls: "places", phrase: "grocery store open all night", tool: "google maps grocery store" },
+  { need: "gas_station_24h", cls: "places", phrase: "24 hour gas station", tool: "google maps gas station" },
+  { need: "laundromat", cls: "places", phrase: "laundromat near me", tool: "google maps laundromat" },
+  { need: "visiting_hours", cls: "page_facts", phrase: "hospital visiting hours", tool: "website content crawler" },
+  { need: "cafeteria_hours", cls: "page_facts", phrase: "hospital cafeteria hours", tool: "website content crawler" },
+];
+/** The fixed-generic arm: the Store's favourite Maps Actor, used for every need whatever its kind. */
+export const FIXED_ACTOR = "compass/crawler-google-places";
+
+export interface ArmPick {
+  actor: string | null;
+  /** Scored by code: a feasible Actor whose schema fits this kind of need (and, for the sommelier, one it can fill). */
+  right: boolean;
+  reason: string | null;
+}
+export interface ArmRow {
+  need: string;
+  cls: NeedClass;
+  sommelier: ArmPick;
+  first_result: ArmPick;
+  fixed: ArmPick;
+}
+
+export async function evaluateArms(store: StorePort, needs: readonly ArmNeed[] = M7_NEEDS): Promise<ArmRow[]> {
+  const [owner] = FIXED_ACTOR.split("/");
+  const fixedCand = (await store.search({ username: owner! })).find((c) => c.fullName === FIXED_ACTOR) ?? null;
+  const fixedDet = fixedCand ? await store.details(FIXED_ACTOR) : null;
+  const rows: ArmRow[] = [];
+  for (const n of needs) {
+    const choice = await chooseActor(store, n.cls, n.phrase, n.tool);
+    const first = (await store.search({ search: n.phrase }))[0] ?? null;
+    const firstCard = first ? scoreCard(first, await store.details(first.fullName), n.cls) : null;
+    const fixedCard = fixedCand ? scoreCard(fixedCand, fixedDet, n.cls) : null;
+    const pick = (c: Card | null, needRecipe: boolean): ArmPick => ({ actor: c?.actor ?? null, right: !!c && c.feasible && (!needRecipe || c.has_recipe), reason: c ? (c.reasons[0] ?? null) : "no candidate" });
+    rows.push({ need: n.need, cls: n.cls, sommelier: pick(choice.chosen, true), first_result: pick(firstCard, false), fixed: pick(fixedCard, false) });
+  }
+  return rows;
+}

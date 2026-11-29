@@ -24,6 +24,17 @@ describe("desk metrics", () => {
     expect(by["m8.search_from_memory_s"]).toMatchObject({ value: 0.947, p95: 1.524, n: 3 });
     expect(by["m8.canary_max_similarity"]).toMatchObject({ value: 0.1996, note: "pass: below 0.4627 (positive_min minus 0.15)" });
     expect(by["m10.probes"]).toBeUndefined();
+    expect(by["m7.usd_per_answer"]).toMatchObject({ value: 0.001192, n: 13 });
+  });
+
+  test("M7's arms are reported as right-Actor rates", () => {
+    const pick = (right: boolean) => ({ actor: "x/y", right, reason: null });
+    const rows = [
+      { need: "pharmacy_24h", cls: "places" as const, sommelier: pick(true), first_result: pick(false), fixed: pick(false) },
+      { need: "visiting_hours", cls: "page_facts" as const, sommelier: pick(true), first_result: pick(true), fixed: pick(false) },
+    ];
+    const by = Object.fromEntries(deskMetrics(inputs({ arms: rows })).records.map((x) => [x.key, x.value]));
+    expect([by["m7.right_actor.sommelier"], by["m7.right_actor.first_result"], by["m7.right_actor.fixed"]]).toEqual([1, 0.5, 0]);
   });
 
   test("no Jev calls is not a measurement either; a live-only bill is", () => {
