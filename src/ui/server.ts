@@ -32,6 +32,9 @@
  *     stream is 429 rate_limited, over the total 503 not_available. A request with no X-Forwarded-For ("direct": the
  *     laptop door, where every client is the same key) counts toward the total only;
  *   - a request that is not a stream gets the short idle limit (IDLE_TIMEOUT_S.request); a stream keeps the long one.
+ *
+ * No error shows Bun's development page, which names the door's paths and source lines (SEC-06): a Host that is not a
+ * URL authority is 400 bad_request, and anything that throws is 500 internal.
  */
 import type { Server } from "bun";
 import { fileURLToPath } from "node:url";
@@ -79,6 +82,8 @@ export const SSE_MAX_QUEUED_BYTES = 256 * 1024;
 export const IDLE_TIMEOUT_S = { request: 60, stream: 255 } as const;
 /** What a refused stream is told: try again in this many seconds. */
 const STREAM_RETRY_S = 30;
+/** No static file has a path this long (the longest is under 30 characters). */
+const MAX_STATIC_PATH = 128;
 const AUDIENCE_RE = /^(public|incident:[0-9]{4,6}|phone:ph-[0-9a-z]{4,12})$/;
 
 /** Static pages served by the door (API_ROUTES owner W4). The token stays in the path; the page reads it from location. */
@@ -265,12 +270,17 @@ function intParam(url: URL, name: string, fallback: number, max: number): number
   return Number.isInteger(n) && n >= 1 ? Math.min(n, max) : fallback;
 }
 
+/** A file under public/, or null: a path no static file could have, or one the filesystem refuses (SEC-06). */
 async function staticFile(path: string, html: boolean): Promise<Response | null> {
-  if (!/^[\w./-]+$/.test(path) || path.split("/").some((seg) => seg === "" || seg.startsWith("."))) return null;
-  const file = Bun.file(PUBLIC_DIR + path);
-  if (!(await file.exists())) return null;
-  const headers = { ...SECURITY_HEADERS, "cache-control": html ? "no-store" : "no-cache" };
-  return new Response(file, { headers });
+  if (path.length > MAX_STATIC_PATH || !/^[\w./-]+$/.test(path) || path.split("/").some((seg) => seg === "" || seg.startsWith("."))) return null;
+  try {
+    const file = Bun.file(PUBLIC_DIR + path);
+    if (!(await file.exists())) return null;
+    const headers = { ...SECURITY_HEADERS, "cache-control": html ? "no-store" : "no-cache" };
+    return new Response(file, { headers });
+  } catch {
+    return null;
+  }
 }
 
 export function startServer({ port = Number(process.env.PORT ?? 8080), extraRoutes = [], viewer, streamLimits = {}, idleTimeoutS = IDLE_TIMEOUT_S.request }: ServerOptions = {}) {
@@ -401,13 +411,30 @@ export function startServer({ port = Number(process.env.PORT ?? 8080), extraRout
   return Bun.serve({
     port,
     idleTimeout: idleTimeoutS,
+    // Never Bun's development error page (cwd, install paths, source lines), whatever NODE_ENV says (SEC-06).
+    development: false,
     async fetch(req, server) {
-      const url = new URL(req.url);
-      for (const h of extraRoutes) {
-        const res = await h(req, url);
-        if (res) return res;
+      let url: URL;
+      try {
+        url = new URL(req.url);
+      } catch {
+        return apiError(400, "bad_request");
       }
-      return core(req, url, server);
+      try {
+        for (const h of extraRoutes) {
+          const res = await h(req, url);
+          if (res) return res;
+        }
+        return await core(req, url, server);
+      } catch (err) {
+        // The error's name only: its message can carry a path or a token.
+        console.error(`ui: a ${req.method} request failed (${(err as Error)?.name ?? "error"})`);
+        return apiError(500, "internal");
+      }
+    },
+    error(err) {
+      console.error(`ui: a request failed (${err?.name ?? "error"})`);
+      return apiError(500, "internal");
     },
   });
 }

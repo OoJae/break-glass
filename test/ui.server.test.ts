@@ -396,6 +396,23 @@ describe("routes", () => {
   });
 });
 
+/** One raw HTTP/1.1 exchange on its own connection (the request should say Connection: close): status, head and body. */
+function rawHttp(port: number, request: string): Promise<{ status: number; head: string; body: string }> {
+  return new Promise((resolve, reject) => {
+    const sock = createConnection(port, "127.0.0.1", () => sock.write(request));
+    let buf = "";
+    sock.setEncoding("utf8");
+    sock.on("data", (d: string) => (buf += d));
+    sock.on("error", reject);
+    sock.on("close", () => {
+      const at = buf.indexOf("\r\n\r\n");
+      const head = at < 0 ? buf : buf.slice(0, at);
+      resolve({ status: Number(head.split(" ")[1]), head, body: at < 0 ? "" : buf.slice(at + 4) });
+    });
+    setTimeout(() => sock.destroy(), 3000);
+  });
+}
+
 /** A client that sends one stream request and then never reads a byte. */
 function stalledClient(port: number, path: string, headers: Record<string, string> = {}) {
   const extra = Object.entries(headers).map(([k, v]) => `${k}: ${v}\r\n`).join("");
@@ -548,3 +565,50 @@ describe("streams cannot fill the door's memory or take every slot (SEC-07)", ()
   );
 });
 
+describe("no error shows Bun's development page (SEC-06)", () => {
+  const leaks = (text: string) => /__bunfallback|server\.ts|node_modules|ENAMETOOLONG|\/Users\/|\/home\//.test(text);
+
+  test("a Host that is not a URL authority is 400 bad_request in JSON", async () => {
+    for (const host of ["localhost:99999999", "[", "a b", "user@x"]) {
+      for (const path of ["/drill", "/api/ledger", "/events"]) {
+        const r = await rawHttp(server.port!, `GET ${path} HTTP/1.1\r\nHost: ${host}\r\nConnection: close\r\n\r\n`);
+        expect({ host, path, status: r.status }).toEqual({ host, path, status: 400 });
+        expect(r.head.toLowerCase()).toContain("content-type: application/json");
+        expect(JSON.parse(r.body)).toEqual({ error: "bad_request" });
+      }
+    }
+  });
+
+  test("a long path is a plain 404; a route that throws is 500 internal in JSON; neither names a file", async () => {
+    const s = startServer({
+      port: 0,
+      extraRoutes: [
+        (_req, url) => {
+          if (url.pathname === "/boom") throw new Error(`failed at ${import.meta.path}`);
+          return undefined;
+        },
+      ],
+    });
+    const url = `http://127.0.0.1:${s.port}`;
+    const errors = spyOn(console, "error").mockImplementation(() => {});
+    try {
+      for (const path of [`/${"a".repeat(1100)}`, `/js/${"a".repeat(1100)}`, `/${"a".repeat(300)}.html`]) {
+        const res = await fetch(url + path);
+        const text = await res.text();
+        expect({ path: path.slice(0, 12), status: res.status }).toEqual({ path: path.slice(0, 12), status: 404 });
+        expect(leaks(text)).toBe(false);
+      }
+      const boom = await fetch(`${url}/boom`);
+      expect(boom.status).toBe(500);
+      expect(boom.headers.get("content-type")).toContain("application/json");
+      const body = await boom.text();
+      expect(JSON.parse(body)).toEqual({ error: "internal" });
+      expect(leaks(body)).toBe(false);
+      expect(errors.mock.calls.flat().join(" ")).not.toContain(import.meta.path);
+      expect((await fetch(`${url}/drill`)).status).toBe(200);
+    } finally {
+      errors.mockRestore();
+      s.stop(true);
+    }
+  });
+});
