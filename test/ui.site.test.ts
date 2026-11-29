@@ -9,11 +9,11 @@ import { join } from "node:path";
 import { V, validateReplay, type PageView, type ReplayFile } from "../src/shared/contracts.ts";
 import { pathToken } from "../src/ui/public/js/net.js";
 import { labelQuestion, renderInbox, renderLabelItem, sync } from "../src/ui/public/js/render.js";
-import { ATTEMPT_TIMEOUT_MS, RETRY_DELAYS_MS, TREE_AFTER_MS, attempt, doorOrigin, retryable, scanError, tap, withRetries, type ScanClock } from "../src/ui/public/js/scan.js";
+import { CONFIG_TIMEOUT_MS, RETRY_DELAYS_MS, SCAN_TIMEOUT_MS, TREE_AFTER_MS, attempt, doorOrigin, postScan, retryable, scanError, tap, withRetries } from "../src/ui/public/js/scan.js";
 import * as siteStore from "../src/ui/public/js/store.js";
 import { syntheticDeck } from "../src/ui/fake-door.ts";
 import { startServer } from "../src/ui/server.ts";
-import { allElements, doc, fakeDocument, type FakeElement } from "./ui.helpers.test.ts";
+import { allElements, doc, fakeDocument, virtualClock, type FakeElement } from "./ui.helpers.test.ts";
 import { SITE_COPY_COMMAND, SITE_SHARED, siteIndex } from "./ui.site-files.test.ts";
 
 process.env.AGENT_HOME ??= mkdtempSync(join(tmpdir(), "bg-ui-site-"));
@@ -162,32 +162,66 @@ describe("the scan page (M4)", () => {
     expect(scanError(423, { error: "locked" })).toContain("locked for an hour");
   });
 
-  test("a POST that never answers: each try gives up after 5 s, the retries run, and the phone tree shows 10 s after the tap", async () => {
+  test("a POST that never answers: each try gives up after 25 s, the retries run, and the phone tree shows 10 s after the tap", async () => {
     const clock = virtualClock();
     const starts: number[] = [];
-    let aborts = 0;
+    const aborts: number[] = [];
     const tree: number[] = [];
     const done = tap({
       door: async () => "https://door.example",
-      post: () =>
-        attempt(
-          (signal) => {
+      post: (origin) =>
+        postScan(
+          (_url, init) => {
             starts.push(clock.now());
-            signal.addEventListener("abort", () => aborts++);
+            init.signal?.addEventListener("abort", () => aborts.push(clock.now()));
             return new Promise<never>(() => {});
           },
-          ATTEMPT_TIMEOUT_MS,
+          origin,
+          { cap: "c".repeat(22), pin: "1234", drill: true },
           clock,
         ),
       showTree: () => void tree.push(clock.now()),
       clock,
     });
-    await clock.run(60_000);
+    await clock.run(200_000);
     expect(await done).toEqual({ status: 0, body: null, origin: "https://door.example", sent: true });
-    expect(ATTEMPT_TIMEOUT_MS).toBe(5000);
-    expect(starts).toEqual([0, 6000, 13_000, 22_000]);
-    expect(aborts).toBe(4);
+    expect(SCAN_TIMEOUT_MS).toBe(25_000);
+    expect(starts).toEqual([0, 26_000, 53_000, 82_000]);
+    expect(aborts).toEqual([25_000, 51_000, 78_000, 107_000]);
     expect(tree).toEqual([10_000]);
+  });
+
+  test("a scan the door answers 200 after 7 s goes once, and its token is the answer (R1)", async () => {
+    // The door pages everyone before it answers (a Pushover call may take 15 s). A 5 s limit sent this POST 4 times:
+    // 4 drill incidents, or 4 PIN tries, for one tap.
+    const clock = virtualClock();
+    const posts: Array<{ at: number; url: string }> = [];
+    const tree: number[] = [];
+    const done = tap({
+      door: async () => "https://door.example",
+      post: (origin) =>
+        postScan(
+          (url, init) => {
+            posts.push({ at: clock.now(), url });
+            return new Promise<Response>((resolve, reject) => {
+              init.signal?.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")));
+              clock.after(7000, () => resolve(Response.json({ incident_id: "800123", state: "paging", token: TOKEN })));
+            });
+          },
+          origin,
+          { cap: "c".repeat(22), pin: "1234", drill: true },
+          clock,
+        ),
+      showTree: () => void tree.push(clock.now()),
+      clock,
+    });
+    await clock.run(200_000);
+    expect(posts).toEqual([{ at: 0, url: "https://door.example/api/scan" }]);
+    expect(await done).toEqual({ status: 200, body: { incident_id: "800123", state: "paging", token: TOKEN }, origin: "https://door.example", sent: true });
+    expect(tree).toEqual([]);
+    // The limits are separate: config.json is a static file; the POST waits longer than the door's slowest answer.
+    expect(CONFIG_TIMEOUT_MS).toBe(5000);
+    expect(SCAN_TIMEOUT_MS).toBeGreaterThan(15_000 + 2000);
   });
 
   test("config.json that hangs does not hold the phone tree back; the POST waits for it and goes to its door", async () => {
@@ -233,13 +267,13 @@ describe("the scan page (M4)", () => {
 
   test("an attempt keeps an answer that comes in time; a network error is no answer", async () => {
     const clock = virtualClock();
-    expect(await attempt(async () => ({ status: 401, body: { error: "bad_pin" } }), ATTEMPT_TIMEOUT_MS, clock)).toEqual({ status: 401, body: { error: "bad_pin" } });
+    expect(await attempt(async () => ({ status: 401, body: { error: "bad_pin" } }), CONFIG_TIMEOUT_MS, clock)).toEqual({ status: 401, body: { error: "bad_pin" } });
     expect(
       await attempt(
         async () => {
           throw new TypeError("Failed to fetch");
         },
-        ATTEMPT_TIMEOUT_MS,
+        CONFIG_TIMEOUT_MS,
         clock,
       ),
     ).toEqual({ status: 0, body: null });
@@ -252,39 +286,9 @@ describe("the scan page (M4)", () => {
       expect(html).toMatch(/<p id="tree-plain">[^<]*in the order you know\.<\/p>/);
       expect(html).toMatch(/<p id="trying" class="note" hidden>/);
     }
-    const scan = read(join(PUBLIC, "js/scan.js"));
-    expect(scan).toContain('$("#binder").hidden = false;\n      $("#tree-plain").hidden = true;\n      $("#tree-binder").hidden = false;');
+    // What the page does with them is in test/ui.scan-page.test.ts (boot() on a stand-in page).
   });
 });
-
-/** A virtual clock for scan.js: timers fire in time order as the test runs it forward, with promises settling in between. */
-function virtualClock(): ScanClock & { now(): number; run(until: number): Promise<void> } {
-  let now = 0;
-  let seq = 0;
-  const timers = new Map<number, { at: number; fn: () => void }>();
-  const settle = () => new Promise<void>((resolve) => setImmediate(resolve));
-  const clock = {
-    now: () => now,
-    after(ms: number, fn: () => void) {
-      const id = ++seq;
-      timers.set(id, { at: now + ms, fn });
-      return () => void timers.delete(id);
-    },
-    sleep: (ms: number) => new Promise<void>((resolve) => clock.after(ms, resolve)),
-    async run(until: number) {
-      for (;;) {
-        await settle();
-        const next = [...timers].sort((a, b) => a[1].at - b[1].at || a[0] - b[0])[0];
-        if (!next || next[1].at > until) break;
-        timers.delete(next[0]);
-        now = next[1].at;
-        next[1].fn();
-      }
-      now = until;
-    },
-  };
-  return clock;
-}
 
 describe("site/ (M4)", () => {
   test("the Pages copy keeps the scan page for offline use: the worker holds exactly the page's own files", () => {

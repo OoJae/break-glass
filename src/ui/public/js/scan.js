@@ -3,15 +3,24 @@
 // 911 and the phone-tree message never wait for the network: the tree shows TREE_AFTER_MS after the tap, whatever
 // config.json or the door do. The PIN goes only to the door: a Pages copy whose config.json names no door sends nothing.
 // The Pages copy keeps itself for offline use after one visit (site/sw.js). No imports, so the Pages copy stands alone.
+// The page may run with an index.html from another release (a cached copy), so every element but the form is optional.
 
 /** Waits before the 2nd, 3rd and 4th tries (BUILD_SPEC §5 W4); after TREE_AFTER_MS without an answer, the phone tree. */
 export const RETRY_DELAYS_MS = [1000, 2000, 4000];
 export const TREE_AFTER_MS = 10_000;
-/** A try (config.json or one POST) with no answer after this long counts as no answer at all (status 0). */
-export const ATTEMPT_TIMEOUT_MS = 5000;
+/** A config.json try (a small static file) with no answer after this long counts as no answer at all (status 0). */
+export const CONFIG_TIMEOUT_MS = 5000;
+/**
+ * A scan POST with no answer after this long counts as no answer, and only then is it sent again. The door answers
+ * after it has paged everyone on call, and one Pushover call may take 15 s, after a cold wake and argon2id. A POST the
+ * door is still answering must not go again: each copy would open another drill incident or use another PIN try. The
+ * phone tree never waits for it.
+ */
+export const SCAN_TIMEOUT_MS = 25_000;
 const CAPABILITY_RE = /^[A-Za-z0-9_-]{22}$/;
 const NO_ANSWER = { status: 0, body: null };
 const NO_DOOR_TEXT = "This copy of the page does not know the family's door, so your PIN was not sent. Call 911, then the people on the plan.";
+const NEEDS_CARD_TEXT = "This page needs the link from the fridge card (it ends in #c=…). You can still call 911 and the people on the plan.";
 
 const ERROR_TEXT = {
   bad_capability: "This card's link is not valid. Call 911 and the people on the plan.",
@@ -42,7 +51,7 @@ const realClock = {
 };
 
 /** send(signal) once. No answer within `ms`, or a network error, resolves to { status: 0 }; the abort stops the request. */
-export async function attempt(send, ms = ATTEMPT_TIMEOUT_MS, clock = realClock) {
+export async function attempt(send, ms, clock = realClock) {
   const ctrl = new AbortController();
   let cancel = () => {};
   const late = new Promise((resolve) => {
@@ -103,72 +112,113 @@ export async function tap({ door, post, showTree, clock = realClock }) {
   return { ...last, origin, sent: true };
 }
 
-/**
- * The Pages copy names its config file on <body data-config>: its JSON, with the same tries as the POST, or null (the
- * door's own copy, or no file after the last try).
- */
-async function config() {
-  const file = document.body.dataset.config;
-  if (!file) return null;
-  const r = await withRetries(() =>
-    attempt(async (signal) => {
-      const res = await fetch(file, { cache: "no-store", signal });
-      return { status: res.status, body: res.ok ? await res.json() : null };
-    }),
+/** The Pages copy's config.json, each try limited to CONFIG_TIMEOUT_MS with the POST's retries; null when no good file came. */
+export async function loadConfig(file, fetchFn, clock = realClock) {
+  const r = await withRetries(
+    () =>
+      attempt(
+        async (signal) => {
+          const res = await fetchFn(file, { cache: "no-store", signal });
+          return { status: res.status, body: res.ok ? await res.json() : null };
+        },
+        CONFIG_TIMEOUT_MS,
+        clock,
+      ),
+    clock.sleep,
   );
   return r.status === 200 && r.body && typeof r.body === "object" ? r.body : null;
 }
 
-function boot() {
-  const $ = (sel) => document.querySelector(sel);
-  const status = (text) => ($("#status").textContent = text);
-  const pagesCopy = Boolean(document.body.dataset.config);
-  const cap = new URLSearchParams(location.hash.slice(1)).get("c");
-  const show = (c) => {
-    if (!c) return null;
-    if (typeof c.family_label === "string" && c.family_label) $("#family").textContent = `Break Glass · ${c.family_label}`;
-    if (typeof c.box_binder_url === "string" && c.box_binder_url.startsWith("https://")) {
-      $("#binder").setAttribute("href", c.box_binder_url);
-      $("#binder").hidden = false;
-      $("#tree-plain").hidden = true;
-      $("#tree-binder").hidden = false;
-    }
-    return c;
+/** One scan POST to the door, limited to SCAN_TIMEOUT_MS: the door's JSON answer, or null for a body that is not JSON. */
+export function postScan(fetchFn, origin, scan, clock = realClock) {
+  return attempt(
+    async (signal) => {
+      const res = await fetchFn(`${origin}/api/scan`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(scan), signal });
+      return { status: res.status, body: await res.json().catch(() => null) };
+    },
+    SCAN_TIMEOUT_MS,
+    clock,
+  );
+}
+
+/** What the page takes from the browser. Tests pass a fake page, a fake fetch and a virtual clock. */
+function browser() {
+  return { document, hash: location.hash, fetch: (url, init) => fetch(url, init), assign: (url) => location.assign(url), clock: realClock };
+}
+
+/**
+ * Wire the page. The Pages copy names its config file on <body data-config>; the door's own copy has none. A tap starts
+ * its tree timer and its POST before it touches anything optional on the page.
+ */
+export function boot(env = browser()) {
+  const { clock } = env;
+  const $ = (sel) => env.document.querySelector(sel);
+  const hide = (sel, hidden) => {
+    const el = $(sel);
+    if (el) el.hidden = hidden;
   };
-  let loaded = config().then(show);
-  // The door for a tap: config.json from page load, or one more try if that one did not come.
-  const door = async () => doorOrigin(pagesCopy, (await loaded) ?? (await (loaded = config().then(show))));
+  const status = (text) => {
+    const el = $("#status");
+    if (el) el.textContent = text;
+  };
+  const file = env.document.body?.dataset?.config ?? "";
+  const pagesCopy = Boolean(file);
+  const cap = new URLSearchParams(String(env.hash ?? "").slice(1)).get("c");
+  const capOk = typeof cap === "string" && CAPABILITY_RE.test(cap);
+  /** What config.json says for people (the family's name, the binder link); the door never waits on it. */
+  const show = (c) => {
+    if (!c) return;
+    const family = $("#family");
+    if (family && typeof c.family_label === "string" && c.family_label) family.textContent = `Break Glass · ${c.family_label}`;
+    const binder = $("#binder");
+    if (binder && typeof c.box_binder_url === "string" && c.box_binder_url.startsWith("https://")) {
+      binder.setAttribute("href", c.box_binder_url);
+      binder.hidden = false;
+      hide("#tree-plain", true);
+      hide("#tree-binder", false);
+    }
+  };
+  const config = () => {
+    const p = file ? loadConfig(file, env.fetch, clock) : Promise.resolve(null);
+    void p.then(show);
+    return p;
+  };
+  let loaded = config();
+  // The door for a tap: config.json from page load, or one more round of tries if that one did not come.
+  const door = async () => {
+    let c = await loaded;
+    if (c === null && pagesCopy) c = await (loaded = config());
+    return doorOrigin(pagesCopy, c);
+  };
 
-  if (!cap || !CAPABILITY_RE.test(cap)) status("This page needs the link from the fridge card (it ends in #c=…). You can still call 911 and the people on the plan.");
-
-  $("#scan").addEventListener("submit", async (e) => {
+  if (!capOk) status(NEEDS_CARD_TEXT);
+  const form = $("#scan");
+  if (!form) return;
+  let busy = false;
+  form.addEventListener("submit", async (e) => {
     e.preventDefault();
-    if (!cap || !CAPABILITY_RE.test(cap)) return;
-    const form = e.currentTarget;
-    const pin = form.elements.namedItem("pin").value.trim();
-    const drill = form.elements.namedItem("drill").checked;
+    if (!capOk || busy) return;
+    busy = true;
+    const pin = String(form.elements?.namedItem("pin")?.value ?? "").trim();
+    const drill = form.elements?.namedItem("drill")?.checked === true;
+    const running = tap({ door, post: (origin) => postScan(env.fetch, origin, { cap, pin, drill }, clock), showTree: () => hide("#tree", false), clock });
+    // A tap starts clean: the tree comes back by this tap's own timer or answer, never left over from an earlier tap.
+    hide("#tree", true);
+    hide("#trying", false);
     const button = form.querySelector("button");
-    button.disabled = true;
-    $("#trying").hidden = false;
+    if (button) button.disabled = true;
     status("Paging everyone on call…");
-    const r = await tap({
-      door,
-      post: (origin) =>
-        attempt(async (signal) => {
-          const res = await fetch(`${origin}/api/scan`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ cap, pin, drill }), signal });
-          return { status: res.status, body: await res.json().catch(() => null) };
-        }),
-      showTree: () => ($("#tree").hidden = false),
-    });
-    button.disabled = false;
-    $("#trying").hidden = true;
+    const r = await running.catch(() => ({ ...NO_ANSWER, origin: null, sent: true }));
+    busy = false;
+    if (button) button.disabled = false;
+    hide("#trying", true);
     if (r.status === 200 && r.body?.token) {
-      $("#tree").hidden = true;
+      hide("#tree", true);
       status(`Everyone on call has been paged (incident ${r.body.incident_id}). Opening it…`);
-      location.assign(`${r.origin}/drill#t=${r.body.token}`);
+      env.assign(`${r.origin}/drill#t=${r.body.token}`);
       return;
     }
-    if (retryable(r.status)) $("#tree").hidden = false;
+    if (retryable(r.status)) hide("#tree", false);
     status(!r.sent ? NO_DOOR_TEXT : r.status === 0 ? "The door did not answer." : scanError(r.status, r.body));
   });
 }

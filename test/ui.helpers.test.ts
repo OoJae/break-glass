@@ -170,6 +170,44 @@ export function allElements(n: FakeElement): FakeElement[] {
   return [n, ...n.children.flatMap(allElements)];
 }
 
+/** A virtual clock for scan.js: timers fire in time order as the test runs it forward, with promises settling in between. */
+export interface VirtualClock {
+  now(): number;
+  after(ms: number, fn: () => void): () => void;
+  sleep(ms: number): Promise<void>;
+  /** Fire every timer due by `until`, letting promises (a Response body too) settle before each one. */
+  run(until: number): Promise<void>;
+}
+export function virtualClock(): VirtualClock {
+  let now = 0;
+  let seq = 0;
+  const timers = new Map<number, { at: number; fn: () => void }>();
+  const settle = async () => {
+    for (let i = 0; i < 8; i++) await new Promise<void>((resolve) => setImmediate(resolve));
+  };
+  const clock: VirtualClock = {
+    now: () => now,
+    after(ms: number, fn: () => void) {
+      const id = ++seq;
+      timers.set(id, { at: now + ms, fn });
+      return () => void timers.delete(id);
+    },
+    sleep: (ms: number) => new Promise<void>((resolve) => clock.after(ms, resolve)),
+    async run(until: number) {
+      for (;;) {
+        await settle();
+        const next = [...timers].sort((a, b) => a[1].at - b[1].at || a[0] - b[0])[0];
+        if (!next || next[1].at > until) break;
+        timers.delete(next[0]);
+        now = next[1].at;
+        next[1].fn();
+      }
+      now = until;
+    },
+  };
+  return clock;
+}
+
 /** Poll until `cond()` holds, or throw after `ms`. */
 export async function waitFor(cond: () => boolean, ms = 3000, what = "condition"): Promise<void> {
   const until = Date.now() + ms;
