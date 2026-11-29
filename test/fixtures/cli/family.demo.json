@@ -1,0 +1,77 @@
+{
+  "v": 1,
+  "family_id": "demo",
+  "label": "Demo Family (synthetic test fixture)",
+  "tz": "America/Chicago",
+  "subject": {
+    "person": "dad",
+    "label": "Dad"
+  },
+  "box_root": "Demo Family",
+  "owner": "child_b",
+  "roster": [
+    {
+      "role": "child_b",
+      "display_name": "Ben",
+      "rank": 1,
+      "pushover_user": null,
+      "can": [
+        "pets"
+      ],
+      "box_user_id": "u-ben"
+    },
+    {
+      "role": "child_a",
+      "display_name": "Ada",
+      "rank": 2,
+      "pushover_user": null,
+      "can": [
+        "overnight_bag",
+        "pets"
+      ],
+      "box_user_id": "u-ada"
+    },
+    {
+      "role": "spouse",
+      "display_name": "Mom",
+      "rank": 3,
+      "pushover_user": null,
+      "can": [
+        "overnight_bag"
+      ],
+      "box_user_id": "u-mom"
+    },
+    {
+      "role": "aunt",
+      "display_name": "Aunt Rosa",
+      "rank": null,
+      "pushover_user": null,
+      "can": [],
+      "box_user_id": null
+    }
+  ],
+  "places": [
+    {
+      "id": "home",
+      "kind": "home",
+      "name": "Home",
+      "lat": null,
+      "lon": null
+    },
+    {
+      "id": "hosp_02",
+      "kind": "hosp",
+      "name": "Northwestern Memorial ER",
+      "lat": 41.8955,
+      "lon": -87.6208
+    }
+  ],
+  "allow_auto": [],
+  "auth": {
+    "pin_hash": "$argon2id$v=19$m=65536,t=2,p=1$IHMSouwtpc9BXS4xEDk4rXbHGU/LIPmuv+e1FKfCI7I$mY6jmN3A6Ca6njdmQhL/6DTMQ3/xcnskvhwwgKy5Fbk",
+    "capability_sha256": "2fb01524f2615c720da88f9f0debc5273a485134ab382e8da279bab8cfb8a1e4",
+    "demo_pin": "4242"
+  },
+  "cors_origins": [],
+  "box_shared_url": null
+}

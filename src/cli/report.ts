@@ -10,7 +10,7 @@ import { join } from "node:path";
 import { METRIC_IDS, V, WAKE_CSV_HEADER, type BirthStep, type MetricId, type MetricRecord, type MetricsReport } from "../shared/contracts.ts";
 import { flagValue, UsageError } from "./args.ts";
 import { gitSha } from "./bundle.ts";
-import { homeDir, REPO_ROOT, userPath, type CliIo, type Command } from "./io.ts";
+import { doorHome, REPO_ROOT, userPath, type CliIo, type Command } from "./io.ts";
 import { ledgerFromJson, readLedger, rowsOf, type BgRow, type LedgerRead } from "./ledger-rows.ts";
 import { histogram, nearestRank, round } from "./stats.ts";
 
@@ -229,7 +229,7 @@ export function renderReportMd(report: MetricsReport): string {
 
 /** The dev door's ledger: $BG_DOOR_HOME/agent/ledger.db (BG_DOOR_HOME defaults to ~/.bg/door, §2.5). */
 function defaultLedger(io: CliIo): string {
-  return join(io.env.BG_DOOR_HOME ?? join(homeDir(io), ".bg/door"), "agent/ledger.db");
+  return join(doorHome(io), "agent/ledger.db");
 }
 
 export const reportCommand: Command = {

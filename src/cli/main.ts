@@ -2,22 +2,33 @@
  * ./break-glass: the operator CLI (BUILD_SPEC §5 W5). It runs on the laptop (Setup B and every admin step) and on
  * hg-dev for the acceptance checks. Each subcommand lives in its own module; this file only dispatches.
  */
+import { accessCommand } from "./access.ts";
 import { parseArgs, UsageError } from "./args.ts";
 import { bundleCommand } from "./bundle.ts";
-import { processIo, type CliIo, type Command } from "./io.ts";
+import { deployCommand } from "./deploy.ts";
+import { cliAgentHome, processIo, type CliIo, type Command } from "./io.ts";
+import { reapCommand } from "./reap.ts";
 import { reportCommand } from "./report.ts";
+import { statusCommand } from "./status.ts";
 
 /** Flags that take no value. Every other --flag takes one. */
 const BOOLEAN_FLAGS: ReadonlySet<string> = new Set(["dev", "prod", "force", "json", "push", "help"]);
 
 export const COMMANDS: Readonly<Record<string, Command>> = {
+  deploy: deployCommand,
   bundle: bundleCommand,
+  access: accessCommand,
   report: reportCommand,
+  status: statusCommand,
+  reap: reapCommand,
 };
 
 function help(io: CliIo): void {
   io.out("usage: ./break-glass <command> [flags]");
-  for (const [name, c] of Object.entries(COMMANDS)) io.out(`  ${c.usage.padEnd(52)} ${c.summary} (${name})`);
+  for (const c of Object.values(COMMANDS)) {
+    io.out(`  ./break-glass ${c.usage}`);
+    io.out(`      ${c.summary}`);
+  }
 }
 
 export async function main(argv: readonly string[], io: CliIo): Promise<number> {
@@ -45,4 +56,9 @@ export async function main(argv: readonly string[], io: CliIo): Promise<number> 
   }
 }
 
-if (import.meta.main) process.exit(await main(Bun.argv.slice(2), processIo()));
+if (import.meta.main) {
+  // Before anything opens the process ledger (src/core/ledger.ts reads AGENT_HOME on first use).
+  const agentHome = cliAgentHome(process.env);
+  if (!process.env.AGENT_HOME && agentHome) process.env.AGENT_HOME = agentHome;
+  process.exit(await main(Bun.argv.slice(2), processIo()));
+}

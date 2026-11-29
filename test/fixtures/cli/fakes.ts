@@ -21,7 +21,7 @@ export interface MemIo extends CliIo {
   readonly errors: string[];
 }
 
-export function memIo(env: Record<string, string | undefined> = {}, opts: { cwd?: string; now?: Date } = {}): MemIo {
+export function memIo(env: Record<string, string | undefined> = {}, opts: { cwd?: string; now?: Date; fleet?: Fleet } = {}): MemIo {
   const lines: string[] = [];
   const errors: string[] = [];
   return {
@@ -30,6 +30,10 @@ export function memIo(env: Record<string, string | undefined> = {}, opts: { cwd?
     env,
     cwd: opts.cwd ?? REPO_ROOT,
     now: () => opts.now ?? new Date("2026-11-29T08:00:00.000Z"),
+    fleet: () => {
+      if (!opts.fleet) throw new Error("memIo: this test gave no fleet");
+      return opts.fleet;
+    },
     lines,
     errors,
   };
@@ -126,7 +130,7 @@ export function fakeFleet(opts: FakeFleetOptions = {}): FakeFleet {
       const entries: FsEntry[] = [...files.entries()]
         .filter(([k]) => k.startsWith(prefix) && !k.slice(prefix.length).includes("/"))
         .map(([k, v]) => ({ name: k.slice(prefix.length), path: k.slice(name.length + 1), size: v.byteLength, isDir: false, modTime: "2026-11-29T07:00:00Z" }));
-      return entries;
+      return entries.length ? entries : null;
     },
     async rename(name, from, to) {
       guard("fs_rename", name, { path: from, dest: to });
