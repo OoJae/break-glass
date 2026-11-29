@@ -6,9 +6,10 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { ledger } from "../src/core/ledger.ts";
+import { callUrl } from "../src/core/gateway.ts";
+import { ledger, type LedgerRow } from "../src/core/ledger.ts";
 import { ledgerData, type AccessRow, type LedgerPublicPayloads, type PageView, type UiAudience } from "../src/shared/contracts.ts";
-import { emit, isFamilyRow, pageFor, publicDir, startServer } from "../src/ui/server.ts";
+import { emit, isFamilyRow, isPublicRow, pageFor, publicDir, startServer } from "../src/ui/server.ts";
 import { openStream, waitFor, type Stream } from "./ui.helpers.test.ts";
 
 process.env.AGENT_HOME ??= mkdtempSync(join(tmpdir(), "bg-ui-server-"));
@@ -149,14 +150,22 @@ describe("ledger rows", () => {
     expect(JSON.stringify(rows)).not.toContain('"family"');
   });
 
-  test("/api/totals counts public call rows only", async () => {
+  test("/api/totals counts public call rows only: not a {family} row, not a row with no scope", async () => {
     ledger().record({ kind: "call", actor: "door", summary: "family call", provider: "w4-test", costUsd: 0.5, bytesOut: 100, data: { family: { incident_id: "1207" } } });
     ledger().record({ kind: "call", actor: "door", summary: "public call", provider: "w4-test", costUsd: 0.25, bytesOut: 40, data: { public: { incident_id: "800123" } } });
     ledger().record({ kind: "call", actor: "door", summary: "plain call", provider: "w4-test", costUsd: 0.25, bytesOut: 10 });
     const totals = (await (await fetch(`${base}/api/totals`)).json()) as Array<{ provider: string; calls: number; costUsd: number; bytesOut: number }>;
-    expect(totals.find((t) => t.provider === "w4-test")).toMatchObject({ calls: 2, costUsd: 0.5, bytesOut: 50 });
+    expect(totals.find((t) => t.provider === "w4-test")).toMatchObject({ calls: 1, costUsd: 0.25, bytesOut: 40 });
     const later = (await (await fetch(`${base}/api/totals?since=2999-01-01T00:00:00Z`)).json()) as unknown[];
     expect(later).toEqual([]);
+  });
+
+  test("isPublicRow: {public} and not {family}, own keys only; no scope is not public", () => {
+    expect(isPublicRow({ data: { public: { incident_id: "800123" } } })).toBe(true);
+    expect(isPublicRow({ data: { public: null } })).toBe(true);
+    for (const data of [null, undefined, "public", [], [{ public: 1 }], {}, { providers: ["pushover"] }, { family: {} }, { public: {}, family: {} }, { public: undefined }, Object.create({ public: 1 })]) {
+      expect(isPublicRow({ data })).toBe(false);
+    }
   });
 
   test("phone streams carry no ledger rows", async () => {
@@ -174,10 +183,11 @@ describe("ledger rows", () => {
     expect(isFamilyRow({ data: Object.create({ family: 1 }) })).toBe(false);
   });
 
-  test("?limit=N gives the newest N public rows, whatever {family} rows sit among them, so the count says nothing (I-27)", async () => {
-    for (let i = 1; i <= 5; i++) ledger().record({ kind: "system", actor: "door", summary: `limit check ${i}` });
+  test("?limit=N gives the newest N public rows, whatever other rows sit among them, so the count says nothing (I-27)", async () => {
+    for (let i = 1; i <= 5; i++) ledger().record({ kind: "system", actor: "door", summary: `limit check ${i}`, data: { public: {} } });
     ledger().record({ kind: "incident", actor: "door", summary: "limit family 1", data: ledgerData("family", payload) });
     ledger().record({ kind: "incident", actor: "door", summary: "limit family 2", data: { family: null } });
+    ledger().record({ kind: "call", actor: "door", summary: "limit no scope", provider: "pushover" });
     ledger().record({ kind: "incident", actor: "door", summary: "limit family 3", data: ledgerData("family", payload) });
     const summaries = async (n: number) => ((await (await fetch(`${base}/api/ledger?limit=${n}`)).json()) as Array<{ summary: string }>).map((r) => r.summary);
     expect(await summaries(1)).toEqual(["limit check 5"]);
@@ -188,6 +198,75 @@ describe("ledger rows", () => {
     const res = await fetch(`${base}/api/ledger?limit=abc`);
     expect(res.status).toBe(200);
     expect(Array.isArray(await res.json())).toBe(true);
+  });
+});
+
+describe("rows with no scope never leave ledger.db (SEC-01, I-27)", () => {
+  /** Every ledger row written while `run` runs. */
+  async function recorded(run: () => Promise<void>): Promise<LedgerRow[]> {
+    const rows: LedgerRow[] = [];
+    const on = (r: LedgerRow) => void rows.push(r);
+    ledger().on("row", on);
+    try {
+      await run();
+    } finally {
+      ledger().off("row", on);
+    }
+    return rows;
+  }
+  const pushoverCalls = async () => ((await (await fetch(`${base}/api/totals`)).json()) as Array<{ provider: string; calls: number }>).find((t) => t.provider === "pushover")?.calls ?? 0;
+
+  // A stand-in Pushover connector on 127.0.0.1. callUrl() is the core call every gateway client goes through. Given no
+  // `data`, it records an unscoped row, as the pager and the door's Box probe did on bg-door before SEC-01, and as a call
+  // that never got an answer still is: such a row says nothing about whose incident it served.
+  test("a family's page, receipt poll, refused call and unanswered call reach no anonymous stream or route", async () => {
+    const receipt = `rcpt${crypto.randomUUID().replaceAll("-", "").slice(0, 26)}`;
+    const gateway = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch(req) {
+        const path = new URL(req.url).pathname;
+        if (path === "/1/messages.json") return Response.json({ status: 1, request: "req1", receipt });
+        if (path.startsWith("/1/receipts/")) return Response.json({ status: 1, acknowledged: 0, request: "req2" });
+        return Response.json({ error: "sprite is missing required labels: bg-desk" }, { status: 403 });
+      },
+    });
+    const closed = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response("") });
+    const nowhere = `http://127.0.0.1:${closed.port}`;
+    closed.stop(true);
+    const gw = `http://127.0.0.1:${gateway.port}`;
+    const pub = await open("/events");
+    const fam = await open(`/events?token=${INCIDENT_TOKEN}`);
+    const before = await pushoverCalls();
+    try {
+      const rows = await recorded(async () => {
+        await callUrl("pushover", `${gw}/1/messages.json`, { method: "POST", json: { user: "u".repeat(30), message: "Dad → ER" }, retries: 0, actor: "door" });
+        await callUrl("pushover", `${gw}/1/receipts/${receipt}.json`, { retries: 0, actor: "door" });
+        await callUrl("pushover", `${gw}/2.0/users/me`, { retries: 0, actor: "door" }).catch(() => undefined);
+        await callUrl("pushover", `${nowhere}/1/messages.json`, { method: "POST", json: {}, retries: 0, actor: "door" }).catch(() => undefined);
+      });
+      expect(rows.map((r) => [r.kind, r.endpoint, r.status])).toEqual([
+        ["call", "/1/messages.json", 200],
+        ["call", `/1/receipts/${receipt}.json`, 200],
+        ["call", "/2.0/users/me", 403],
+        ["call", "/1/messages.json", 0],
+      ]);
+      expect(rows.filter((r) => isFamilyRow(r) || isPublicRow(r))).toEqual([]);
+      // A public row written after them: once it has streamed, any of theirs would have streamed before it.
+      ledger().record({ kind: "system", actor: "door", summary: "sentinel after the calls", data: { public: {} } });
+      await waitFor(() => pub.raw().includes("sentinel after the calls") && fam.raw().includes("sentinel after the calls"));
+      for (const s of [pub, fam]) {
+        expect(s.raw()).not.toContain(receipt);
+        expect(s.raw()).not.toContain("/1/messages.json");
+        expect(s.raw()).not.toContain('"provider":"pushover"');
+      }
+      const listed = await (await fetch(`${base}/api/ledger?limit=2000`)).text();
+      expect(listed).not.toContain(receipt);
+      expect(listed).not.toContain('"provider":"pushover"');
+      expect(await pushoverCalls()).toBe(before);
+    } finally {
+      gateway.stop(true);
+    }
   });
 });
 
@@ -216,7 +295,7 @@ describe("routes", () => {
   });
 
   test("public ledger rows carry no row id, so ids cannot count the {family} rows between them", async () => {
-    ledger().record({ kind: "system", actor: "door", summary: "id check" });
+    ledger().record({ kind: "system", actor: "door", summary: "id check", data: { public: {} } });
     const rows = (await (await fetch(`${base}/api/ledger?limit=5`)).json()) as Array<Record<string, unknown>>;
     expect(rows.length).toBeGreaterThan(0);
     for (const r of rows) expect(Object.keys(r)).not.toContain("id");

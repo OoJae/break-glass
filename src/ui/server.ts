@@ -6,9 +6,14 @@
  *   GET /drill /phone/:token /label/:token /a/:token /q/:token /i/:token   static pages. A GET never changes state (I-33)
  *   GET /events               SSE: public UiEvents and public ledger rows; ?token= adds that incident (viewer hook)
  *   GET /phone/:token/events  SSE: only audience phone:<id>
- *   GET /api/ledger           the newest ?limit= public rows: never a {family} row, which is filtered before the limit (I-27)
+ *   GET /api/ledger           the newest ?limit= public rows, filtered before the limit (I-27)
  *   GET /api/totals           per-provider calls, cost and bytes out, over public rows only (I-27)
  *   GET /api/verify           re-derives the ledger hash chain: {ok} only (a row count would count {family} rows)
+ *
+ * A public ledger row is one whose payload is scoped {public: …} and not {family: …} (ledgerData, isPublicRow). A row
+ * with no scope never leaves ledger.db either: a gateway call whose caller passed no data (a Pushover page, a receipt
+ * poll, a refused or failed call) cannot be told from a family's, so a module that forgets to scope its rows leaks
+ * nothing (I-27, SEC-01).
  *
  * emit(type, payload, audience = "public") validates the event (validateUiEvent) and delivers it only to the streams
  * where audienceReaches(audience, viewer). An invalid event is dropped, so a page copy that carries a link (PageView.text
@@ -88,6 +93,17 @@ export function isFamilyRow(r: Pick<LedgerRow, "data">): boolean {
 }
 
 /**
+ * A row a public route may show: scoped {public: …} (ledgerData("public", …): demos, door, desk and system rows) and not
+ * {family: …}. Everything else stays in ledger.db, a row with no scope included (see the header). PUBLIC_SQL is the
+ * same test in SQL: json_type() is NULL for a path that is not there, and 'null' for a JSON null.
+ */
+export function isPublicRow(r: Pick<LedgerRow, "data">): boolean {
+  const d = r.data;
+  return d !== null && typeof d === "object" && !Array.isArray(d) && Object.hasOwn(d, "public") && (d as { public?: unknown }).public !== undefined && !isFamilyRow(r);
+}
+const PUBLIC_SQL = "json_type(data, '$.public') IS NOT NULL AND json_type(data, '$.family') IS NULL";
+
+/**
  * What a public route may show of a ledger row: the summary and the `data.public` payload, never other data. No row id:
  * the global autoincrement id would count the {family} rows written between two public rows (I-27). The hash prefix
  * names a row instead.
@@ -112,14 +128,14 @@ function publicRow(r: PublicFields) {
 }
 
 /**
- * The newest `limit` rows that are not {family} rows, oldest first. The filter runs before the LIMIT: filtering the
- * newest N rows afterwards would return fewer rows when {family} rows sit among them, and so count them (I-27).
+ * The newest `limit` public rows, oldest first. The filter runs before the LIMIT: filtering the newest N rows afterwards
+ * would return fewer rows when other rows sit among them, and so count them (I-27).
  */
 function publicRecent(L: Ledger, limit: number) {
   const rows = L.db
     .query(
       `SELECT ts, kind, actor, provider, endpoint, status, ms, bytes_out, cost_usd, summary, hash, data
-       FROM events WHERE json_type(data, '$.family') IS NULL ORDER BY id DESC LIMIT ?`,
+       FROM events WHERE ${PUBLIC_SQL} ORDER BY id DESC LIMIT ?`,
     )
     .all(limit) as Array<Record<string, unknown>>;
   return rows.reverse().map((r) =>
@@ -141,13 +157,13 @@ function publicRecent(L: Ledger, limit: number) {
 }
 
 /**
- * Ledger.totals() over public rows only: the cost and bytes of a {family} row never reach a public route (I-27), so the
- * totals cannot show that a real or drill incident is running.
+ * Ledger.totals() over public rows only: the cost and bytes of any other row never reach a public route (I-27), so the
+ * totals cannot show that a real or drill incident is running (a Pushover page or receipt poll would add a call).
  */
 function publicTotals(L: Ledger, since: string | null) {
   const q = L.db.query(
     `SELECT provider, COUNT(*) AS calls, SUM(cost_usd) AS costUsd, SUM(bytes_out) AS bytesOut, SUM(bytes_in) AS bytesIn, AVG(ms) AS avgMs
-     FROM events WHERE kind = 'call' AND json_type(data, '$.family') IS NULL${since ? " AND ts >= ?" : ""}
+     FROM events WHERE kind = 'call' AND ${PUBLIC_SQL}${since ? " AND ts >= ?" : ""}
      GROUP BY provider ORDER BY costUsd DESC`,
   );
   const rows = (since ? q.all(since) : q.all()) as Array<Record<string, number | string | null>>;
@@ -208,7 +224,7 @@ export function startServer({ port = Number(process.env.PORT ?? 8080), extraRout
           if (audienceReaches(audience, who)) send(event.type, event);
         };
         const onRow = (r: LedgerRow) => {
-          if (!isFamilyRow(r)) send("row", publicRow(r));
+          if (isPublicRow(r)) send("row", publicRow(r));
         };
         subscribers.add(onEvent);
         if (ledgerRows) L.on("row", onRow);
