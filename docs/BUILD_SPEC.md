@@ -929,7 +929,7 @@ export function seedBox(box: BoxPort, seed: FakeBoxSeed): Promise<{ written: num
 **Acceptance**
 ```
 bun test test/demo && bunx tsc --noEmit -p .
-bun run src/demo/seed.ts build && git diff --exit-code demo/binder.seed.json
+bun run src/demo/seed.ts check      # exits 0 only if a rebuild is byte-identical to the committed demo/binder.seed.json (works on hg-dev, which has no .git)
 ```
 
 Required tests:
