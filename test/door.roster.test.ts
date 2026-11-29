@@ -129,12 +129,25 @@ describe("model_proposal", () => {
     expect(s.desk.map((b) => b.source)).toEqual(["model_proposal"]);
   });
 
+  test("a proposal compiled from an older plan.md than the adopted roster's is dropped: no roster_confirm (V2P2S-06, defense in depth)", async () => {
+    const s = setup();
+    await onRoster(s.live(), { on_call: ["child_a", "child_b", "spouse"], plan_version: 7, changed_by: "human", source: "plan_edit", edited_by: "child_a" }, s.deps);
+    const sentBefore = s.sent.length;
+    const stale = await onRoster(s.live(), { on_call: ["child_b", "child_a", "spouse"], plan_version: 6, changed_by: "agent", source: "model_proposal", edited_by: "spouse" }, s.deps);
+    expect(stale).toEqual({ adopted: false, confirm_id: null, stale: true });
+    expect(s.sent).toHaveLength(sentBefore);
+    expect(s.ops.roster(s.row.incident_id)).toMatchObject({ on_call: ["child_a", "child_b", "spouse"], plan_version: 7, pending: null });
+    // A proposal from the same plan.md version (a prose-only plan) is still confirmed.
+    const same = await onRoster(s.live(), { on_call: ["spouse", "child_a"], plan_version: 7, changed_by: "agent", source: "model_proposal", edited_by: "spouse" }, s.deps);
+    expect(same.adopted === false && same.confirm_id).toBe(`d-${s.row.incident_id}-901`);
+  });
+
   test("a no discards the proposal and pages nobody else", async () => {
     const s = setup();
     const out = await onRoster(s.live(), { on_call: ["spouse"], plan_version: 9, changed_by: "agent", source: "model_proposal", edited_by: null }, s.deps);
     expect(out.adopted).toBe(false);
     expect(s.sent[0]).toMatchObject({ to: "child_b", template: "roster_confirm" });
-    const confirm = out.adopted ? "" : out.confirm_id;
+    const confirm = out.adopted ? "" : (out.confirm_id ?? "");
     expect(await onRosterConfirm(s.live(), confirm, "no", s.deps)).toBe("discarded");
     expect(s.ops.roster(s.row.incident_id)?.pending).toBeNull();
     expect(s.sent).toHaveLength(1);

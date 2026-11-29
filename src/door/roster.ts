@@ -7,7 +7,9 @@
  *                       sets of links stay valid and the first answer wins (ops.answerAsk). This is the Ada beat. The
  *                       door's own action pages (below) are not re-sent: they ask a helper, not #1.
  *   model_proposal      the local model compiled plan.md prose. Not adopted: roster_confirm (yes/no) goes to the editor
- *                       (or the owner), and the order is adopted, paged and forwarded only on yes.
+ *                       (or the owner), and the order is adopted, paged and forwarded only on yes. A proposal compiled
+ *                       from an older plan.md than the adopted roster's is stale (a compile still running when a newer
+ *                       edit landed) and is dropped, so it can never undo that edit (the Ada beat).
  */
 import { DOOR_DECISION_SEQ_MIN, decisionSeq, type FamilyConfig, type PageSlots, type RoleId, type RosterBody, type TemplateId, type TimelineEvent } from "../shared/contracts.ts";
 import { onCallOf } from "./config.ts";
@@ -37,7 +39,7 @@ export interface RosterDeps {
   onOrder(incident: IncidentRow, order: readonly RoleId[]): void;
 }
 
-export type RosterOutcome = { adopted: true; newFirst: RoleId | null; resent: string[] } | { adopted: false; confirm_id: string };
+export type RosterOutcome = { adopted: true; newFirst: RoleId | null; resent: string[] } | { adopted: false; confirm_id: string } | { adopted: false; confirm_id: null; stale: true };
 
 /**
  * The door's own yes/no decisions (D36), d-<id>-900…999 from one counter per incident: roster confirms, and the
@@ -95,6 +97,10 @@ export async function onRoster(incident: IncidentRow, body: RosterBody, deps: Ro
   if (body.source !== "model_proposal") return adopt(incident, body, deps);
   const { ops } = deps;
   const current = ops.roster(incident.incident_id);
+  if (current && body.plan_version < current.plan_version) {
+    console.error(`door: incident ${incident.incident_id}: a model proposal from plan.md v${body.plan_version} is older than the adopted v${current.plan_version}; dropped`);
+    return { adopted: false, confirm_id: null, stale: true };
+  }
   const confirm_id = nextDoorDecisionId(ops, incident.incident_id);
   if (!confirm_id) throw new Error(`incident ${incident.incident_id} has used its door decision ids; the proposal is not confirmed`);
   ops.putRoster({

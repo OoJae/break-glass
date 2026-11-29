@@ -370,7 +370,9 @@ export function createDoorApi(ctx: DoorContext) {
     if (!capabilityMatches(body.cap, family.auth.capability_sha256)) return fail(401, "bad_capability", {}, cors);
     const pin = await ctx.pins.check(family.family_id, body.pin, family.auth.pin_hash);
     if (!pin.ok) return pin.error === "locked" ? fail(423, "locked", { retry_after_s: pin.retry_after_s }, cors) : fail(401, "bad_pin", { tries_left: pin.tries_left }, cors);
-    const live = liveIncidents(ctx.ops).find((r) => r.mode === "real");
+    // A scan while a real incident is live joins it; so does a drill scan while a drill is live (a re-sent POST, R1).
+    const open_ = liveIncidents(ctx.ops);
+    const live = open_.find((r) => r.mode === "real") ?? (body.drill ? open_.find((r) => r.mode === "drill") : undefined);
     if (live) return json(200, { incident_id: live.incident_id, state: live.state, token: ctx.tokens.issue("incident", { i: live.incident_id }) }, cors);
     const paging = await open(body.drill ? "drill" : "real", body.situation ?? "unknown");
     return json(200, { incident_id: paging.incident_id, state: paging.state, token: ctx.tokens.issue("incident", { i: paging.incident_id }) }, cors);

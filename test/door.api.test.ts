@@ -138,6 +138,17 @@ describe("the scan (I-14)", () => {
     expect(s.births).toHaveLength(1);
   });
 
+  test("R1: a drill scan sent again while its drill is live joins it (no second drill, no second round of pages)", async () => {
+    const s = setup();
+    const first = await s.call("POST", "/api/scan", scan(TEST_PIN, { drill: true }));
+    const id = first!.body.incident_id as string;
+    const again = await s.call("POST", "/api/scan", scan(TEST_PIN, { drill: true }));
+    expect(again?.status).toBe(200);
+    expect(again?.body.incident_id).toBe(id);
+    expect(s.births).toEqual([`${id}:3 pages`]);
+    expect(s.pager.views(id).filter((p) => p.template_id === "incident_open")).toHaveLength(3);
+  });
+
   test("no real family configured → 503 not_available", async () => {
     expect((await setup({ family: false }).call("POST", "/api/scan", scan()))?.status).toBe(503);
   });
