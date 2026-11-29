@@ -9,6 +9,10 @@
  * output caps stay modest. Behaviour measured through the gateway is in docs/facts/llm.md.
  */
 import { call } from "../core/gateway.ts";
+import { validate, type JsonSchema } from "../core/schema.ts";
+
+/** The schema checker moved to src/core/schema.ts; re-exported so existing imports keep working. */
+export { validate, type JsonSchema, type JsonType } from "../core/schema.ts";
 
 export const ANTHROPIC_VERSION = "2023-06-01";
 
@@ -424,70 +428,4 @@ function describe(label: string, m: MessagesResponse): string {
   const thinking = u.output_tokens_details?.thinking_tokens ? ` (${u.output_tokens_details.thinking_tokens} thinking)` : "";
   const unpriced = priceCard(m.model) ? "" : " · unpriced model";
   return `${label}: ${m.model} ${u.input_tokens} in${cache} / ${u.output_tokens} out${thinking} → ${m.stop_reason}${unpriced}`;
-}
-
-// ---------------------------------------------------------------------------------------------
-// Minimal JSON Schema check ("validated-ish": type, enum, required, properties, items, additionalProperties)
-// ---------------------------------------------------------------------------------------------
-
-export type JsonType = "string" | "number" | "integer" | "boolean" | "object" | "array" | "null";
-
-export interface JsonSchema {
-  type?: JsonType | readonly JsonType[];
-  properties?: Readonly<Record<string, JsonSchema>>;
-  required?: readonly string[];
-  items?: JsonSchema;
-  enum?: readonly unknown[];
-  additionalProperties?: boolean | JsonSchema;
-  description?: string;
-  [keyword: string]: unknown;
-}
-
-/** Returns readable issues such as `$.items[0].qty: expected integer, got string`. Empty means valid. */
-export function validate(schema: JsonSchema, value: unknown, path = "$"): string[] {
-  const issues: string[] = [];
-  if (schema.enum && !schema.enum.some((e) => e === value)) {
-    issues.push(`${path}: expected one of ${JSON.stringify(schema.enum)}`);
-  }
-  const types: readonly JsonType[] = schema.type === undefined ? [] : typeof schema.type === "string" ? [schema.type] : schema.type;
-  if (types.length && !types.some((t) => isType(t, value))) {
-    issues.push(`${path}: expected ${types.join(" | ")}, got ${typeName(value)}`);
-    return issues;
-  }
-  if (isRecord(value)) {
-    const props = schema.properties ?? {};
-    for (const key of schema.required ?? []) if (!(key in value)) issues.push(`${path}.${key}: required`);
-    for (const [key, sub] of Object.entries(props)) if (key in value) issues.push(...validate(sub, value[key], `${path}.${key}`));
-    if (schema.additionalProperties === false) {
-      for (const key of Object.keys(value)) if (!(key in props)) issues.push(`${path}.${key}: not allowed`);
-    }
-  }
-  const items = schema.items;
-  if (Array.isArray(value) && items) value.forEach((v, i) => issues.push(...validate(items, v, `${path}[${i}]`)));
-  return issues;
-}
-
-function isRecord(v: unknown): v is Record<string, unknown> {
-  return typeof v === "object" && v !== null && !Array.isArray(v);
-}
-
-function isType(t: JsonType, v: unknown): boolean {
-  switch (t) {
-    case "null":
-      return v === null;
-    case "array":
-      return Array.isArray(v);
-    case "object":
-      return isRecord(v);
-    case "integer":
-      return Number.isInteger(v);
-    case "number":
-      return typeof v === "number" && Number.isFinite(v);
-    default:
-      return typeof v === t;
-  }
-}
-
-function typeName(v: unknown): string {
-  return v === null ? "null" : Array.isArray(v) ? "array" : typeof v;
 }

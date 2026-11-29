@@ -6,7 +6,13 @@
   "scripts": {
     "typecheck": "bunx tsc --noEmit -p .",
     "test": "bun test",
-    "doctor": "bun run scripts/doctor.ts"
+    "test:contracts": "bun test test/contracts.test.ts",
+    "doctor": "bun run scripts/doctor.ts",
+    "door": "bun run src/door/main.ts",
+    "glass": "bun run src/glass/main.ts",
+    "desk": "bun run src/desk/main.ts",
+    "bg": "bun run src/cli/main.ts",
+    "seed": "bun run src/demo/seed.ts"
   },
   "devDependencies": {
     "@types/bun": "latest",
