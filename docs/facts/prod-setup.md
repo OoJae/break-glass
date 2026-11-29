@@ -70,6 +70,10 @@ grants. This file records what exists now, so builders don't re-derive it. Nothi
 | box (when added) | `{"name_prefix":"bgx-glass-"}`: only glass Sprites | waits for the connector (afternoon) |
 | pushover (`kR9oWlX9ihTwizjPrxFqxw`) | `{"name_prefix":"bg-door"}`: only the door | **Created 16:13 UTC** with this policy, through `POST /v1/oauth/connections/api_key` from the laptop: an application "Break Glass" on the user's Pushover account, at the user's request. `GET /1/apps/limits.json` through the gateway: bg-door 200 (limit 10,000, remaining 10,000); hg-dev **403 `{"error":"sprite name must start with 'bg-door'"}`**. The connector forwards only `POST /1/messages.json`, `POST /1/users/validate.json`, `GET /1/apps/limits.json` and `GET /1/receipts/:receipt.json`: **no receipt cancellation** |
 
+- Pushover on the user's phones (16:31 UTC): one Pushover account, signed in on an iPhone (device `ben-iphone`) and an
+  Android phone (device `ada-android`). `POST /1/users/validate.json` through the gateway from bg-door: status 1, devices
+  `[ada-android, ben-iphone]`. One priority-0 message per device with Pushover's `device` parameter: both status 1, and
+  **the user confirmed each phone showed only its own message**. So one account can page two people on two phones.
 - An API-key connector created with an empty or missing policy **denies every Sprite** until a policy is set
   (`ApiKeyConnectionRequest.access_policy` in OpenAPI 0.1.70). TypeSafe's `{}` from 16:00 to 16:01 was deny-all.
 
