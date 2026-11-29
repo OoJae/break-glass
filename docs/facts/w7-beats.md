@@ -72,6 +72,31 @@ The hg-dev desk's own directories, listed read-only after the runs: `/home/sprit
 (its newest files are `desk_status` and `logistics_answer`, seq 13–16 of one epoch). The desk takes in `ops_lessons`
 but has never answered one.
 
+## Live Setup B, third run, after the desk was redeployed (10:55:16–10:57:26)
+
+The hg-dev desk's `app/desk.js` was replaced at 10:47 (`desk.js.prev` is the 08:00 one), between the second and this
+run. Export of commit a19d686. Slot taken 10:54:15Z, released 10:57:48Z;
+`GET /v1/sprites/bgx-glass-d-800655` → `{"error":"sprite not found"}`. Exit 1: `FAIL: 11/12 required beats passed`.
+
+| Beat | Result | What the checker saw |
+|---|---|---|
+| ER sheet ≤ 15 s | pass | 8.8 s after the PIN |
+| re-ring | pass | child_a's page delivered again 60.7 s after the first page |
+| ASK answered | pass | first desk decision 65.4 s after the PIN (see the banners) |
+| plan edit ≤ poll + 2 s | **fail** | on_call_changed → child_a **13.0 s** after the scripted edit |
+| logistics from memory | pass | desk `latency_ms` 14,791; seen 39.0 s after the request |
+| proofs (optional) | pass | the same four results as the second run |
+| postmortem | pass | 4.4 s after Resolve, 5.4 s before the delete |
+| lessons kept | **pass** | 4 kept, 0 superseded, 0 rejected in `demo`, 12.3 s after Resolve; audit: 30 canaries, max similarity 0.1996, 0 exact hits |
+| glass deleted, outside window, contract | pass | 9.8 s after Resolve; 0 of 20 writes; 153 events and 13 responses valid |
+
+Banners: "desk courier off: the desk is leased by unreachable: GET /v1/sprites/hg-dev/fs/read: no answer within
+5000 ms" at 10:55:54.583, then "desk courier on" at 10:56:19.878. One lease read that took longer than 5 s turned the
+desk courier off for 25 s, which is why the first decision came 65 s after the PIN.
+
+The first start of this door did not answer `/health` within 4 s, and was stopped before it did. It left
+`~/.bg/door/state/door.lock` with its PID, and the next start (up about 8 s later) ran normally.
+
 ## Where the PIN → ER sheet time went (the door's birth rows)
 
 `ms` per step and `t_ms` since the PIN, from the `birth` rows of `~/.bg/door/agent/ledger.db`:
