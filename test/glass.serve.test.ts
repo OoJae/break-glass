@@ -4,7 +4,7 @@
  * self-expiry with a fake clock (I-31). SYNTHETIC fixtures; every glass runs in its own temp dirs.
  */
 import { afterEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Ledger } from "../src/core/ledger.ts";
@@ -12,7 +12,7 @@ import { binderFromSeed } from "../src/glass/boxmount.ts";
 import { erSheetInputFrom, renderErSheet } from "../src/glass/ersheet.ts";
 import { providerBytesOut, startGlass, type GlassHandle } from "../src/glass/main.ts";
 import { awaitEgressLock } from "../src/glass/selfcheck.ts";
-import { parseEnvelope, PATHS, type AnyEnvelope, type FakeBoxSeed, type GlassStatus, type IncidentFile } from "../src/shared/contracts.ts";
+import { parseEnvelope, PATHS, STATUS_MIN_INTERVAL_MS, type AnyEnvelope, type FakeBoxSeed, type GlassStatus, type IncidentFile } from "../src/shared/contracts.ts";
 import { loadIncident, loadSeed, withVersion } from "./fixtures/glass/fixtures.ts";
 import { memoryBox, type MemoryBox } from "./fixtures/glass/memory-box.ts";
 
@@ -98,7 +98,7 @@ describe("glass: incident to ER sheet", () => {
     expect(outbox(r.shm).every((e) => e.incident_id === "920001" && e.from === "glass")).toBe(true);
   });
 
-  test("steady follows er_sheet, no sooner than the status spacing", async () => {
+  test("steady follows er_sheet, needs and roster, no sooner than the status spacing (real file times)", async () => {
     const r = await rig();
     await until(() => statuses(r.shm).some((s) => s.phase === "steady"), 5_000);
     expect(outbox(r.shm).map((e) => [e.seq, e.kind === "status" ? e.body.phase : e.kind])).toEqual([
@@ -107,6 +107,8 @@ describe("glass: incident to ER sheet", () => {
       [3, "roster"],
       [4, "steady"],
     ]);
+    const [first, , , last] = readdirSync(join(r.shm, "out")).sort().map((n) => statSync(join(r.shm, "out", n)).mtimeMs);
+    expect(last! - first!).toBeGreaterThanOrEqual(STATUS_MIN_INTERVAL_MS);
     expect(r.glass.phase).toBe("steady");
   });
 });
@@ -197,6 +199,19 @@ describe("I-16: the binder lives in RAM, include-list only", () => {
     await r2.glass.done;
     expect(statuses(r2.shm)[0]).toMatchObject({ phase: "failed", error: "binder_too_large" });
     expect(r2.box.paths()).not.toContain("Incidents/920001/er-sheet.md");
+  });
+
+  test("within the incident's budget: essential files first, then others while they fit", async () => {
+    const seed = loadSeed();
+    const bytes = (path: string) => new TextEncoder().encode(seed.files.find((f) => f.path === path)!.versions.at(-1)!.content).byteLength;
+    const essential = ["plan.md", "medical/dad.md", "records/dad.record.md", "records/sources/dad.source.md"].reduce((n, p) => n + bytes(p), 0);
+    const budget = essential + bytes("README.md");
+    const r = await rig({ seed, incident: { ...loadIncident(), limits: { ...loadIncident().limits, shm_budget_bytes: budget } } });
+    await until(() => statuses(r.shm).length);
+    expect(statuses(r.shm)[0]).toMatchObject({ phase: "er_sheet", binder: { files: 5, bytes: budget, skipped: 1 } });
+    const r2 = await rig({ seed, incident: { ...loadIncident(), limits: { ...loadIncident().limits, shm_budget_bytes: essential - 1 } } });
+    await r2.glass.done;
+    expect(statuses(r2.shm)[0]).toMatchObject({ phase: "failed", error: "binder_too_large" });
   });
 
   test("a binder root the glass cannot see → failed/binder_root_missing", async () => {
