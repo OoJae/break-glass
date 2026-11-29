@@ -1,0 +1,83 @@
+<!doctype html>
+<!--
+  The Open Graph image (og-image.png, 1200 x 630). Render it with Playwright from the repo root:
+    node docs/brand/render-og.cjs
+  It loads the site's own CSS and fonts by relative path, so it renders from file:// without a server.
+  The crack pattern is the hero's real fracture (seed 2252), copied from the page at the moment before it shatters.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Break Glass · og image</title>
+<link rel="stylesheet" href="../../src/ui/public/css/brand.css">
+<link rel="stylesheet" href="../../src/ui/public/css/site.css">
+<style>
+  @font-face { font-family: "Big Shoulders Display"; src: url("../../src/ui/public/fonts/big-shoulders-display.woff2") format("woff2"); font-weight: 500 900; }
+  @font-face { font-family: "Big Shoulders Stencil"; src: url("../../src/ui/public/fonts/big-shoulders-stencil.woff2") format("woff2"); font-weight: 700 900; }
+  @font-face { font-family: "Public Sans"; src: url("../../src/ui/public/fonts/public-sans.woff2") format("woff2"); font-weight: 300 700; }
+  @font-face { font-family: "Martian Mono"; src: url("../../src/ui/public/fonts/martian-mono.woff2") format("woff2"); font-weight: 300 600; font-stretch: 87.5% 112.5%; }
+  html, body { width: 1200px; height: 630px; margin: 0; overflow: hidden; }
+  body { background: url("../../src/ui/public/img/grain.png") 0 0 / 128px 128px repeat, var(--night); }
+  .og { position: relative; width: 1200px; height: 630px; display: grid; grid-template-columns: 1fr 380px; padding: 64px 72px 56px; box-sizing: border-box; }
+  .og__left { display: grid; grid-template-rows: auto 1fr auto; }
+  .og__mark { display: flex; align-items: center; gap: 12px; }
+  .og__mark img { width: 34px; height: 34px; }
+  .og__mark span { font-family: var(--font-display); font-weight: 800; font-size: 28px; letter-spacing: 0.02em; text-transform: uppercase; color: var(--paper); }
+  .og__title { align-self: center; font-size: 112px; line-height: 0.88; margin: 0; color: var(--paper); }
+  .og__line { font-family: var(--font-body); font-size: 24px; line-height: 1.35; color: var(--paper); margin: 0 0 18px; max-width: 30em; }
+  .og__meta { font-family: var(--font-mono); font-size: 14px; letter-spacing: 0.1em; text-transform: uppercase; color: var(--graphite); margin: 0; }
+  .og__right { display: grid; place-items: center start; }
+  .og .box { --box-w: 300px; }
+  .og .box__empty { display: none; }
+  .og-cracks { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+  .og-cracks path { fill: none; stroke-linecap: round; vector-effect: non-scaling-stroke; }
+  .og-cracks .spoke { stroke: rgb(244 250 251 / 0.92); stroke-width: 1.3; }
+  .og-cracks .ring { stroke: rgb(236 246 247 / 0.6); stroke-width: 0.9; }
+</style>
+</head>
+<body>
+<div class="og">
+  <div class="og__left">
+    <div class="og__mark"><img src="glyph.svg" alt=""><span>Break Glass</span></div>
+    <h1 class="display og__title">No emergency,<br>no computer.</h1>
+    <div>
+      <p class="og__line">The computer that can open the family's medical binder exists only during an emergency.</p>
+      <p class="og__meta">Break-glass Sprites · Fly.io Hacksgiving 2026</p>
+    </div>
+  </div>
+  <div class="og__right">
+    <div class="box">
+      <div class="box__frame">
+        <span class="box__screw box__screw--tl"></span><span class="box__screw box__screw--tr"></span>
+        <span class="box__screw box__screw--bl"></span><span class="box__screw box__screw--br"></span>
+        <p class="box__top">In case of emergency</p>
+        <div class="box__window">
+          <div class="box__recess"><p class="box__empty">No computer can open the binder.</p></div>
+          <div class="pane"><div class="pane__whole"></div><div class="pane__sheen"></div><svg class="og-cracks" viewBox="0 0 359 354" preserveAspectRatio="none" aria-hidden="true"><path class="spoke" d="M265.1 191.7L289.9 197.1M265.1 191.7L265.0 189.5M265.0 189.5L269.4 176.7M269.4 176.7L277.1 174.3M289.9 197.1L295.1 194.7M264.2 192.8L270.9 209.5M270.9 209.5L281.2 212.6M264.2 192.8L248.4 201.9M270.9 209.5L251.1 227.0M248.4 201.9L251.1 227.0M265.0 189.5L246.3 175.7M246.3 175.7L236.9 178.5M269.4 176.7L258.8 163.1M295.1 194.7L312.6 192.4M277.1 174.3L297.0 152.8M281.2 212.6L284.2 231.2M284.2 231.2L290.7 234.8M251.1 227.0L250.6 231.0M250.6 231.0L239.9 234.4M223.8 203.8L219.4 218.6M245.3 199.9L223.8 203.8M236.9 178.5L225.7 173.0M258.8 163.1L258.4 149.3M258.4 149.3L249.0 144.5M303.8 154.3L320.6 141.1M282.1 142.9L277.2 79.1M318.7 116.5L295.8 73.1M320.6 141.1L318.7 116.5M313.6 190.4L359.0 179.6M320.6 141.1L359.0 150.0M343.9 236.8L359.0 240.9M316.8 215.8L343.9 236.8M290.7 234.8L296.0 263.3M254.1 233.0L273.6 286.5M296.0 263.3L290.6 281.4M239.9 234.4L209.1 282.0M219.4 218.6L166.0 228.4M209.1 282.0L207.5 282.3M213.9 185.6L161.9 193.1M224.4 157.2L199.7 139.0M249.0 144.5L239.0 96.4M199.7 139.0L200.3 118.5M239.0 96.4L248.9 82.3M318.7 116.5L359.0 111.8M295.8 73.1L297.4 71.7M343.7 284.5L359.0 298.5M262.9 294.5L281.7 354.0M290.6 281.4L315.9 294.1M315.9 294.1L318.3 316.8M318.3 316.8L308.2 354.0M207.5 282.3L207.2 354.0M262.9 294.5L226.2 354.0M164.9 233.5L100.1 269.3M202.2 280.1L146.5 317.7M100.1 269.3L80.3 268.5M156.7 183.1L97.2 144.1M200.3 118.5L146.7 85.6M146.7 85.6L139.3 85.8M248.9 82.3L206.1 44.6M297.4 71.7L286.5 0.0M267.5 78.7L248.6 0.0M17.6 340.5L0.0 343.9M70.9 348.6L17.6 340.5M75.7 252.7L0.0 222.1M71.9 202.1L0.0 197.7M119.3 0.0L67.8 1.8M67.8 1.8L66.3 0.0M67.5 36.2L67.8 1.8M67.5 36.2L0.0 43.2M139.3 85.8L138.4 0.0M102.9 107.9L70.6 64.8M70.6 64.8L67.5 36.2M206.1 44.6L204.9 0.0M317.4 65.8L332.2 0.0M318.3 316.8L359.0 328.0M146.5 317.7L147.9 354.0M80.3 268.5L66.9 283.5M40.3 285.4L17.6 340.5M66.9 283.5L40.3 285.4M40.3 285.4L0.0 284.3M94.8 136.7L0.0 136.5M70.6 64.8L0.0 74.5"/><path class="ring" d="M277.1 174.3L295.1 194.7M289.9 197.1L281.2 212.6M248.4 201.9L245.3 199.9M245.3 199.9L236.9 178.5M246.3 175.7L258.8 163.1M297.0 152.8L303.8 154.3M313.6 190.4L303.8 154.3M312.6 192.4L313.6 190.4M312.6 192.4L316.8 215.8M290.7 234.8L316.8 215.8M254.1 233.0L284.2 231.2M250.6 231.0L254.1 233.0M239.9 234.4L219.4 218.6M223.8 203.8L213.9 185.6M225.7 173.0L213.9 185.6M225.7 173.0L224.4 157.2M249.0 144.5L224.4 157.2M258.4 149.3L282.1 142.9M297.0 152.8L282.1 142.9M277.2 79.1L295.8 73.1M296.0 263.3L343.9 236.8M290.6 281.4L273.6 286.5M273.6 286.5L262.9 294.3M262.9 294.3L209.1 282.0M207.5 282.3L202.2 280.1M164.9 233.5L202.2 280.1M166.0 228.4L164.9 233.5M161.9 193.1L166.0 228.4M161.9 193.1L156.7 183.1M199.7 139.0L156.7 183.1M200.3 118.5L239.0 96.4M248.9 82.3L267.5 78.7M267.5 78.7L277.2 79.1M297.4 71.7L317.4 65.8M359.0 241.5L343.7 284.5M146.5 317.7L100.1 269.3M75.7 252.7L80.3 268.5M139.3 85.8L102.9 107.9M206.1 44.6L146.7 85.6M315.9 294.1L343.7 284.5M66.9 283.5L70.9 348.6"/><circle cx="265.1" cy="191.0" r="9" fill="url(#og-impact)"/><defs><radialGradient id="og-impact"><stop offset="0" stop-color="#fff" stop-opacity="0.95"/><stop offset="0.3" stop-color="#E6F2F4" stop-opacity="0.5"/><stop offset="1" stop-color="#E6F2F4" stop-opacity="0"/></radialGradient></defs></svg></div>
+        </div>
+        <p class="box__bottom">Break glass</p>
+      </div>
+      <div class="hammer">
+        <svg viewBox="0 0 26 120">
+          <defs>
+            <linearGradient id="og-steel" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ECEFF1"/><stop offset="0.45" stop-color="#A3A9AF"/><stop offset="1" stop-color="#5C6168"/></linearGradient>
+            <linearGradient id="og-handle" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#E5392F"/><stop offset="0.55" stop-color="#D7261E"/><stop offset="1" stop-color="#9E1812"/></linearGradient>
+          </defs>
+          <circle cx="13" cy="3" r="2.4" fill="none" stroke="#9AA0A6" stroke-width="1.3"/>
+          <g fill="none" stroke="#9AA0A6" stroke-width="1.1">
+            <ellipse cx="13" cy="8.6" rx="1.5" ry="2.7"/><rect x="12.45" y="11.4" width="1.1" height="5" rx="0.55"/>
+            <ellipse cx="13" cy="19.2" rx="1.5" ry="2.7"/><rect x="12.45" y="22" width="1.1" height="5" rx="0.55"/>
+            <ellipse cx="13" cy="29.8" rx="1.5" ry="2.7"/><rect x="12.45" y="32.6" width="1.1" height="5" rx="0.55"/>
+            <ellipse cx="13" cy="40.4" rx="1.5" ry="2.7"/>
+          </g>
+          <path d="M13 43 V50.5" stroke="#9AA0A6" stroke-width="1.2"/>
+          <rect x="10.4" y="49.5" width="5.2" height="50" rx="2.6" fill="url(#og-handle)"/>
+          <rect x="9.6" y="96.4" width="6.8" height="4.4" rx="1" fill="#5C6168"/>
+          <path d="M0.5 105 L4.6 100.4 H23.6 Q25.4 100.4 25.4 102.2 V107.8 Q25.4 109.6 23.6 109.6 H4.6 Z" fill="url(#og-steel)"/>
+        </svg>
+      </div>
+    </div>
+  </div>
+</div>
+</body>
+</html>
