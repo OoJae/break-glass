@@ -1,9 +1,9 @@
 {
   "v": 1,
-  "generated_at": "2026-11-29T12:17:23.204Z",
-  "metrics_path": "scratch/metrics-dev-live/metrics.json",
-  "metrics_generated_at": "2026-11-29T10:44:55.998Z",
-  "metrics_git_sha": "463242b1f01228d4dc8a75185994a58e24c48273",
+  "generated_at": "2026-11-29T15:50:53.192Z",
+  "metrics_path": "scratch/metrics-dev-live-2/metrics.json",
+  "metrics_generated_at": "2026-11-29T15:50:47.211Z",
+  "metrics_git_sha": "5f1fab47e1b3cc08d00b39cb9d0aec22ec67cdcc",
   "variant": {
     "setup": "B",
     "box": "fake",
@@ -13,8 +13,6 @@
   "synthetic": false,
   "draft": true,
   "missing": [
-    "logistics: {m8.search_from_memory_s:p50} (m8.search_from_memory_s is not in metrics.json)",
-    "logistics: {m7.live_run_s:p50} (m7.live_run_s is not in metrics.json)",
     "disclosure: {m10.canary_hits:value} (m10.canary_hits is not in metrics.json)",
     "disclosure: {m10.canary_hits:n} (m10.canary_hits is not in metrics.json)"
   ],
@@ -31,22 +29,22 @@
       "id": "pages",
       "from_s": 9,
       "to_s": 13,
-      "text": "Everyone on call is paged before the computer exists. PIN to first page: <0.01 s (median of 2).",
+      "text": "Everyone on call is paged before the computer exists. PIN to first page: 0.01 s (median of 11).",
       "sources": [
         {
           "key": "m1.pin_to_first_page_s",
           "field": "p50",
-          "value": "<0.01",
+          "value": "0.01",
           "source": "ledger: page rows (first ok page per incident, t_ms)",
-          "measured_at": "2026-11-29T10:38:44.884Z",
+          "measured_at": "2026-11-29T15:48:12.026Z",
           "synthetic": false
         },
         {
           "key": "m1.pin_to_first_page_s",
           "field": "n",
-          "value": "2",
+          "value": "11",
           "source": "ledger: page rows (first ok page per incident, t_ms)",
-          "measured_at": "2026-11-29T10:38:44.884Z",
+          "measured_at": "2026-11-29T15:48:12.026Z",
           "synthetic": false
         }
       ],
@@ -56,22 +54,22 @@
       "id": "er_sheet",
       "from_s": 13,
       "to_s": 16,
-      "text": "PIN to ER sheet: 14.9 s (median of 2 births). Only a computer named bgx-glass-… can open the binder. (simulated: fake Box)",
+      "text": "PIN to ER sheet: 13.3 s (median of 9 births). Only a computer named bgx-glass-… can open the binder. (simulated: fake Box)",
       "sources": [
         {
           "key": "m1.pin_to_er_sheet_s",
           "field": "p50",
-          "value": "14.9",
+          "value": "13.3",
           "source": "ledger: birth rows (step er_sheet, t_ms)",
-          "measured_at": "2026-11-29T10:38:44.883Z",
+          "measured_at": "2026-11-29T15:48:10.969Z",
           "synthetic": false
         },
         {
           "key": "m1.pin_to_er_sheet_s",
           "field": "n",
-          "value": "2",
+          "value": "9",
           "source": "ledger: birth rows (step er_sheet, t_ms)",
-          "measured_at": "2026-11-29T10:38:44.883Z",
+          "measured_at": "2026-11-29T15:48:10.969Z",
           "synthetic": false
         }
       ],
@@ -105,8 +103,25 @@
       "id": "logistics",
       "from_s": 36,
       "to_s": 44,
-      "text": "⟨missing m8.search_from_memory_s:p50⟩ s from memory, ⟨missing m7.live_run_s:p50⟩ s live.",
-      "sources": [],
+      "text": "2.8 s from memory, 6.1 s live.",
+      "sources": [
+        {
+          "key": "m8.search_from_memory_s",
+          "field": "p50",
+          "value": "2.8",
+          "source": "desk ledger memory rows",
+          "measured_at": "2026-11-29T15:22:22.866Z",
+          "synthetic": false
+        },
+        {
+          "key": "m7.live_run_s",
+          "field": "p50",
+          "value": "6.1",
+          "source": "reports/prep-*.json",
+          "measured_at": "2026-11-29T15:22:22.866Z",
+          "synthetic": false
+        }
+      ],
       "synthetic": false
     },
     {
@@ -145,30 +160,30 @@
       "id": "numbers",
       "from_s": 82,
       "to_s": 90,
-      "text": "2 births; 100% reached the ER sheet. 6,950 bytes left the glass, all typed, and 0 went to model providers.",
+      "text": "11 births; 81.8% reached the ER sheet. 30,552 bytes left the glass, all typed, and 0 went to model providers.",
       "sources": [
         {
           "key": "m1.births",
           "field": "value",
-          "value": "2",
+          "value": "11",
           "source": "ledger: birth rows (step create)",
-          "measured_at": "2026-11-29T10:38:44.883Z",
+          "measured_at": "2026-11-29T15:48:10.969Z",
           "synthetic": false
         },
         {
           "key": "m1.birth_success_rate",
           "field": "pct",
-          "value": "100%",
+          "value": "81.8%",
           "source": "ledger: birth rows (step er_sheet, ok)",
-          "measured_at": "2026-11-29T10:38:44.883Z",
+          "measured_at": "2026-11-29T15:48:10.969Z",
           "synthetic": false
         },
         {
           "key": "m9.glass_out_bytes",
           "field": "value",
-          "value": "6,950",
+          "value": "30,552",
           "source": "ledger: airlock rows (from glass, pass)",
-          "measured_at": "2026-11-29T10:38:42.798Z",
+          "measured_at": "2026-11-29T15:48:13.608Z",
           "synthetic": false
         },
         {
@@ -176,7 +191,7 @@
           "field": "value",
           "value": "0",
           "source": "ledger: incident rows (resolved, expired), from the last glass status",
-          "measured_at": "2026-11-29T10:38:44.883Z",
+          "measured_at": "2026-11-29T15:48:10.970Z",
           "synthetic": false
         }
       ],
@@ -186,22 +201,22 @@
       "id": "resolve",
       "from_s": 90,
       "to_s": 100,
-      "text": "Resolved and deleted: 2 of 2 glasses read 404 afterwards. 0 Box writes fell outside the access window. (simulated: fake Box)",
+      "text": "Resolved and deleted: 11 of 11 glasses read 404 afterwards. 0 Box writes fell outside the access window. (simulated: fake Box)",
       "sources": [
         {
           "key": "m1.confirmed_404",
           "field": "value",
-          "value": "2",
+          "value": "11",
           "source": "ledger: birth rows (step confirm_404, ok)",
-          "measured_at": "2026-11-29T10:38:44.883Z",
+          "measured_at": "2026-11-29T15:48:10.969Z",
           "synthetic": false
         },
         {
           "key": "m1.births",
           "field": "value",
-          "value": "2",
+          "value": "11",
           "source": "ledger: birth rows (step create)",
-          "measured_at": "2026-11-29T10:38:44.883Z",
+          "measured_at": "2026-11-29T15:48:10.969Z",
           "synthetic": false
         },
         {
@@ -209,7 +224,7 @@
           "field": "value",
           "value": "0",
           "source": "ledger: incident rows (resolved, expired)",
-          "measured_at": "2026-11-29T10:38:44.883Z",
+          "measured_at": "2026-11-29T15:48:10.970Z",
           "synthetic": false
         }
       ],

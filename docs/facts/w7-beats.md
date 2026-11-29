@@ -178,6 +178,55 @@ desk's own records (`src/desk/metrics.ts`), which `./break-glass report --from-d
 The draft was generated again at 12:17:23 UTC from the same report, for the fix round's caption text (the fake Box
 label on `resolve` and `model_answer`, "Only a computer named bgx-glass-… can open the binder", "Family drills: N").
 
+**Regenerated at 15:50 UTC, with the desk's records.** W3 wrote the hg-dev desk's `reports/metrics.json` at 15:22.
+`./break-glass report --ledger ~/.bg/door/agent/ledger.db --from-desk --out scratch/metrics-dev-live-2` (at 5f1fab4)
+read it through the fleet and wrote 33 records, 2 synthetic (the M6 Jev fixtures, which no caption uses). The ledger
+now holds every live Setup B run of this door home today: `m1.births` 11, 81.8% reached the ER sheet,
+`m1.pin_to_er_sheet_s` p50 13.31 s and p95 25.42 s (n 9), `m1.confirmed_404` 11, `m9.glass_out_bytes` 30,552 in 79 files,
+`m9.provider_bytes_out` 0, `m2.box_writes_outside_window` 0 (n 9). From the desk: `m7.live_run_s` p50 6.06 s (n 4) and
+`m8.search_from_memory_s` p50 2.81 s, p95 32.26 s (n 29). So the logistics caption now reads "2.8 s from memory, 6.1 s
+live", not the spike's 0.49 s and 10.1 s. In the integration runs, 6 of 14 Pinecone searches from hg-dev took 9.2–17.5 s
+(`docs/facts/integ-setup-b.md` §4). The only gap left is `m10.canary_hits` (value and n), which needs the probe report.
+
+## Live Setup B at HEAD, after the fix round (15:25–15:48 UTC)
+
+Two runs of `bun run scripts/beats.ts --door http://localhost:8271 --setup B`, each from a `git archive` export with
+its own `./break-glass bundle glass`, against `BG_MODE=dev BG_DOOR_HOME=~/.bg/door PORT=8271 bun run src/door/main.ts
+serve` on the laptop. `/health`: transport cli, pager webphones, box fake, jev fixtures, shelf off, desk hg-dev. Slot A
+held 15:25:23–15:33:14Z and 15:46:36–15:48:46Z; `sprite list` showed only bg-door and hg-dev before and after each, and
+GET of each glass read `{"error":"sprite not found"}` afterwards.
+
+**Run 1, 5daeef7, incident 800925, 15:25:56–15:32:16: a network stall, exit 1, FAIL 4/12.** The door's ledger: create
+took 8,053 ms, egress_readback 6,081 ms and push 5,470 ms (writes needed a second attempt), and the service PUT was ok
+at 15:26:20.517. From 15:26:30 to 15:27:17 every `fs_list` on the glass and on hg-dev timed out (10 s, two attempts
+each). At 15:26:56.433 the door failed the incident: "the glass sent no status within 60 s of the PIN". Its delete timed
+out at 15:27:23 (`delete_failed`); a second delete at 15:27:28 read 404 and the reaper logged "reaped
+bgx-glass-d-800925 (resolved, 78 s old)". Edit, logistics, the proofs and resolve then got 409 busy. Passed: pages first
+(the last page 9.0 s before the birth), ack, glass deleted, contract. The stream never carried a gone row for the glass:
+the checker found it only in `GET /api/computers` at the end and printed "230.1 s after Resolve" (the reload's time) and
+"lived ? s". b50ba22 now fails glass_gone on such a row, since the page follows the stream and never struck the glass
+through. At 15:34 a `sprite api` fs/list to hg-dev took 0.8–2.6 s again, so the run was retried once.
+
+**Run 2 (the retry), 4c2d1f9, incident 800946, 15:46:54–15:48:14: exit 0, PASS 12/12.** The desk was W3's build of
+15:37 (9d7b9e7). Birth rows: create 850, egress_set 693, egress_readback 639, push 1,153, service 626 ms; first status
+3,020 ms after the service PUT.
+
+| Beat | What the checker saw |
+|---|---|
+| pages first | 3 pages, the last 1.6 s before the birth |
+| ER sheet | 7.8 s after the PIN (door) |
+| re-ring | spouse's page delivered again, 60.1 s after the first page |
+| ASK answered | notify_relative; first desk decision 15.1 s after the PIN |
+| plan edit | child_a paged 4.2 s after the edit; the fake_edit reached the glass 2.6 s after the POST, and the page followed the crossing by 1.6 s on the door's clock |
+| logistics | "CVS Pharmacy" from memory, desk `latency_ms` 1,244; seen 7.3 s after the request |
+| postmortem | 12.9 s after Resolve, 3.6 s before the delete; files postmortem and review |
+| lessons | 6 kept, 6 superseded, 0 rejected in `demo`, 19.1 s after Resolve |
+| glass deleted | 16.5 s after Resolve; lived 74 s (access window 75 s) |
+| outside window, contract | 0 of 25 writes; 163 events and 13 responses valid, no stream gaps |
+
+The door logged one lost event: `resolve_requested`'s `fs_rename` to the glass got no HTTP status (`sprite api`
+exited 35), "not sent again". The postmortem still came.
+
 ## Against W4's fake door (synthetic)
 
 `src/ui/fake-door.ts` at commit 23bd497, run from the same export (W4's working copy had a syntax error at the time).
