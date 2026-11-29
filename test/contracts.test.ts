@@ -8,6 +8,8 @@ import { describe, expect, test } from "bun:test";
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, normalize, relative } from "node:path";
+import { callUrl, GatewayError } from "../src/core/gateway.ts";
+import { ledger } from "../src/core/ledger.ts";
 import { validate as coreValidate, validator, type JsonSchema } from "../src/core/schema.ts";
 import { validate as anthropicValidate } from "../src/partners/anthropic.ts";
 import {
@@ -461,6 +463,79 @@ describe("core schema validator", () => {
   test("schema.ts uses no TypeScript parameter properties (laptop tools can load it under Node's type stripping)", () => {
     const text = readFileSync(join(ROOT, "src/core/schema.ts"), "utf8");
     expect(/constructor\s*\(\s*(readonly|public|private|protected)\s/.test(text)).toBe(false);
+  });
+});
+
+// --------------------------------------------------------------------------------------------
+// The metered client lives in src/core/gateway.ts; its rows go to src/core/ledger.ts
+// --------------------------------------------------------------------------------------------
+
+describe("core gateway", () => {
+  /** A fake far end: /refuse answers Pushover's 400, /ok answers 200, /hang never answers. */
+  function farEnd() {
+    const server = Bun.serve({
+      port: 0,
+      fetch(req) {
+        const path = new URL(req.url).pathname;
+        if (path.endsWith("/refuse")) return Response.json({ user: "invalid", errors: [`user identifier is invalid ${MEDICAL}`], status: 0 }, { status: 400 });
+        if (path.endsWith("/ok")) return Response.json({ status: 1, request: "r-1", receipt: "rcpt-1" });
+        return new Promise<Response>(() => {});
+      },
+    });
+    return { base: `http://127.0.0.1:${server.port}`, stop: () => server.stop(true) };
+  }
+  /** The call rows one test wrote (its own actor), oldest first. */
+  const rowsOf = (actor: string) => ledger().recent(500, "call").filter((r) => r.actor === actor);
+  /** What src/ui/server.ts serves on a public route: rows with no own `family` key (its isFamilyRow and SQL filter). */
+  const isPublic = (data: unknown) => !(data !== null && typeof data === "object" && Object.hasOwn(data, "family"));
+
+  test("a family-scoped call keeps its scope when it is refused, fails or times out, and its row holds nothing the far end sent (SEC-01, I-27)", async () => {
+    const far = farEnd();
+    const actor = `gw-scope-${Date.now()}`;
+    const family = () => ({ family: { incident_id: "1207", template_id: "incident_open" } });
+    try {
+      const ok = await callUrl(`pushover`, `${far.base}/1/ok`, { method: "POST", json: { user: "x" }, retries: 0, actor, data: family });
+      expect(ok.status).toBe(200);
+      await expect(callUrl("pushover", `${far.base}/1/refuse`, { method: "POST", json: { user: "x" }, retries: 0, actor, data: family })).rejects.toBeInstanceOf(GatewayError);
+      await expect(callUrl("pushover", `${far.base}/1/hang`, { method: "GET", retries: 0, timeoutMs: 50, actor, data: family })).rejects.toBeInstanceOf(GatewayError);
+      await expect(callUrl("pushover", "http://127.0.0.1:9/1/closed", { method: "GET", retries: 0, actor, data: family })).rejects.toBeInstanceOf(GatewayError);
+      const raw = await callUrl<Response>("pushover", `${far.base}/1/ok`, { raw: true, retries: 0, actor, data: family });
+      await raw.data.body?.cancel();
+      const rows = rowsOf(actor);
+      expect(rows.map((r) => [r.status, r.data])).toEqual([
+        [200, family()],
+        [400, { family: null }],
+        [0, { family: null }],
+        [0, { family: null }],
+        [200, { family: null }],
+      ]);
+      expect(rows.filter((r) => isPublic(r.data))).toEqual([]);
+      const sql = ledger().db.query("SELECT COUNT(*) AS n FROM events WHERE actor = ? AND json_type(data, '$.family') IS NULL").get(actor) as { n: number };
+      expect(sql.n).toBe(0);
+      expect(JSON.stringify(rows.map((r) => r.data))).not.toContain("warfarin");
+    } finally {
+      far.stop();
+    }
+  });
+
+  test("a payload that cannot be built without the response keeps a failed row private; unscoped and public callers keep their old rows", async () => {
+    const far = farEnd();
+    const actor = `gw-scope2-${Date.now()}`;
+    try {
+      const needsBody = (p: unknown) => ({ family: { receipt: (p as { receipt: string }).receipt } });
+      await expect(callUrl("pushover", `${far.base}/1/refuse`, { method: "POST", json: {}, retries: 0, actor, data: needsBody })).rejects.toBeInstanceOf(GatewayError);
+      await expect(callUrl("pushover", `${far.base}/1/refuse`, { method: "POST", json: {}, retries: 0, actor, data: () => ({ public: { n: 1 } }) })).rejects.toBeInstanceOf(GatewayError);
+      await expect(callUrl("pushover", `${far.base}/1/refuse`, { method: "POST", json: {}, retries: 0, actor })).rejects.toBeInstanceOf(GatewayError);
+      await callUrl("pushover", `${far.base}/1/ok`, { method: "POST", json: {}, retries: 0, actor, data: needsBody });
+      expect(rowsOf(actor).map((r) => [r.status, r.data])).toEqual([
+        [400, { family: null }],
+        [400, { public: null }],
+        [400, null],
+        [200, { family: { receipt: "rcpt-1" } }],
+      ]);
+    } finally {
+      far.stop();
+    }
   });
 });
 

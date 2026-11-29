@@ -122,8 +122,38 @@ export interface CallOptions {
    * because a POST that timed out may still have been processed (and billed) upstream.
    */
   retryNetwork?: boolean;
-  /** Small structured payload for the ledger row (e.g. units consumed). Never secrets. */
+  /**
+   * Small structured payload for the ledger row (e.g. units consumed). Never secrets. Its top-level `family` or
+   * `public` key (contracts ledgerData()) is the row's scope, and every row of the call keeps it: see scopeOf().
+   */
   data?: (parsed: unknown) => unknown;
+}
+
+/** Where a ledger row goes (contracts LedgerScope): a `{family: …}` row never reaches a public route or stream (I-27). */
+type RowScope = "family" | "public";
+
+/**
+ * The scope of a call's ledger rows, read from what the caller's `data` returns without the response (the top-level
+ * `family` or `public` key that ledgerData() writes). A refused, failed or timed-out call keeps that scope, with no
+ * payload, so a real or drill incident's call never turns into a public row because the far end said no (SEC-01,
+ * I-27). A `data` that cannot run without the response cannot say where its rows go, so they stay private. No
+ * `data`, or a payload with neither key: unscoped, as before.
+ */
+function scopeOf(opts: CallOptions): RowScope | null {
+  if (!opts.data) return null;
+  let probe: unknown;
+  try {
+    probe = opts.data(undefined);
+  } catch {
+    return "family";
+  }
+  if (probe === null || typeof probe !== "object") return null;
+  return Object.hasOwn(probe, "family") ? "family" : Object.hasOwn(probe, "public") ? "public" : null;
+}
+
+/** A row's data when the response is not used: the scope alone (`{family: null}`), never anything the far end sent. */
+function scopeOnly(scope: RowScope | null): { family: null } | { public: null } | undefined {
+  return scope === "family" ? { family: null } : scope === "public" ? { public: null } : undefined;
 }
 
 export interface CallResult<T = unknown> {
@@ -162,6 +192,7 @@ export async function callUrl<T = unknown>(
   const bytesOut = isLocal
     ? 0
     : estimateBytes(body) + Object.entries(headers).reduce((n, [k, v]) => n + k.length + v.length + 4, 0);
+  const scope = scopeOf(opts);
   const t0 = performance.now();
   let res: Response;
   try {
@@ -186,6 +217,7 @@ export async function callUrl<T = unknown>(
       ms,
       bytesOut,
       summary: `${opts.label ?? method} failed: ${(err as Error).message}`.slice(0, 240),
+      data: scopeOnly(scope),
     });
     throw new GatewayError(`${provider} ${method} ${u.pathname} failed: ${(err as Error).message}`, 0, provider);
   }
@@ -204,6 +236,7 @@ export async function callUrl<T = unknown>(
       bytesOut,
       bytesIn: len,
       summary: `${opts.label ?? `${method} ${endpoint}`} → ${res.status}`,
+      data: scopeOnly(scope),
     });
     return { status: res.status, data: res as unknown as T, ms, bytesOut, bytesIn: len, costUsd: 0, headers: res.headers };
   }
@@ -235,7 +268,8 @@ export async function callUrl<T = unknown>(
     bytesIn,
     costUsd,
     summary,
-    data: ok && opts.data ? safe(() => opts.data!(parsed), undefined) : undefined,
+    // A failed call's row keeps the scope and drops the payload: nothing from an error body lands in data.
+    data: ok && opts.data ? (safe(() => opts.data!(parsed), undefined) ?? scopeOnly(scope)) : scopeOnly(scope),
   });
   if (!ok) {
     throw new GatewayError(
