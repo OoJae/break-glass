@@ -98,6 +98,8 @@ interface FakeOpts {
   /** LessonsStored.kept and .superseded. */
   kept?: number;
   superseded?: number;
+  /** LessonsStored.namespace (default: demo for a demo, the family's for a drill). */
+  namespace?: string;
   /** Close every event stream this long after the scan (once), as a proxy might. */
   dropStreamAtMs?: number;
 }
@@ -281,7 +283,7 @@ function fakeDoor(opts: FakeOpts = {}) {
       if (!opts.postmortemInViewOnly) send({ type: "postmortem", t: Date.now(), incident_id: ID, result });
     });
     later(40, () => {
-      const stored: LessonsStored = { kept: opts.kept ?? 4, superseded: opts.superseded ?? 0, rejected: 0, namespace: mode === "demo" ? "demo" : "fam-family01", audit: { canaries: 30, max_similarity: 0.41, exact_hits: 0, positive_min: 0.83, baseline_max: 0.47 } };
+      const stored: LessonsStored = { kept: opts.kept ?? 4, superseded: opts.superseded ?? 0, rejected: 0, namespace: opts.namespace ?? (mode === "demo" ? "demo" : "fam-family01"), audit: { canaries: 30, max_similarity: 0.41, exact_hits: 0, positive_min: 0.83, baseline_max: 0.47 } };
       timeline("lessons_kept", { count: stored.kept });
       view.lessons = stored;
       send({ type: "lessons", t: Date.now(), incident_id: ID, stored });
@@ -644,6 +646,20 @@ describe("against a fake door", () => {
     expect(b.logistics_memory).toMatchObject({ status: "fail", detail: "answered from live, not memory" });
     const a = byId((await checkOnce(argsFor(start({ backends: SETUP_A, doorIsSprite: true, noBoxFileId: true }).url, ["--setup", "A"]), 1, fast)).results);
     expect(a.model_answer).toMatchObject({ status: "fail", detail: expect.stringContaining("no Box file id") });
+  });
+
+  test("lessons stored in a family namespace for a public demo fail: judges' taps never train the family's steps", async () => {
+    const r = byId((await checkOnce(argsFor(start({ namespace: "fam-family01" }).url), 1, fast)).results);
+    expect(r.lessons_kept).toMatchObject({ status: "fail", detail: expect.stringContaining("in fam-family01 (wrong namespace for a demo incident)") });
+  });
+
+  test("a 2xx DemoResponse that fails its schema ends the run before any request is built from it", async () => {
+    const out = await checkOnce(argsFor(start({ badDemoToken: true }).url), 1, fast);
+    expect(out.timings).toMatchObject({ incident_id: null, pass: false });
+    // Only /health and /api/demo were called: no ack or view was built from the malformed token.
+    expect(out.timings.issues.length).toBeGreaterThan(0);
+    expect(out.timings.issues.every((i) => i.startsWith("POST /api/demo → 200: $.token"))).toBe(true);
+    expect(byId(out.results).contract.detail).toContain("2 issue(s)");
   });
 
   test("a postmortem shown only in the incident view still counts once the checker reloads it", async () => {
