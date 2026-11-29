@@ -79,9 +79,10 @@ export async function startDoor(opts: StartDoorOptions = {}): Promise<DoorHandle
   const families = loadFamilies(cfg);
   const tokens = createTokens(loadOrCreateKey(paths.hmacKey), now);
   const fleet = opts.fleet ?? createFleet(transportFromEnv(env), "door", { mode: cfg.mode });
-  /** W4's emit, plus each public event of a demo kept for its replay. */
+  /** W4's emit (which drops an event that fails validateUiEvent: say so, it is a door bug), plus each public event of a demo kept for its replay. */
   const emit: Emit = (type: UiEventType, payload: Record<string, unknown>, audience: UiAudience = "public") => {
-    if (!emitUi(type, payload, audience) || audience !== "public") return;
+    if (!emitUi(type, payload, audience)) return console.error(`door: the UI refused a ${type} event (validateUiEvent)`);
+    if (audience !== "public") return;
     // A phone row names no incident; a public one belongs to the one live demo (demos run one at a time).
     const id = type === "phone" ? (liveIncidents(ops).find((r) => r.mode === "demo")?.incident_id ?? null) : payloadIncident(payload);
     if (id && ops.incident(id)?.mode === "demo") ops.putReplayEvent(id, { type, t: now().getTime(), ...payload } as UiEvent);

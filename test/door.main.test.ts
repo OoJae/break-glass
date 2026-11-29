@@ -5,7 +5,7 @@
  * the reaper (poked by the create) deletes it past its max age, a second door on the same BG_DOOR_HOME is refused
  * (door.lock, I-34), and stop() releases everything. The glass bundle is injected, so no build output is needed.
  */
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -45,6 +45,7 @@ describe("startDoor", () => {
     let nowMs = Date.now();
     const now = () => new Date(nowMs);
     const fake = fakeFleet({ now });
+    const errors = spyOn(console, "error");
     const pagers: string[] = [];
     const door = await startDoor({
       env,
@@ -86,7 +87,10 @@ describe("startDoor", () => {
       await until("the reaper", 5_000, () => !fake.sprites.has(glass));
       const view = (await (await fetch(`${door.url}/api/incidents/${demo.incident_id}`)).json()) as { state: string };
       expect(view.state).toBe("resolved");
+      // W4's emit refused none of the door's events.
+      expect(errors.mock.calls.map((c) => String(c[0])).filter((m) => m.includes("the UI refused"))).toEqual([]);
     } finally {
+      errors.mockRestore();
       await door.stop();
     }
     expect(existsSync(join(dir, "home", "state", "door.lock"))).toBe(false);
