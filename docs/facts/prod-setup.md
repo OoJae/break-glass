@@ -65,10 +65,15 @@ grants. This file records what exists now, so builders don't re-derive it. Nothi
 
 | Connector | Policy | Status |
 |---|---|---|
-| anthropic, pinecone, apify, ollama | `{"sprite_labels":["bg-desk"]}`; hg-dev gets the label now, and `bgx-desk` is created with it | applied once the model bench on hg-dev is finished |
+| anthropic, pinecone, apify, ollama | `{"sprite_labels":["bg-desk"]}`; hg-dev carries the label, and `bgx-desk` must be created with `--label bg-desk` | **applied 06:35 UTC** (4 × PATCH 200). From hg-dev: all four 200, all four listed. From bg-door: all four **403 `{"error":"sprite is missing required labels: bg-desk"}`**, and `/v1/gateway/list` is `[]` |
 | typesafe (when added) | `{"sprite_labels":["bg-desk"]}` | waits for the connector (afternoon) |
 | box (when added) | `{"name_prefix":"bgx-glass-"}`: only glass Sprites | waits for the connector (afternoon) |
 | pushover (when added) | `{"name_prefix":"bg-door"}`: only the door | waits for the connector (afternoon) |
 
 - `sprite_labels` means the caller must carry **all** listed labels (AccessPolicy in OpenAPI 0.1.70).
 - Labels are set with `sprite create --label` or `sprite config update --label <l> -s <name>`; `--clear-labels` replaces them.
+- **Labeling a live Sprite restarts nothing.** Measured on bg-door: a background `sleep` survived, `/proc/uptime` kept
+  counting, and a `/dev/shm` marker survived `sprite config update --label bg-door`. bg-door now carries `bg-door`, and
+  hg-dev carries `bg-desk`.
+- So a glass (no label) is refused by every cloud connector at the gateway, not just by our code (I-7 at runtime). A
+  glass created by the door's token has no labels unless the door asks for them, and it never does.
