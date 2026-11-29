@@ -4,8 +4,8 @@
 // real or drill incident, which never follows public demos).
 import { encode } from "../vendor/uqr.mjs";
 import { renderCharts } from "./charts.js";
-import { DEMO_PLACES, TOKEN_RE, UI_EVENT_TYPES, tokenClaims } from "./contract.js";
-import { api } from "./net.js";
+import { DEMO_PLACES, TOKEN_RE, UI_EVENT_TYPES } from "./contract.js";
+import { api, linkClaims } from "./net.js";
 import { errorText, statusText, sync } from "./render.js";
 import { PANELS, applyEvent, focusIncident, isOpen, loadSnapshot, markAnswered, phonesNeedRefetch, createState } from "./store.js";
 import { panelNodes } from "./view.js";
@@ -31,7 +31,7 @@ const ui = {
   ownQueries: [],
   pendingAsks: [],
 };
-ui.claims = tokenClaims(ui.token);
+ui.claims = linkClaims(ui.token);
 
 const $ = (sel) => document.querySelector(sel);
 const bodyOf = (testid) => document.querySelector(`[data-testid="${testid}"] [data-body]`);
@@ -308,7 +308,7 @@ $("#start").addEventListener("submit", async (e) => {
   const r = await api("POST", "/api/demo", { demo_pin: $("#demo-pin").value.trim() });
   if (r.ok) {
     ui.token = r.body.token;
-    ui.claims = tokenClaims(r.body.token);
+    ui.claims = linkClaims(r.body.token);
     history.replaceState(null, "", `#t=${r.body.token}`);
     ui.focus = r.body.incident_id;
     ui.join = { state: "idle" };

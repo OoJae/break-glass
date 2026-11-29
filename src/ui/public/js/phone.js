@@ -1,11 +1,11 @@
 // The phone page (/phone/<token>): a joined phone's pager. "Arm" unlocks audio and takes a screen Wake Lock (a tap is
 // needed for both); the page then rings on every page event for its person and acks with POST /phone/<token>/ack.
-import { tokenClaims } from "./contract.js";
-import { api, pathToken } from "./net.js";
+import { api, linkClaims, pathToken } from "./net.js";
 import { errorText, renderInbox, sync } from "./render.js";
 
 const token = pathToken(location.pathname);
-const claims = tokenClaims(token);
+// Claims that fit the contract (a role id, an incident id) or null, so a forged link cannot put a sentence on the page.
+const claims = linkClaims(token);
 const pages = new Map();
 const busy = new Set();
 const ring = { ctx: null, lock: null };

@@ -1,13 +1,14 @@
 // The confirm pages behind page links: /a/<token> (ack) and /q/<token>?v=yes|no (an ASK). Opening one changes nothing
-// (I-33: link previews open links too); only a tap POSTs.
-import { tokenClaims } from "./contract.js";
-import { api, pathToken } from "./net.js";
+// (I-33: link previews open links too); only a tap POSTs. Until the door has checked the token (the tap), the page
+// shows only claims that fit the contract (linkClaims) and a ?v= that is yes or no, so a forged link prints ids at
+// most, never a sentence (SEC-09).
+import { api, linkClaims, linkVerdict, pathToken } from "./net.js";
 import { errorText, h, sync } from "./render.js";
 
 const kind = document.body.dataset.kind;
 const token = pathToken(location.pathname);
-const claims = tokenClaims(token);
-const tapped = new URLSearchParams(location.search).get("v");
+const claims = linkClaims(token);
+const tapped = linkVerdict(new URLSearchParams(location.search).get("v"));
 const ui = { busy: false, done: null };
 
 const $ = (sel) => document.querySelector(sel);

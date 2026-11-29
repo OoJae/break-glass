@@ -1,11 +1,10 @@
 // The label page (/label/<token>): one deck, labeled blind. The deck (DeckView) has no p, so the labeler never sees
 // what Jev guessed. The answers go to the door in one POST /api/labels.
-import { tokenClaims } from "./contract.js";
-import { api, pathToken } from "./net.js";
+import { api, linkClaims, pathToken } from "./net.js";
 import { errorText, renderLabelItem, sync } from "./render.js";
 
 const token = pathToken(location.pathname);
-const claims = tokenClaims(token);
+const claims = linkClaims(token);
 const ui = { deck: null, labels: [], busy: false, sent: false };
 
 const $ = (sel) => document.querySelector(sel);
@@ -24,7 +23,7 @@ function render() {
 }
 
 async function load() {
-  const r = await api("GET", `/api/decks/${claims.k}?token=${encodeURIComponent(token)}`);
+  const r = await api("GET", `/api/decks/${encodeURIComponent(claims.k)}?token=${encodeURIComponent(token)}`);
   if (!r.ok) return status(errorText(r.status, r.body));
   ui.deck = r.body;
   status("");
@@ -51,6 +50,7 @@ document.addEventListener("click", (e) => {
   render();
 });
 
+// linkClaims gives a deck id only when it is one (deck-NN), so the request above stays on /api/decks/ (SEC-09).
 if (!token || claims?.a !== "label" || !claims.k) status("This is not a label link.");
 else {
   status("Loading the deck…");
