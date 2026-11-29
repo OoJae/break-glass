@@ -19,6 +19,7 @@ import {
   PAGE_TEMPLATES,
   PROOFS,
   V,
+  renderEventText,
   audienceFor,
   ledgerData,
   ledgerScopeFor,
@@ -31,8 +32,11 @@ import {
   type BodiesByDirection,
   type Emit,
   type Fleet,
+  type AccessRow,
+  type AirlockCrossing,
   type LinkAction,
   type OutgoingPage,
+  type ProofResult,
   type ProofCheck,
   type PageSlots,
   type RoleId,
@@ -451,10 +455,32 @@ export function createDoorApi(ctx: DoorContext) {
     const viewer = viewerOf(url);
     return json(200, ctx.ops.incidents().filter((r) => canSee(r, viewer)).map(summaryOf));
   });
+  /** This incident's ledger payloads of one kind (public or family scope), oldest first. */
+  const payloadsOf = <T>(kind: "airlock" | "proof" | "access", id: string, max: number): T[] =>
+    ledger()
+      .db.query(`SELECT data FROM events WHERE kind = ? AND COALESCE(json_extract(data, '$.public.incident_id'), json_extract(data, '$.family.incident_id')) = ? ORDER BY id DESC LIMIT ?`)
+      .all(kind, id, max)
+      .map((r) => {
+        const d = JSON.parse((r as { data: string }).data) as { public?: T; family?: T };
+        return (d.public ?? d.family) as T;
+      })
+      .reverse();
   on("GET", /^\/api\/incidents\/([0-9]{4,6})$/, async (_req, url, [id]) => {
     const row = ctx.ops.incident(id!);
     if (!row || !canSee(row, viewerOf(url))) return fail(404, "not_found");
-    return json(200, { ...summaryOf(row), pages: ctx.pager.views(row.incident_id), decisions: [], timeline: [], airlock: [], glass_status: null, proofs: [], access: [], answers: [] });
+    const family = familyFor(ctx.families, row.mode)!;
+    const rctx = renderContextOf(family, row.mode, row.incident_id);
+    return json(200, {
+      ...summaryOf(row),
+      pages: ctx.pager.views(row.incident_id),
+      decisions: ctx.ops.decisions(row.incident_id).slice(0, 64),
+      timeline: ctx.ops.events(row.incident_id).slice(0, 999).map((event) => ({ event, text: renderEventText(event, rctx) })),
+      airlock: payloadsOf<AirlockCrossing>("airlock", row.incident_id, 1000),
+      glass_status: ctx.ops.status(row.incident_id),
+      proofs: payloadsOf<Omit<ProofResult, "transcript">>("proof", row.incident_id, 64).map((p) => ({ ...p, transcript: "" })),
+      access: payloadsOf<AccessRow>("access", row.incident_id, 64),
+      answers: ctx.ops.answersReady(row.incident_id).map((a) => ({ q_id: a.q_id, ok: a.ok, ms: a.ms, version: a.version, box_file_id: a.box_file_id })),
+    });
   });
 
   on("POST", /^\/api\/incidents\/([0-9]{4,6})\/ask$/, async (req, _url, [id]) => {

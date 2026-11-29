@@ -75,6 +75,7 @@ export function createRuntime(ctx: DoorContext, input: RuntimeInput): Runtime {
 
   const timeline = async (incident: IncidentRow, type: TimelineEvent["type"], fields: Partial<TimelineEvent> = {}): Promise<TimelineEvent> => {
     const ev: TimelineEvent = { n: ops.nextSeq(`event:${incident.incident_id}`), type, at: ctx.now().toISOString(), ...fields };
+    ops.putEvent(incident.incident_id, ev);
     if (ops.incident(incident.incident_id)?.glass) await ctx.courier.writeGlass(incident.incident_id, "event", ev).catch(() => undefined);
     return ev;
   };
@@ -134,6 +135,7 @@ export function createRuntime(ctx: DoorContext, input: RuntimeInput): Runtime {
       { n: ops.nextSeq(`event:${incident.incident_id}`), type: "incident_opened", at: incident.opened_at },
       ...ctx.pager.views(incident.incident_id).map((p): TimelineEvent => ({ n: ops.nextSeq(`event:${incident.incident_id}`), type: "page_sent", at: p.sent_at, role: p.role })),
     ];
+    for (const ev of queued) ops.putEvent(incident.incident_id, ev);
     const connection = incident.mode === "demo" ? ctx.cfg.boxConnections.demo : ctx.cfg.boxConnections.binder;
     const result = await birth(
       {
@@ -141,7 +143,11 @@ export function createRuntime(ctx: DoorContext, input: RuntimeInput): Runtime {
         bundle: input.bundle(),
         fakeSeed: incident.mode === "demo" && ctx.cfg.backends.box === "fake" ? input.fakeSeed() : null,
         queued,
-        event: (type, at) => ({ n: ops.nextSeq(`event:${incident.incident_id}`), type, at: at.toISOString() }),
+        event: (type, at) => {
+          const ev: TimelineEvent = { n: ops.nextSeq(`event:${incident.incident_id}`), type, at: at.toISOString() };
+          ops.putEvent(incident.incident_id, ev);
+          return ev;
+        },
         pinAtMs,
       },
       { fleet, now: ctx.now },
@@ -156,6 +162,7 @@ export function createRuntime(ctx: DoorContext, input: RuntimeInput): Runtime {
       const audience = audienceFor(incident.mode, incident.incident_id);
       if (env.kind === "status") {
         ops.noteProviderBytes(incident.incident_id, env.body.provider_bytes_out);
+        ops.putStatus(incident.incident_id, env.body);
         ctx.emit("glass_status", { incident_id: incident.incident_id, status: env.body }, audience);
         if (env.body.phase === "er_sheet" && incident.state === "birthing") {
           const t = ctx.now().getTime() - Date.parse(incident.opened_at);
@@ -172,6 +179,7 @@ export function createRuntime(ctx: DoorContext, input: RuntimeInput): Runtime {
       else if (env.kind === "roster") await onRoster(incident, env.body, rosterDeps(incident));
       else if (env.kind === "answer_ready") {
         const a = env.body;
+        ops.putAnswerReady(incident.incident_id, a);
         ctx.emit("answer", { incident_id: incident.incident_id, q_id: a.q_id, ok: a.ok, ms: a.ms, version: a.version, box_file_id: a.box_file_id }, audience);
       }
     },
@@ -185,6 +193,7 @@ export function createRuntime(ctx: DoorContext, input: RuntimeInput): Runtime {
       if (env.kind !== "decisions" || !incident) return;
       const audience = audienceFor(incident.mode, incident.incident_id);
       for (const d of decisions) {
+        ops.putDecision(incident.incident_id, d);
         ctx.emit("decision", { incident_id: incident.incident_id, decision: d }, audience);
         if (d.decision === "skip" || !d.template_id) continue;
         const links = d.query_id ? { query_id: d.query_id } : {};

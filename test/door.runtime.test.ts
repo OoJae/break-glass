@@ -21,7 +21,8 @@ import { createPager } from "../src/door/pager/index.ts";
 import { usageUsec } from "../src/door/resolve.ts";
 import { createTokens } from "../src/door/tokens.ts";
 import { createInbox, createOutbox, memFs } from "../src/shared/airlock-io.ts";
-import { DEV_PRESET, PATHS, newEpoch, type BodiesByDirection, type DecisionRecord, type UiAudience } from "../src/shared/contracts.ts";
+import { validate } from "../src/core/schema.ts";
+import { API_SCHEMAS, DEV_PRESET, PATHS, newEpoch, type BodiesByDirection, type DecisionRecord, type UiAudience } from "../src/shared/contracts.ts";
 import { TEST_CAPABILITY, TEST_PIN, demoFamily, testFamily } from "./fixtures/door/families.ts";
 import { fakeFleet } from "./fixtures/door/fake-fleet.ts";
 
@@ -72,13 +73,17 @@ function setup() {
   ref.r = runtime;
   Object.assign(ctx, { startBirth: runtime.startBirth, rosterDeps: runtime.rosterDeps, resolve: runtime.resolve });
   const api = createDoorApi(ctx);
+  const get = async (path: string) => {
+    const url = new URL(path, "http://door.test");
+    return (await (await api.handle(new Request(url), url))!.json()) as Record<string, unknown>;
+  };
   const post = async (path: string, body: unknown) => {
     const url = new URL(path, "http://door.test");
     const res = await api.handle(new Request(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }), url);
     return (await res!.json()) as Record<string, unknown>;
   };
   const glassOut = (glass: string) => createOutbox({ fs: fleetFs(fake.fleet, glass), dir: PATHS.glass.out, direction: "glass_out", epoch: newEpoch(nowMs, () => 0.4), now });
-  return { ops, fake, deskFs, courier, runtime, pager, events, post, glassOut, tick: (ms: number) => (nowMs += ms) };
+  return { ops, fake, deskFs, courier, runtime, pager, events, get, post, glassOut, tick: (ms: number) => (nowMs += ms) };
 }
 
 describe("the incident flow", () => {
@@ -136,6 +141,21 @@ describe("the incident flow", () => {
     expect(s.ops.openAsks(id).map((a) => a.decision_id)).toEqual([`d-${id}-001`]);
     expect(s.pager.views(id).at(-1)).toMatchObject({ role: "child_b", template_id: "ask_yes_no", priority: 0, drill: true });
     expect(s.pager.views(id).at(-1)!.text).not.toContain("://");
+    const view = await s.get(`/api/incidents/${id}?token=${r.token as string}`);
+    expect(validate(API_SCHEMAS.IncidentView, view)).toEqual([]);
+    expect((view.timeline as Array<{ event: { type: string } }>).map((t) => t.event.type)).toEqual([
+      "incident_opened",
+      "page_sent",
+      "page_sent",
+      "page_sent",
+      "glass_born",
+      "egress_locked",
+      "er_sheet_written",
+      "ask_sent",
+    ]);
+    expect((view.decisions as Array<{ decision_id: string }>).map((d) => d.decision_id)).toEqual([`d-${id}-001`]);
+    expect((view.airlock as Array<{ kind: string }>).map((c) => c.kind)).toContain("decisions");
+    expect(view.glass_status).toMatchObject({ phase: "er_sheet" });
     const resolving = s.runtime.resolve(s.ops.incident(id)!, "resolved", "child_b");
     await Bun.sleep(5);
     const glassIn = await createInbox({ fs: fleetFs(s.fake.fleet, glass), dir: PATHS.glass.in, direction: "glass_in" }).poll();

@@ -10,7 +10,7 @@
 import { Database } from "bun:sqlite";
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
-import type { Cursor, DeckBody, DecisionRecord, IncidentMode, IncidentState, LogisticsAnswer, NeedsBody, RoleId, Situation, StepId } from "../shared/contracts.ts";
+import type { AnswerReady, Cursor, DeckBody, DecisionRecord, GlassStatus, IncidentMode, IncidentState, LogisticsAnswer, NeedsBody, RoleId, Situation, StepId, TimelineEvent } from "../shared/contracts.ts";
 import type { PinStore } from "./auth.ts";
 
 export interface IncidentRow {
@@ -74,6 +74,15 @@ export interface Ops extends PinStore {
   /** The cpu.stat cost estimate of a deleted glass (USD); totalCost() sums them, null if none. */
   putCost(incidentId: string, usd: number): void;
   totalCost(): number | null;
+  /** What GET /api/incidents/:id shows after a reload: the timeline, decisions, the last glass status, the answers. */
+  putEvent(incidentId: string, event: TimelineEvent): void;
+  events(incidentId: string): TimelineEvent[];
+  putDecision(incidentId: string, decision: DecisionRecord): void;
+  decisions(incidentId: string): DecisionRecord[];
+  putStatus(incidentId: string, status: GlassStatus): void;
+  status(incidentId: string): GlassStatus | null;
+  putAnswerReady(incidentId: string, answer: AnswerReady): void;
+  answersReady(incidentId: string): AnswerReady[];
   /** Next page id: p-<incident>-NNN, or p-sys-NNN for pages outside an incident. */
   nextPageId(incidentId: string | null): string;
   /** Next id in a per-incident sequence (decisions d-<id>-NNN, logistics queries l-<id>-NNN). */
@@ -106,6 +115,10 @@ CREATE TABLE IF NOT EXISTS answers (query_id TEXT PRIMARY KEY, body TEXT NOT NUL
 CREATE TABLE IF NOT EXISTS decks (deck_id TEXT PRIMARY KEY, body TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS provider_bytes (incident_id TEXT PRIMARY KEY, bytes INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS costs (incident_id TEXT PRIMARY KEY, usd REAL NOT NULL);
+CREATE TABLE IF NOT EXISTS events (incident_id TEXT NOT NULL, n INTEGER NOT NULL, body TEXT NOT NULL, PRIMARY KEY (incident_id, n));
+CREATE TABLE IF NOT EXISTS decisions (decision_id TEXT PRIMARY KEY, incident_id TEXT NOT NULL, body TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS statuses (incident_id TEXT PRIMARY KEY, body TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS answers_ready (incident_id TEXT NOT NULL, q_id TEXT NOT NULL, body TEXT NOT NULL, PRIMARY KEY (incident_id, q_id));
 `;
 
 const INCIDENT_COLS = ["mode", "family_id", "situation", "state", "opened_at", "resolved_at", "glass", "max_age_s", "t_er_sheet_ms"] as const;
@@ -195,6 +208,17 @@ export function openOps(path: string): Ops {
     totalProviderBytes: () => one<{ n: number | null }>("SELECT SUM(bytes) AS n FROM provider_bytes")?.n ?? 0,
     putCost: (incidentId, usd) => void run("INSERT INTO costs (incident_id, usd) VALUES (?, ?) ON CONFLICT(incident_id) DO UPDATE SET usd = excluded.usd", incidentId, usd),
     totalCost: () => one<{ n: number | null }>("SELECT SUM(usd) AS n FROM costs")?.n ?? null,
+    putEvent: (id, ev) => void run("INSERT INTO events (incident_id, n, body) VALUES (?, ?, ?) ON CONFLICT(incident_id, n) DO NOTHING", id, ev.n, JSON.stringify(ev)),
+    events: (id) => all<{ body: string }>("SELECT body FROM events WHERE incident_id = ? ORDER BY n", id).map((r) => JSON.parse(r.body) as TimelineEvent),
+    putDecision: (id, d) => void run("INSERT INTO decisions (decision_id, incident_id, body) VALUES (?, ?, ?) ON CONFLICT(decision_id) DO UPDATE SET body = excluded.body", d.decision_id, id, JSON.stringify(d)),
+    decisions: (id) => all<{ body: string }>("SELECT body FROM decisions WHERE incident_id = ? ORDER BY decision_id", id).map((r) => JSON.parse(r.body) as DecisionRecord),
+    putStatus: (id, st) => void run("INSERT INTO statuses (incident_id, body) VALUES (?, ?) ON CONFLICT(incident_id) DO UPDATE SET body = excluded.body", id, JSON.stringify(st)),
+    status(id) {
+      const r = one<{ body: string }>("SELECT body FROM statuses WHERE incident_id = ?", id);
+      return r ? (JSON.parse(r.body) as GlassStatus) : null;
+    },
+    putAnswerReady: (id, a) => void run("INSERT INTO answers_ready (incident_id, q_id, body) VALUES (?, ?, ?) ON CONFLICT(incident_id, q_id) DO UPDATE SET body = excluded.body", id, a.q_id, JSON.stringify(a)),
+    answersReady: (id) => all<{ body: string }>("SELECT body FROM answers_ready WHERE incident_id = ? ORDER BY q_id", id).map((r) => JSON.parse(r.body) as AnswerReady),
     nextPageId: (incidentId) => `p-${incidentId ?? "sys"}-${String(bump(`page:${incidentId ?? "sys"}`)).padStart(3, "0")}`,
     nextSeq: (scope) => bump(scope),
     putAsk: (a) =>
