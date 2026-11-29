@@ -86,7 +86,8 @@ export const accessCommand: Command = {
     if (phase !== null && !(PHASES as readonly string[]).includes(phase)) throw new UsageError(`--phase must be ${PHASES.join(" | ")}`);
     const every = args.flags.has("every") ? intFlag(args, "every", 1, 3600) : 0;
     const opts: AccessOpts = { mode, incident, phase: phase as AccessOpts["phase"], boxConnections: io.env.BG_BOX_CONNECTIONS, now: () => io.now() };
-    for (let seen = false; ; ) {
+    let seen = false;
+    for (;;) {
       const rows = await accessRows(io.fleet(), { ...opts, glassSeen: seen });
       seen ||= rows.some((r) => r.caller === "glass");
       const lines = accessLines(rows, incident);
