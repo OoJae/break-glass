@@ -22,6 +22,7 @@ vs passage). Nothing was upserted.
 - hg-scratch reports namespaces `smoke` and `probe` with 0 records: stats lag deletes (jev-pinecone gotcha 4).
 - The gap between the weakest real paraphrase (0.6127) and the closest stored record (0.1996) is 0.41. The pass rule
   needs 0.15.
+- Repeated at 10:47 and 10:50 on the final code: identical numbers, 27.0 s and 24.2 s.
 - The report (`<root>/reports/audit.json`) keeps canary ids only, never their text.
 
 ## Geo-scoped prep for the demo hospital (`main.ts prep`, namespace `demo`, place hosp_02 41.8955, −87.6208)
@@ -121,7 +122,8 @@ SIGTERM even if a tick is stuck.
 
 ## Spend in this pass
 
-Apify $0.0213 (7 runs). Anthropic $0.0117 measured, plus one failed batch estimated at ≤ $0.002. Pinecone: 900 audit
-searches in three runs, about 30 other calls, and 1 rerank unit in the acceptance run; the 10:25 run's desk_status was
-deleted with its scratch root, so its rerank count (0–2) is not known. Ollama: 3 local calls, under both locks. Jev:
+Apify $0.0213 (7 runs; the M7 arms used keyless reads only). Anthropic $0.0117 measured, plus one failed batch
+estimated at ≤ $0.002. Pinecone: 1,560 audit searches in five runs, about 40 other calls, and 3 rerank units (1 in
+each acceptance run at 10:40, 10:47 and 10:49); the 10:25 run's desk_status was deleted with its scratch root, so its
+rerank count (0–2) is not known. Ollama: 3 local calls, under both locks. Jev:
 none. No Sprite was created, the door token was not used, and no policy was touched.
