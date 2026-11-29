@@ -16,6 +16,7 @@ import {
   parseGlassName,
   type IncidentMode,
   type IncidentState,
+  type IncidentSummary,
   type Situation,
   type SpriteInfo,
 } from "../shared/contracts.ts";
@@ -57,6 +58,20 @@ export function transition(ops: Ops, id: string, to: IncidentState, patch: Parti
   if (!canTransition(INCIDENT_TRANSITIONS, row.state, to)) throw new IncidentStateError(`incident ${id}: ${row.state} → ${to} is not allowed`);
   ops.updateIncident(id, { ...patch, state: to });
   return { ...row, ...patch, state: to };
+}
+
+/** The UI and API view of an incident row. */
+export function summaryOf(row: IncidentRow): IncidentSummary {
+  return {
+    incident_id: row.incident_id,
+    mode: row.mode,
+    situation: row.situation,
+    state: row.state,
+    opened_at: row.opened_at,
+    resolved_at: row.resolved_at,
+    glass: row.glass,
+    t_er_sheet_ms: row.t_er_sheet_ms,
+  };
 }
 
 export function isLive(row: IncidentRow): boolean {

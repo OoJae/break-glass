@@ -11,9 +11,14 @@ import type { FamilyConfig, PageSlots, RoleId, RosterBody, TemplateId, TimelineE
 import { onCallOf } from "./config.ts";
 import type { IncidentRow, Ops } from "./opslog.ts";
 
+/** Ids a page's links need: the ASK (or roster confirm) behind yes/no links, and the ER sheet's link. */
+export interface PageLinks {
+  decision_id?: string;
+  sheet_url?: string;
+}
 /** The door's page sender: renders, signs the links, sends and records one page; returns its page id. */
 export interface PageSender {
-  send(incident: IncidentRow, to: RoleId, template: TemplateId, slots: PageSlots, link?: { decision_id: string }): Promise<string>;
+  send(incident: IncidentRow, to: RoleId, template: TemplateId, slots: PageSlots, link?: PageLinks): Promise<string>;
 }
 
 export interface RosterDeps {

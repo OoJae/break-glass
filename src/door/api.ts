@@ -26,7 +26,6 @@ import {
   type BodiesByDirection,
   type Emit,
   type Fleet,
-  type IncidentSummary,
   type LinkAction,
   type OutgoingPage,
   type PageSlots,
@@ -39,9 +38,9 @@ import type { DoorPager } from "./pager/index.ts";
 import { capabilityMatches, type PinGate } from "./auth.ts";
 import { familyFor, renderContextOf, type DoorConfig, type Families } from "./config.ts";
 import type { Courier } from "./courier.ts";
-import { isLive, liveIncidents, openIncident, transition } from "./incidents.ts";
+import { isLive, liveIncidents, openIncident, summaryOf, transition } from "./incidents.ts";
 import type { IncidentRow, Ops } from "./opslog.ts";
-import { onRosterConfirm, type PageSender, type RosterDeps } from "./roster.ts";
+import { onRosterConfirm, type PageLinks, type PageSender, type RosterDeps } from "./roster.ts";
 import type { Tokens } from "./tokens.ts";
 
 export const MAX_BODY_BYTES = 64 * 1024;
@@ -89,23 +88,10 @@ async function bodyOf<T>(req: Request, schema: ApiSchemaName): Promise<T | Respo
   return issues.length ? fail(400, "bad_request", { issues: sanitizeIssues(issues) }) : (value as T);
 }
 
-export function summaryOf(row: IncidentRow): IncidentSummary {
-  return {
-    incident_id: row.incident_id,
-    mode: row.mode,
-    situation: row.situation,
-    state: row.state,
-    opened_at: row.opened_at,
-    resolved_at: row.resolved_at,
-    glass: row.glass,
-    t_er_sheet_ms: row.t_er_sheet_ms,
-  };
-}
-
 /** Pages with their own signed links (one ack link per page, one verdict link per ASK and role), rendered and sent. */
-export function createPageSender(ctx: Pick<DoorContext, "cfg" | "ops" | "families" | "tokens" | "pager">): PageSender & { build(incident: IncidentRow, to: RoleId, template: TemplateId, slots: PageSlots, link?: { decision_id: string }): OutgoingPage } {
+export function createPageSender(ctx: Pick<DoorContext, "cfg" | "ops" | "families" | "tokens" | "pager">): PageSender & { build(incident: IncidentRow, to: RoleId, template: TemplateId, slots: PageSlots, link?: PageLinks): OutgoingPage } {
   const base = ctx.cfg.doorUrl;
-  const build = (incident: IncidentRow, to: RoleId, template: TemplateId, slots: PageSlots, link?: { decision_id: string }): OutgoingPage => {
+  const build = (incident: IncidentRow, to: RoleId, template: TemplateId, slots: PageSlots, link: PageLinks = {}): OutgoingPage => {
     const family = familyFor(ctx.families, incident.mode);
     if (!family) throw new Error(`no family for ${incident.mode} incident ${incident.incident_id}`);
     const i = incident.incident_id;
@@ -114,15 +100,14 @@ export function createPageSender(ctx: Pick<DoorContext, "cfg" | "ops" | "familie
     const t = PAGE_TEMPLATES[template].text;
     if (t.includes("{ack_url}")) urls.ack_url = `${base}/a/${ctx.tokens.issue("ack", { i, p: page_id, r: to })}`;
     if (t.includes("{yes_url}") || t.includes("{no_url}")) {
-      if (!link) throw new Error(`${template} needs a decision id for its yes/no links`);
+      if (!link.decision_id) throw new Error(`${template} needs a decision id for its yes/no links`);
       const v = ctx.tokens.issue("verdict", { i, d: link.decision_id, r: to });
       urls.yes_url = `${base}/q/${v}?v=yes`;
       urls.no_url = `${base}/q/${v}?v=no`;
     }
-    if (t.includes("{incident_url}")) {
-      const action: LinkAction = incident.mode === "demo" ? "demo" : "incident";
-      urls.incident_url = `${base}/drill#t=${ctx.tokens.issue(action, { i })}`;
-    }
+    const action: LinkAction = incident.mode === "demo" ? "demo" : "incident";
+    if (t.includes("{incident_url}")) urls.incident_url = `${base}/drill#t=${ctx.tokens.issue(action, { i })}`;
+    if (t.includes("{sheet_url}")) urls.sheet_url = link.sheet_url ?? `${base}/drill#t=${ctx.tokens.issue(action, { i })}`;
     const text = renderPage(template, slots, { ...renderContextOf(family, incident.mode, i), urls });
     const drill = MODE_RULES[incident.mode].drill;
     const priority = !drill && PAGE_TEMPLATES[template].priority === "emergency" ? 2 : 0;
