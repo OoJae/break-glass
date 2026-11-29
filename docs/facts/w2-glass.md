@@ -95,3 +95,42 @@ Laptop, Bun 1.4.5, fetch replaced by an emulator of the connector (no network), 
 | users/me never answers | after 16 s only `status:er_sheet` | er_sheet, needs, then roster at 10.7 s (agent id unknown) |
 | A download's headers never come | 4 attempts × 110 s | 2 attempts, 10.7 s (verifier's probe) |
 | One binder re-poll's listing never answers | the in/ loop froze: no event file, no resolve | the event file is written and resolve starts at once (the probe's count of writes outside the window then waits out its own 30 s deadline, because that probe stalls every listing) |
+
+## Integration fix round 1 (14:30–15:45 UTC)
+
+The model's warm-up failure is fixed and was proven live: see `docs/facts/w2-model-on-glass.md`, second part. The cause
+was `llama-server` at mode 0644 in W5's shelf manifest.
+
+**The pass-2 majors were already fixed at 3b239c0 and 83e06d0. Their recheck had not run.** I re-ran the verifiers' own
+probes from the scratchpad against this code. Every one now shows the fixed behaviour:
+
+| Item | Probe output now |
+|---|---|
+| V2P2-01 | A `## Needs` edit on a structured plan, model ready: `model calls: 0`, only the initial roster |
+| V2P2-02, V2P2S-06 | A slow compile, then a structured edit: `initial v2`, `plan_edit v4`, and no stale model_proposal after it. The demo-seed ordering probe finds no `model_proposal v6` |
+| V2P2S-01 | Apixaban moved to `## Old notes`: the banner says v4 changed it, and the line is quoted under Added and under Removed |
+| V2P2S-02 | users/me answering 200 with no id: `whoami()` throws "answered without a usable user id", and the agent-ticked proposal is not applied |
+| V2P2S-03, V2P2-03 | whoami failed: `{"ok":false,…,"error":"box_unreachable"}` |
+| V2P2S-04 | A header stall costs 2 attempts in 10.7 s (it was 4 × 110 s). A body-stalled mount fails `box_unreachable` at about 10 s. A stalled users/me no longer holds back needs and roster |
+| V2P2S-05 | A stalled re-poll no longer blocks the event file or the start of resolve. With every listing stalled, the count of writes outside the window waits its 30 s deadline, then says `box_unreachable` (§6 allows 60 s) |
+| V2P2S-07, V2P2-06 | The drill probe passes, and the same test is in `test/glass.loop.test.ts` |
+
+**Fixed in this round, each with a test that fails on the old code:**
+
+| Item | Commit | What |
+|---|---|---|
+| W2-WARMUP | 83420e4 | An ELF program in the pushed runtime is joined executable. A failed model says `model_failed` or `model_sha_mismatch` in the status |
+| V2P2S-09 | 07e8508 | A proposal's source must be its own person's medical file. A ticked `P-0009-dad.md` naming `medical/mom.md` is not applied |
+| V2P2S-11 | 832a108 | "Found word for word" is checked as a whole phrase. "iron" is not found in "environment", "5 mg" not in "25 mg", and an ID not inside a longer one |
+| V2P2S-12 | 1aaf2d1 | `proof box-delete` aims at the incident's first timeline file, never the ER sheet. With no timeline file it says `no_timeline_file` |
+| V2P2-07, V2P2S-08 | a37172e | A process restarted after its incident ended (terminal status in out/) holds, reads and writes nothing. It sleeps 30 s, with no hold, so an instant restart cannot spin. The hold is taken only once a valid incident is in hand |
+| V2P2-04, V2P2-05 | 5daeef7 | Tests only. The model settings and the 180 s lock wait are pinned as literals; a shelf_ready for qwen3:1.7b spawns nothing; a 64 MiB incident budget is clamped to 32 MiB (34 MB binder: 1 file skipped); `glassDirs` is tested |
+| V2P2S-10 | 0c7ade5 | With the agent's Box id known, a record someone else changed in Box is still shown but not called verified, and a source copy someone else changed is not diffed against. The sheet waits at most 1 s past the mount for users/me. `render` uses the seed's agent id |
+
+**Tests:**
+- Laptop, 0c7ade5: `bun test test/glass test/box test/ollama test/contracts test/airlock-io` → 294 pass, 0 fail (78.6 s);
+  `bunx tsc --noEmit -p tsconfig/w2.json` → 0.
+- hg-dev, `~/dev-w2-i1-2` (git archive of 0c7ade5, Bun 1.4.4): 294 pass, 0 fail (76.9 s); tsc 0.
+- The render `cmp` is equal, sha256 `7c2a367f5e798a4cf8e79b1013b6b620ecaa459f1b5544c0bab41a7487bb02a7`, unchanged.
+  The demo binder's records are the agent's, so the filmed sheet does not change.
+- An earlier run at 0ae8d0e (`~/dev-w2-i1-1`) gave 280 pass with the same sha256.
