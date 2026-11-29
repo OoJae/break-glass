@@ -11,14 +11,10 @@
 import { readFileSync } from "node:fs";
 import { V, agentMayWrite, familyIssues, type BoxBackend, type BoxEntry, type BoxPort, type BoxUserRef, type FakeBoxSeed, type FamilyConfig, type RoleId } from "../shared/contracts.ts";
 
-/** Every user id the fake Box writes as: the seed's people and its agent. Real Box has none of them. */
-export function fakeUserIds(seed: FakeBoxSeed): Set<string> {
-  return new Set([seed.agent.id, ...seed.users.map((u) => u.id)]);
-}
-
 /** Why the family's on-call Box user ids would leave plan.md edits unattributed on this Box; [] when they fit. */
 export function boxIdIssues(family: FamilyConfig, backend: BoxBackend, seed: FakeBoxSeed): string[] {
-  const fake = fakeUserIds(seed);
+  // Every id the fake Box writes as (its people and its agent). Real Box has none of them.
+  const fake = new Set([seed.agent.id, ...seed.users.map((u) => u.id)]);
   const seedUser = new Map(seed.users.map((u) => [u.id, u.name]));
   const onCall = family.roster.filter((m) => m.rank !== null);
   const issues: string[] = [];
@@ -47,7 +43,7 @@ export interface AuthorVersion {
   path: string;
   /** 1 for the oldest version. */
   version: number;
-  /** The person demo/box-human-script.md has upload it. */
+  /** Who uploads it in demo/box-human-script.md. */
   role: RoleId;
   by: BoxUserRef | null;
 }
@@ -193,7 +189,7 @@ export function boxFamilyCli(args: readonly string[], family: FamilyConfig, seed
   }
 }
 
-/** box-ids --connection <id>: read the ids through Box, print every human version's author and the box-family line. */
+/** box-ids --connection <id>: read the ids through Box; print every human version's author, then the commands to run next. */
 export async function boxIdsCli(args: readonly string[], deps: { seed: FakeBoxSeed; family: FamilyConfig; boxFor: (connectionId: string) => Promise<BoxPort>; print?: Print }): Promise<number> {
   const print = deps.print ?? console.log;
   const [flag, connectionId, ...rest] = args;
