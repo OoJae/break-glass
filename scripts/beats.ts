@@ -452,10 +452,32 @@ export const accessOf = (events: readonly Seen[], id: string, caller: Side, phas
   ofType(events, "access", id).find((s) => s.ev.row.caller === caller && s.ev.row.phase === phase) ?? null;
 export const askDecisionOf = (events: readonly Seen[], id: string): DecisionRecord | null =>
   ofType(events, "decision", id).find((s) => s.ev.decision.decision === "ask" && s.ev.decision.template_id === "ask_yes_no")?.ev.decision ?? null;
-export const glassGoneOf = (events: readonly Seen[], id: string): Hit<"computer"> | null =>
-  ofType(events, "computer", id).find((s) => s.ev.row.role === "glass" && s.ev.row.state === "gone") ?? null;
+const glassRowsOf = (events: readonly Seen[], id: string): Array<Hit<"computer">> => ofType(events, "computer", id).filter((s) => s.ev.row.role === "glass");
+/**
+ * The incident's glass: the name its incident summary carries last, else the glass row born last. After a birth retry
+ * (§6: a stall or a read-back mismatch destroys the attempt and creates `-2`), the destroyed attempt is not it.
+ */
+export function incidentGlassOf(events: readonly Seen[], id: string): string | null {
+  const named = ofType(events, "incident", id).filter((s) => s.ev.incident.glass !== null).at(-1)?.ev.incident.glass;
+  if (named) return named;
+  const born = glassRowsOf(events, id).filter((s) => s.ev.row.born_at !== null);
+  return born.reduce<Hit<"computer"> | null>((last, s) => (last === null || Date.parse(s.ev.row.born_at!) >= Date.parse(last.ev.row.born_at!) ? s : last), null)?.ev.row.name ?? null;
+}
+/** The incident's glass (incidentGlassOf) read gone. A destroyed birth attempt's row does not count. */
+export const glassGoneOf = (events: readonly Seen[], id: string): Hit<"computer"> | null => {
+  const name = incidentGlassOf(events, id);
+  return glassRowsOf(events, id).find((s) => s.ev.row.state === "gone" && s.ev.row.name === name) ?? null;
+};
+/** The first birth of any of the incident's glasses: every page goes out before it (I-14), and the access window opens there. */
 export const glassBornAt = (events: readonly Seen[], id: string): string | null =>
-  ofType(events, "computer", id).find((s) => s.ev.row.role === "glass" && s.ev.row.born_at !== null)?.ev.row.born_at ?? null;
+  glassRowsOf(events, id).reduce<string | null>((first, s) => (s.ev.row.born_at !== null && (first === null || Date.parse(s.ev.row.born_at) < Date.parse(first)) ? s.ev.row.born_at : first), null);
+/** Birth attempts of the incident (born, so they existed) other than its glass that never read gone. */
+export function attemptsLeft(events: readonly Seen[], id: string): string[] {
+  const rows = glassRowsOf(events, id);
+  const glass = incidentGlassOf(events, id);
+  const names = [...new Set(rows.filter((s) => s.ev.row.born_at !== null).map((s) => s.ev.row.name))].filter((n) => n !== glass);
+  return names.filter((n) => !rows.some((s) => s.ev.row.name === n && s.ev.row.state === "gone"));
+}
 export const modelReadyOf = (events: readonly Seen[], id: string): number | null =>
   ofType(events, "glass_status", id).find((s) => s.ev.status.model === "ready")?.rx ?? timelineOf(events, id, "model_ready")?.rx ?? null;
 /** The glass's postmortem_ready as the door showed it: the `postmortem` UI event, or IncidentView.postmortem backfilled. */
@@ -625,7 +647,8 @@ type Check = { ok: boolean; detail: string };
 
 /**
  * Why an access row is out of §6 order, or null: "before" at or before the birth, "during" between the birth and the
- * delete, "after" at or after the delete (door clock on both sides).
+ * delete, "after" at or after the delete (door clock on both sides). The birth is the incident's first (glassBornAt),
+ * the delete its glass's (glassGoneOf), so a birth retry neither closes the window early nor opens it late.
  */
 function accessOrderIssue(row: AccessRow, bornAt: string | null, goneAt: string | null): string | null {
   const at = Date.parse(row.at);
@@ -841,8 +864,13 @@ function lessonsCheck(events: readonly Seen[], ctx: RunContext, id: string, fiel
 
 function glassGoneCheck(events: readonly Seen[], ctx: RunContext, id: string): Check {
   const gone = glassGoneOf(events, id);
-  if (!gone) return { ok: false, detail: `no glass row in state gone${notResolved(ctx)}` };
-  return { ok: true, detail: `${sinceResolve(gone.rx, ctx)} · ${gone.ev.row.name} lived ${gone.ev.row.lived_s ?? "?"} s` };
+  const glass = incidentGlassOf(events, id);
+  if (!gone) return { ok: false, detail: `no glass row in state gone${glass ? ` for ${glass}` : ""}${notResolved(ctx)}` };
+  const left = attemptsLeft(events, id);
+  if (left.length) return { ok: false, detail: `${gone.ev.row.name} is gone, but the birth attempt ${left.join(", ")} never read gone` };
+  const earlier = new Set(glassRowsOf(events, id).map((s) => s.ev.row.name)).size - 1;
+  const retries = earlier > 0 ? ` · ${earlier} earlier birth attempt${earlier > 1 ? "s" : ""} also gone` : "";
+  return { ok: true, detail: `${sinceResolve(gone.rx, ctx)} · ${gone.ev.row.name} lived ${gone.ev.row.lived_s ?? "?"} s${retries}` };
 }
 
 function contractCheck(issues: readonly string[], counts: Recorder["counts"], gaps: readonly StreamGap[]): Check {
@@ -958,7 +986,7 @@ export function timingsOf(rec: Recorder, ctx: RunContext, results: BeatResult[],
     run: ctx.run,
     runs: meta.runs,
     incident_id: ctx.incidentId,
-    glass: ofType(ev, "incident", id).reverse().find((s) => s.ev.incident.glass !== null)?.ev.incident.glass ?? glassRows[0]?.ev.row.name ?? null,
+    glass: incidentGlassOf(ev, id) ?? glassRows[0]?.ev.row.name ?? null,
     started_at: new Date(ctx.t0).toISOString(),
     finished_at: new Date(meta.finishedAt).toISOString(),
     backends: ctx.backends,

@@ -21,6 +21,7 @@ import {
   doorApi,
   eventsFromView,
   evaluateBeats,
+  incidentGlassOf,
   main,
   parseArgs,
   reRingOf,
@@ -614,6 +615,47 @@ describe("beat rules", () => {
     expect(late.access_during).toMatchObject({ status: "fail", detail: expect.stringContaining("probed 5.0 s after the delete") });
     expect(late.access_after).toMatchObject({ status: "fail", detail: expect.stringContaining("before the delete") });
     expect(late.postmortem).toMatchObject({ status: "fail", detail: "written 10.0 s after the glass was deleted" });
+  });
+  test("a birth retry: the -2 attempt is the incident's glass, and the destroyed first attempt neither ends the window nor orders the postmortem", () => {
+    // MEASURED live (incident 800849, 14:09 UTC): egress_set timed out twice, the door destroyed bgx-glass-d-800849 (404) and
+    // created bgx-glass-d-800849-2. The checker took the first attempt's gone row for the glass: postmortem "written 126.6 s
+    // after the glass was deleted", glass gone "-121.9 s after Resolve, lived 8 s", and an 8 s access window.
+    const T = Date.parse("2026-11-29T14:09:05Z");
+    const ctx = ctxFor({ backends: { ...DEV_PRESET, box: "gateway" }, resolveAt: T + 135_000 });
+    const attempt = (name: string, born: number, gone: number | null, lived: number): Seen => ({
+      ev: { type: "computer", t: gone ?? born, row: { ...glassRow(gone === null ? "born" : "gone", born, gone), name, lived_s: gone === null ? null : lived } },
+      rx: gone ?? born,
+    });
+    const first = `bgx-glass-d-${ID}`;
+    const second = `bgx-glass-d-${ID}-2`;
+    const summary: Seen = { ev: { type: "incident", t: T + 12_000, incident: { incident_id: ID, mode: "demo", situation: "er_visit", state: "live", opened_at: iso(T), resolved_at: null, glass: second, t_er_sheet_ms: 25_400 } }, rx: T + 12_000 };
+    const pm: Seen = { ev: { type: "postmortem", t: T + 137_000, incident_id: ID, result: { ok: true, files: ["postmortem"], box_writes_total: 25, box_writes_outside_window: 0, error: null } }, rx: T + 137_000 };
+    const run: Seen[] = [
+      pageEv("child_b", "incident_open", iso(T), T, {}, 1),
+      accessEv("desk", "before", 403, T + 1_000),
+      attempt(first, T + 2_000, null, 8),
+      attempt(first, T + 2_000, T + 10_000, 8),
+      summary,
+      attempt(second, T + 12_000, null, 129),
+      accessEv("glass", "during", 200, T + 26_000),
+      pm,
+      attempt(second, T + 12_000, T + 141_000, 129),
+      accessEv("desk", "after", 403, T + 142_000),
+    ];
+    expect(incidentGlassOf(run, ID)).toBe(second);
+    expect(incidentGlassOf(run.filter((s) => s.ev.type !== "incident"), ID)).toBe(second);
+    const r = byId(evaluateBeats(run, ctx, clean));
+    expect(r.postmortem).toMatchObject({ status: "pass", detail: expect.stringContaining("4.0 s before the delete") });
+    expect(r.glass_gone).toMatchObject({ status: "pass", detail: `6.0 s after Resolve · ${second} lived 129 s · 1 earlier birth attempt also gone` });
+    expect(r.pages_first).toMatchObject({ status: "pass", detail: expect.stringContaining("the last sent 2.0 s before the glass was born") });
+    for (const b of ["access_before", "access_during", "access_after"] as const) expect(r[b].status).toBe("pass");
+    // Until the -2 glass reads gone, no glass is gone: the driver keeps waiting for it.
+    const open = byId(evaluateBeats(run.slice(0, 8), ctx, clean));
+    expect(open.glass_gone).toMatchObject({ status: "fail", detail: `no glass row in state gone for ${second}` });
+    expect(open.postmortem).toMatchObject({ status: "fail", detail: expect.stringContaining("never read gone") });
+    // An attempt that was born and never read gone is a glass left behind.
+    const leaked = byId(evaluateBeats(run.filter((_, i) => i !== 3), ctx, clean));
+    expect(leaked.glass_gone).toMatchObject({ status: "fail", detail: `${second} is gone, but the birth attempt ${first} never read gone` });
   });
   test("another incident's events on the same stream count for nothing", () => {
     const T = Date.parse("2026-11-29T02:07:16Z");
