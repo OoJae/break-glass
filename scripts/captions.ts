@@ -49,8 +49,8 @@ export const CAPTIONS: readonly CaptionSpec[] = [
     to_s: 9,
     text: { A: "The door creates one computer for this incident. Its token can only touch bgx- names.", B: "The laptop door creates one computer for this incident, through sprite api." },
   },
-  { id: "pages", from_s: 9, to_s: 13, text: "Everyone on call is paged before the computer exists. PIN to first page: {m1.pin_to_first_page_s:p50} s (median of {m1.pin_to_first_page_s:n})." },
-  { id: "er_sheet", from_s: 13, to_s: 16, text: "PIN to ER sheet: {m1.pin_to_er_sheet_s:p50} s (median of {m1.pin_to_er_sheet_s:n} births). Only a computer named bgx-glass-… can open the binder.", fakeBoxLabel: SIMULATED },
+  { id: "pages", from_s: 9, to_s: 13, text: "Everyone on call is paged before the computer exists. PIN to first page: {m1.pin_to_first_page_s:p50} s (p50 of {m1.pin_to_first_page_s:n} incidents, nearest rank)." },
+  { id: "er_sheet", from_s: 13, to_s: 16, text: "PIN to ER sheet: {m1.pin_to_er_sheet_s:p50} s (p50 of {m1.pin_to_er_sheet_s:n} births, nearest rank). Only a computer named bgx-glass-… can open the binder.", fakeBoxLabel: SIMULATED },
   { id: "unedited", from_s: 16, to_s: 22, text: "Unedited." },
   { id: "er_sheet_code", from_s: 22, to_s: 28, text: "Put together by code from records the family checked. No model wrote this page.", fakeBoxLabel: SIMULATED },
   { id: "decisions", from_s: 28, to_s: 36, text: "It acts alone only on steps the family allows, and only when the plan already answers or the step has graduated. When unsure, it asks." },
@@ -81,7 +81,7 @@ export const CAPTIONS: readonly CaptionSpec[] = [
     text: "Resolved and deleted: {m1.confirmed_404:value} of {m1.births:value} glasses read 404 afterwards. {m2.box_writes_outside_window:value} Box writes fell outside the access window.",
     fakeBoxLabel: SIMULATED,
   },
-  { id: "family_drills", from_s: 110, to_s: 120, text: "Family drills: {m12.drills:value}. Page to ack: {m12.ack_latency_s:p50} s (median).", needsFamily: true },
+  { id: "family_drills", from_s: 110, to_s: 120, text: "Family drills: {m12.drills:value}. Page to ack: {m12.ack_latency_s:p50} s (p50, nearest rank).", needsFamily: true },
 ];
 
 /**
@@ -101,6 +101,9 @@ export const NEVER_CLAIM: ReadonlyArray<{ re: RegExp; why: string }> = [
   { re: /control plane/i, why: "only after a live push of the real shelf passes its sha256 check" },
   { re: /\bno root\b/i, why: "only what the services show: setpriv, NoNewPrivs 1, CapEff 0" },
   { re: /DuckDB|stdlib Python/i, why: "the stack is bun:sqlite and Bun" },
+  // Every p50 in metrics.json is nearest rank (src/cli/stats.ts): with an even n it is the lower of the two middle values.
+  { re: /\bmedian\b/i, why: "a p50 is nearest rank, which for an even n is the lower middle value, not a median" },
+  { re: /version history|new version|\bv\d+ ·|\.md v\d+\b/i, why: "the free Box plans keep no version history: say who saved last" },
 ];
 
 // ---- filling -----------------------------------------------------------------------------------

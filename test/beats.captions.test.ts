@@ -61,8 +61,9 @@ describe("filling", () => {
       expect(c.text).not.toMatch(/[{}⟨⟩]/);
       expect(c.sources.length).toBe(placeholders(textFor(CAPTIONS.find((x) => x.id === c.id)!, FULL)!).length);
     }
-    expect(captions.find((c) => c.id === "er_sheet")!.text).toBe("PIN to ER sheet: 3.0 s (median of 7 births). Only a computer named bgx-glass-… can open the binder.");
-    expect(captions.find((c) => c.id === "family_drills")!.text).toBe("Family drills: 3. Page to ack: 3.0 s (median).");
+    expect(captions.find((c) => c.id === "er_sheet")!.text).toBe("PIN to ER sheet: 3.0 s (p50 of 7 births, nearest rank). Only a computer named bgx-glass-… can open the binder.");
+    expect(captions.find((c) => c.id === "family_drills")!.text).toBe("Family drills: 3. Page to ack: 3.0 s (p50, nearest rank).");
+    expect(captions.find((c) => c.id === "pages")!.text).toEndWith("PIN to first page: 3.0 s (p50 of 7 incidents, nearest rank).");
   });
   test("a missing key or a null field is a problem, and the text shows the gap", () => {
     const records = report().records.filter((r) => r.key !== "m7.live_run_s").map((r) => (r.key === "m1.pin_to_er_sheet_s" ? { ...r, p50: null } : r));
@@ -123,6 +124,13 @@ describe("claims", () => {
       expect({ bad, caught: NEVER_CLAIM.some((n) => n.re.test(bad)) }).toEqual({ bad, caught: true });
     }
   });
+  test("a nearest-rank p50 is never called a median, and no caption names a Box version the free plans cannot show", () => {
+    // SEC-18: with 2 births (14.9 and 21.6 s) the nearest-rank p50 is 14.9 s, the faster run; the true median is 18.3 s.
+    // BOX-LIVE-CLAIMS-FREE: the free Box plans show who saved last and a badge that stops at V2, never a version history.
+    for (const bad of ["PIN to ER sheet: 14.9 s (median of 2 births).", "Page to ack: 41 s (Median).", "plan.md v5 · Ben", "v6 · Ada", "Box version history agrees", "A new version appears"]) {
+      expect({ bad, caught: NEVER_CLAIM.some((n) => n.re.test(bad)) }).toEqual({ bad, caught: true });
+    }
+  });
 });
 
 // ---- the shot list -------------------------------------------------------------------------------
@@ -137,7 +145,7 @@ const timelineRows = shots
   .map((l) => {
     const cells = l.split(" | ");
     const [from, to] = cells[0]!.replace("| ", "").split("–").map(Number);
-    return { from: from!, to: to!, source: cells[2]!, caption: cells[3]! };
+    return { from: from!, to: to!, screen: cells[1]!, source: cells[2]!, caption: cells[3]! };
   });
 
 describe("the shot list", () => {
@@ -164,6 +172,9 @@ describe("the shot list", () => {
         expect({ id, text }).toEqual({ id, text: expect.stringContaining("simulated") });
       }
     }
+  });
+  test("what each shot puts on screen makes no claim a caption may not make (a version number on the free Box plans, a median…)", () => {
+    for (const r of timelineRows) for (const n of NEVER_CLAIM) expect({ from: r.from, match: n.re.test(r.screen) }).toEqual({ from: r.from, match: false });
   });
   test("cites only testids the /drill page has", () => {
     const page = readFileSync("src/ui/public/drill.html", "utf8");

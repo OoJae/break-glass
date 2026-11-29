@@ -1,7 +1,7 @@
 {
   "v": 1,
-  "generated_at": "2026-11-29T15:50:53.192Z",
-  "metrics_path": "scratch/metrics-dev-live-2/metrics.json",
+  "generated_at": "2026-11-29T20:27:42.265Z",
+  "metrics_path": "docs/submission/metrics-setup-b-draft.json",
   "metrics_generated_at": "2026-11-29T15:50:47.211Z",
   "metrics_git_sha": "5f1fab47e1b3cc08d00b39cb9d0aec22ec67cdcc",
   "variant": {
@@ -29,7 +29,7 @@
       "id": "pages",
       "from_s": 9,
       "to_s": 13,
-      "text": "Everyone on call is paged before the computer exists. PIN to first page: 0.01 s (median of 11).",
+      "text": "Everyone on call is paged before the computer exists. PIN to first page: 0.01 s (p50 of 11 incidents, nearest rank).",
       "sources": [
         {
           "key": "m1.pin_to_first_page_s",
@@ -54,7 +54,7 @@
       "id": "er_sheet",
       "from_s": 13,
       "to_s": 16,
-      "text": "PIN to ER sheet: 13.3 s (median of 9 births). Only a computer named bgx-glass-… can open the binder. (simulated: fake Box)",
+      "text": "PIN to ER sheet: 13.3 s (p50 of 9 births, nearest rank). Only a computer named bgx-glass-… can open the binder. (simulated: fake Box)",
       "sources": [
         {
           "key": "m1.pin_to_er_sheet_s",
