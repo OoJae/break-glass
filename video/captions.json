@@ -1,0 +1,235 @@
+{
+  "v": 1,
+  "generated_at": "2026-11-29T10:18:50.688Z",
+  "metrics_path": "scratch/metrics-synthetic/metrics.json",
+  "metrics_generated_at": "2026-11-29T10:18:50.667Z",
+  "metrics_git_sha": "377ea5507c5d096551d879dc93d41ba3ecd2db42",
+  "variant": {
+    "setup": "B",
+    "box": "fake",
+    "shelf": false,
+    "family": false
+  },
+  "synthetic": true,
+  "draft": true,
+  "missing": [
+    "logistics: {m8.search_from_memory_s:p50} (m8.search_from_memory_s is not in metrics.json)",
+    "logistics: {m7.live_run_s:p50} (m7.live_run_s is not in metrics.json)",
+    "disclosure: {m10.canary_hits:value} (m10.canary_hits is not in metrics.json)",
+    "disclosure: {m10.canary_hits:n} (m10.canary_hits is not in metrics.json)"
+  ],
+  "captions": [
+    {
+      "id": "birth",
+      "from_s": 4,
+      "to_s": 9,
+      "text": "The laptop door creates one computer for this incident, through sprite api.",
+      "sources": [],
+      "synthetic": false
+    },
+    {
+      "id": "pages",
+      "from_s": 9,
+      "to_s": 13,
+      "text": "SYNTHETIC · Everyone on call is paged before the computer exists. PIN to first page: 0.40 s (median of 5).",
+      "sources": [
+        {
+          "key": "m1.pin_to_first_page_s",
+          "field": "p50",
+          "value": "0.40",
+          "source": "ledger: page rows (first ok page per incident, t_ms)",
+          "measured_at": "2026-11-29T10:18:50.662Z",
+          "synthetic": true
+        },
+        {
+          "key": "m1.pin_to_first_page_s",
+          "field": "n",
+          "value": "5",
+          "source": "ledger: page rows (first ok page per incident, t_ms)",
+          "measured_at": "2026-11-29T10:18:50.662Z",
+          "synthetic": true
+        }
+      ],
+      "synthetic": true
+    },
+    {
+      "id": "er_sheet",
+      "from_s": 13,
+      "to_s": 16,
+      "text": "SYNTHETIC · PIN to ER sheet: 6.1 s (median of 4 births). Only this computer can open the binder. (simulated: fake Box)",
+      "sources": [
+        {
+          "key": "m1.pin_to_er_sheet_s",
+          "field": "p50",
+          "value": "6.1",
+          "source": "ledger: birth rows (step er_sheet, t_ms)",
+          "measured_at": "2026-11-29T10:18:50.663Z",
+          "synthetic": true
+        },
+        {
+          "key": "m1.pin_to_er_sheet_s",
+          "field": "n",
+          "value": "4",
+          "source": "ledger: birth rows (step er_sheet, t_ms)",
+          "measured_at": "2026-11-29T10:18:50.663Z",
+          "synthetic": true
+        }
+      ],
+      "synthetic": true
+    },
+    {
+      "id": "unedited",
+      "from_s": 16,
+      "to_s": 22,
+      "text": "Unedited.",
+      "sources": [],
+      "synthetic": false
+    },
+    {
+      "id": "er_sheet_code",
+      "from_s": 22,
+      "to_s": 28,
+      "text": "Put together by code from records the family checked. No model wrote this page. (simulated: fake Box)",
+      "sources": [],
+      "synthetic": false
+    },
+    {
+      "id": "decisions",
+      "from_s": 28,
+      "to_s": 36,
+      "text": "It acts alone only on steps that graduated and that the family allows. Otherwise it asks.",
+      "sources": [],
+      "synthetic": false
+    },
+    {
+      "id": "logistics",
+      "from_s": 36,
+      "to_s": 44,
+      "text": "⟨missing m8.search_from_memory_s:p50⟩ s from memory, ⟨missing m7.live_run_s:p50⟩ s live.",
+      "sources": [],
+      "synthetic": false
+    },
+    {
+      "id": "plan_edit",
+      "from_s": 44,
+      "to_s": 52,
+      "text": "Ada's edit to plan.md makes her #1, and she is paged within one poll. No model is in that loop. (simulated edit: fake Box)",
+      "sources": [],
+      "synthetic": false
+    },
+    {
+      "id": "access",
+      "from_s": 60,
+      "to_s": 68,
+      "text": "Box is not connected in this take, so the gateway answers 404 to every caller.",
+      "sources": [],
+      "synthetic": false
+    },
+    {
+      "id": "proof",
+      "from_s": 68,
+      "to_s": 76,
+      "text": "Services run under setpriv: NoNewPrivs 1, CapEff 0. (Box proofs simulated: fake Box)",
+      "sources": [],
+      "synthetic": false
+    },
+    {
+      "id": "disclosure",
+      "from_s": 76,
+      "to_s": 82,
+      "text": "⟨missing m10.canary_hits:value⟩ of ⟨missing m10.canary_hits:n⟩ probe answers named a planted canary. Nothing medical was ever sent to the desk.",
+      "sources": [],
+      "synthetic": false
+    },
+    {
+      "id": "numbers",
+      "from_s": 82,
+      "to_s": 90,
+      "text": "SYNTHETIC · 5 births; 80% reached the ER sheet. 1,820 bytes left the glass, all typed, and 0 went to model providers. 1 of 4 incidents read refused, 200, refused.",
+      "sources": [
+        {
+          "key": "m1.births",
+          "field": "value",
+          "value": "5",
+          "source": "ledger: birth rows (step create)",
+          "measured_at": "2026-11-29T10:18:50.663Z",
+          "synthetic": true
+        },
+        {
+          "key": "m1.birth_success_rate",
+          "field": "pct",
+          "value": "80%",
+          "source": "ledger: birth rows (step er_sheet, ok)",
+          "measured_at": "2026-11-29T10:18:50.663Z",
+          "synthetic": true
+        },
+        {
+          "key": "m9.glass_out_bytes",
+          "field": "value",
+          "value": "1,820",
+          "source": "ledger: airlock rows (from glass, pass)",
+          "measured_at": "2026-11-29T10:18:50.663Z",
+          "synthetic": true
+        },
+        {
+          "key": "m9.provider_bytes_out",
+          "field": "value",
+          "value": "0",
+          "source": "ledger: incident rows (resolved, expired), from the last glass status",
+          "measured_at": "2026-11-29T10:18:50.662Z",
+          "synthetic": true
+        },
+        {
+          "key": "m2.access_windows",
+          "field": "value",
+          "value": "1",
+          "source": "ledger: access rows",
+          "measured_at": "2026-11-29T10:18:50.663Z",
+          "synthetic": true
+        },
+        {
+          "key": "m2.access_windows",
+          "field": "n",
+          "value": "4",
+          "source": "ledger: access rows",
+          "measured_at": "2026-11-29T10:18:50.663Z",
+          "synthetic": true
+        }
+      ],
+      "synthetic": true
+    },
+    {
+      "id": "resolve",
+      "from_s": 90,
+      "to_s": 100,
+      "text": "SYNTHETIC · Resolved and deleted: 5 of 5 glasses read 404 afterwards. 0 Box writes fell outside the access window.",
+      "sources": [
+        {
+          "key": "m1.confirmed_404",
+          "field": "value",
+          "value": "5",
+          "source": "ledger: birth rows (step confirm_404, ok)",
+          "measured_at": "2026-11-29T10:18:50.663Z",
+          "synthetic": true
+        },
+        {
+          "key": "m1.births",
+          "field": "value",
+          "value": "5",
+          "source": "ledger: birth rows (step create)",
+          "measured_at": "2026-11-29T10:18:50.663Z",
+          "synthetic": true
+        },
+        {
+          "key": "m2.box_writes_outside_window",
+          "field": "value",
+          "value": "0",
+          "source": "ledger: incident rows (resolved, expired)",
+          "measured_at": "2026-11-29T10:18:50.662Z",
+          "synthetic": true
+        }
+      ],
+      "synthetic": true
+    }
+  ]
+}
