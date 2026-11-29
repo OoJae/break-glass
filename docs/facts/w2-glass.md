@@ -1,0 +1,54 @@
+# W2 glass: measured facts (2026-11-29)
+
+Everything here was run, not assumed. Synthetic data only (the W2 fixtures and W6's Demo Family seed).
+
+## The ER sheet is byte-identical across machines (07:58 UTC)
+
+- `bun run src/glass/main.ts render --seed demo/binder.seed.json --incident test/fixtures/glass/incident.json`
+  - laptop (macOS, Bun 1.4.5): sha256 `fbda06823787935a8ec71f68531cce78bea55d9c1fcb0fb54f1f75ab6fae2189`
+  - hg-dev (Linux, Bun 1.4.4), two runs, `cmp` equal: the same sha256, 2,319 bytes.
+- The sheet includes local dates in America/Chicago (`Intl.DateTimeFormat` with an explicit time zone), so the time zone
+  data agrees on both machines for these inputs.
+- The same bytes come out of the bundle (`bun build src/glass/main.ts --target=bun`, then `bun run glass.js render …`)
+  and out of a glass running on W6's fake Box with the same seed (test `glass.fakebox`).
+
+## Bundle
+
+- `bun build src/glass/main.ts --target=bun`: 147.7 KB at commit 8aaf12b, 149,415 B with `proof box-delete` (773f692).
+  The W5 limit is 1 MiB.
+- `import.meta.main` is true inside a Bun bundle run with `bun run glass.js`, so main.ts can both export `startGlass`
+  and run its CLI.
+
+## Tests (hg-dev, `~/dev-w2`, 07:59 UTC)
+
+- `bun test test/glass test/box test/ollama test/contracts test/airlock-io`: 195 pass, 0 fail, 9.55 s (Bun 1.4.4).
+- `bunx tsc --noEmit -p tsconfig/w2.json`: clean.
+
+## Design choices that follow from measurements
+
+- Statuses are spaced `STATUS_MIN_INTERVAL_MS + 100` ms apart (the courier quarantines a faster one, I-28). So the
+  glass writes no status before `er_sheet`: a status at boot would hold the `er_sheet` record back by up to 2 s, and the
+  door pages on it. The earlier phases are in `timings_ms`.
+- The self-check uses `dns.lookup()` in Bun. Any lookup error means "does not resolve"; no answer within 3 s counts as
+  "resolves" (fail closed), because a slow resolver cannot show that egress is locked.
+
+## Live check on a test glass (bgx-glass-d-920001, 08:03–08:06 UTC, slot A)
+
+Created from the laptop with `sprite api POST /v1/sprites` (201 at 08:03:35; not the door's token), deleted with
+`sprite destroy --force`, then `GET` → 404. The glass ran as an exec session (`/.sprite/bin/bun run
+/home/sprite/bg/app/glass.js serve`, Bun 1.4.4), not as a hardened service; W1 M2 covers the service path. Fake Box, W6's
+`demo/binder.seed.json` pushed to `/dev/shm/bg/seed/`, `bundle_sha256` = the pushed bundle's sha256 (the check passed).
+
+| Check | Result |
+|---|---|
+| I-3 with egress still open (fresh Sprite, no network policy) | `getent hosts example.com` rc=0. The glass: `failed/egress_unlocked`, `egress_ok:false`, `box.reads 0`, self-check 195 ms after process start, exit 1 after 298 ms wall. `/dev/shm/bg` afterwards held only `out/` |
+| `GLASS_EGRESS` POST, then GET | 204, then the exact rules back |
+| Under the lock | `getent hosts example.com` rc=2, `getent hosts registry.ollama.ai` rc=2; the glass's own `dns.lookup()` gate passed |
+| Timings (fake Box, ms since process start) | self_check 46, mount 55, er_sheet 89 |
+| Mount | 7 files, 9,657 bytes, all under `/dev/shm/bg/binder` (`medical/mom.md` included: it is a mounted kind). `find /home/sprite/bg -type f` → only `app/glass.js` |
+| Keep-awake | `sprite-env curl /v1/tasks` → `{"name":"glass","started_at":"08:04:40Z","expires_at":"08:09:40Z"}` from an exec session |
+| `proof box-delete` (exec, beside the running glass) | `{"refused":true,"status":403,"simulated":true}`, exit 0 |
+| out/ | status `er_sheet` (file id 1000000000030, 2,319 B written), needs, roster (`edited_by child_b`, plan v5), status `steady` 2.1 s later, status `expired` |
+| I-31 | opened_at 07:55:24Z + 600 s: `expired` written at 08:05:24.219Z, then `/dev/shm/bg` held only `out/`; exit 0 after 43.9 s wall |
+
+Not covered by this run: the hardened service (setpriv) path, the gateway Box (no connector yet), a door courier.
