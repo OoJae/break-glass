@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { deployApp, type AppTarget, type Check } from "../src/cli/deploy.ts";
@@ -10,7 +10,8 @@ import { loadFamily } from "../src/cli/devhome.ts";
 import { CLI_FLEET_TIMING, cliFleet, REPO_ROOT } from "../src/cli/io.ts";
 import { TransportError } from "../src/core/fleet.ts";
 import { hardenedService, isHardened, PATHS, V, type ServiceDef, type SpritesTransport } from "../src/shared/contracts.ts";
-import { fakeFleet, sprite } from "./fixtures/cli/fakes.ts";
+import { main } from "../src/cli/main.ts";
+import { fakeFleet, memIo, sprite } from "./fixtures/cli/fakes.ts";
 
 const DEMO = loadFamily(join(REPO_ROOT, "test/fixtures/cli/family.demo.json"));
 const enc = (s: string) => new TextEncoder().encode(s);
@@ -277,6 +278,22 @@ describe("the desk", () => {
     expect(back).toMatchObject({ ok: false, rolledBack: true });
     expect(desk(DESK_ENV_FILE)).toContain("BG_JEV=live\n");
     expect(desk(PATHS.desk.bundle)).toBe("DESK 2");
+  });
+
+  test("--jev and --city with --dev are refused before any call, not ignored: hg-dev's bg-desk definition cannot change", async () => {
+    for (const argv of [
+      ["deploy", "desk", "--dev", "--jev", "live"],
+      ["deploy", "desk", "--dev", "--city", "off"],
+      ["init", "--dev", "--jev", "live"],
+    ]) {
+      const fleet = fakeFleet({ sprites: [sprite("hg-dev")] });
+      const home = mkdtempSync(join(tmpdir(), "bg-devjev-"));
+      const io = memIo({ HOME: home, BG_DOOR_HOME: join(home, "door") }, { fleet });
+      expect(await main(argv, io)).toBe(2);
+      expect(io.errors[0]).toContain("works with --prod only: hg-dev's bg-desk keeps Jev fixtures");
+      expect(fleet.calls).toEqual([]);
+      expect(readdirSync(home)).toEqual([]);
+    }
   });
 
   test("W6's decks are validated and deployed under their deck_id; anything not named deck-*.json is left out", () => {

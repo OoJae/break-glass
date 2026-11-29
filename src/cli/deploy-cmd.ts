@@ -27,6 +27,18 @@ async function bundleBytes(args: Args, io: CliIo, name: "desk" | "door"): Promis
   return new Uint8Array(await Bun.file(path).arrayBuffer());
 }
 
+/**
+ * hg-dev's desk cannot be switched: its bg-desk service keeps the definition it has had since the morning (the env in
+ * it: Jev fixtures, no BG_CITY), a PUT over an existing service changes nothing (MEASURED on bg-door 10:31-10:38 UTC),
+ * the Fleet has no service delete, and the desk does not read an app/desk.env yet (W3). So --jev and --city are refused
+ * with --dev rather than ignored. Only bgx-desk switches (`deploy desk --prod --jev live`).
+ */
+export function refuseDevDeskSettings(args: Args): void {
+  for (const flag of ["jev", "city"]) {
+    if (args.flags.has(flag)) throw new UsageError(`--${flag} works with --prod only: hg-dev's bg-desk keeps Jev fixtures (its service definition cannot change, and the desk reads no app/desk.env yet)`);
+  }
+}
+
 /** desk.env's settings: Jev on fixtures until the TypeSafe connector exists (`--jev live` then), city memory as the desk defaults. */
 export function deskSettings(args: Args): DeskSettings {
   const city = flagValue(args, "city");
@@ -70,11 +82,12 @@ async function doorProd(args: Args, io: CliIo): Promise<DeployResult> {
 
 export const deployCommand: Command = {
   summary: "bundle + files → the desk (hg-dev or bgx-desk) or the door (bg-door), restart the hardened service, check, roll back on failure",
-  usage: "deploy desk --dev|--prod [--family <family.json>] [--bundle <desk.js>] [--jev fixtures|live] [--city pinecone|off] | deploy door --prod [--pager webphones|pushover] [--box fake|gateway] [--shelf off|push] [--family <family.json>] [--box-users <role>=<id>,…] [--max-glasses <n>] [--demo-max-age <s>]",
+  usage: "deploy desk --dev [--bundle <desk.js>] | deploy desk --prod [--family <family.json>] [--bundle <desk.js>] [--jev fixtures|live] [--city pinecone|off] | deploy door --prod [--pager webphones|pushover] [--box fake|gateway] [--shelf off|push] [--family <family.json>] [--box-users <role>=<id>,…] [--max-glasses <n>] [--demo-max-age <s>]",
   async run(args, io) {
     const what = args.positional[0];
     const mode = targetMode(args);
     if (what === "desk") {
+      if (mode === "dev") refuseDevDeskSettings(args);
       io.out(`deploy desk --${mode}:`);
       if (mode === "dev") {
         const bundle = flagValue(args, "bundle");

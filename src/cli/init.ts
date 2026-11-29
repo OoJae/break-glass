@@ -5,7 +5,7 @@
 import { join, relative } from "node:path";
 import { DOOR_SPRITE, ENV, type FamilyConfig, type SiteConfig } from "../shared/contracts.ts";
 import { flagValue, hasFlag, targetMode, type Args } from "./args.ts";
-import { deskProd, deskSettings, printDeploy, prodFamilies } from "./deploy-cmd.ts";
+import { deskProd, deskSettings, printDeploy, prodFamilies, refuseDevDeskSettings } from "./deploy-cmd.ts";
 import { deployDeskFromHome } from "./desk.ts";
 import { DEMO_FAMILY_SOURCE, initDevHome, TEST_FAMILY_ID } from "./devhome.ts";
 import { doorHome, REPO_ROOT, userPath, type CliIo, type Command } from "./io.ts";
@@ -61,6 +61,7 @@ export const initCommand: Command = {
   usage: "init --dev [--pin <digits>] [--door-url <url>] [--force] [--bundle <desk.js>] | init --prod [--card] [--family <family.json>] [--site <dir>] [--jev fixtures|live] [--no-deploy]",
   async run(args, io) {
     if (targetMode(args) === "prod") return initProd(args, io);
+    refuseDevDeskSettings(args);
     const pin = flagValue(args, "pin");
     const root = doorHome(io);
     const demoSource = io.env[ENV.demoFamily] ? userPath(io, io.env[ENV.demoFamily]!) : DEMO_FAMILY_SOURCE;
