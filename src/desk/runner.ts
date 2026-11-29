@@ -5,7 +5,8 @@
  * Deciding one incident (BUILD_SPEC §6 row 11): one Jev call, the plan-fact city lookups and the lesson retrieval all run
  * in parallel; the logistics answers are written first (the decisions' logistics_ready pages link to them), then
  * decideStep runs for every step and out/decisions is written. The Jev reading is stored before any decision is written,
- * so a restart never asks Jev twice, and a decisions envelope already in out/ is adopted rather than sent again.
+ * so a restart never asks Jev twice, and a decisions envelope already in out/ for an undecided incident (a crash between
+ * the write and the store) is adopted rather than sent again.
  *
  * At start the desk registers the label decks in <root>/decks and publishes each changed one as desk_out.deck.
  * Kinds handled: session, needs, roster, verdict, labels, logistics_query, ops_lessons (→ bg-lessons, lessons_stored)
@@ -285,8 +286,8 @@ async function decideIncident(ctx: Ctx, incidentId: string): Promise<void> {
     ctx.store.putDecisions(incidentId, session.namespace, session.mode, [], at);
     return;
   }
+  if (await adoptWrittenDecisions(ctx, incidentId, session, at)) return;
   const prior = ctx.store.reading(incidentId);
-  if (prior && (await adoptWrittenDecisions(ctx, incidentId, session, at))) return;
 
   const steps = uncertainSteps(needs, config);
   const [jev, answers, lessons] = await Promise.all([
