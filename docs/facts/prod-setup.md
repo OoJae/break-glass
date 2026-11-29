@@ -66,7 +66,7 @@ grants. This file records what exists now, so builders don't re-derive it. Nothi
 | Connector | Policy | Status |
 |---|---|---|
 | anthropic, pinecone, apify, ollama | `{"sprite_labels":["bg-desk"]}`; hg-dev carries the label, and `bgx-desk` must be created with `--label bg-desk` | **applied 06:35 UTC** (4 × PATCH 200). From hg-dev: all four 200, all four listed. From bg-door: all four **403 `{"error":"sprite is missing required labels: bg-desk"}`**, and `/v1/gateway/list` is `[]` |
-| typesafe (when added) | `{"sprite_labels":["bg-desk"]}` | waits for the connector (afternoon) |
+| typesafe (`mLm0kki4JyJweTpp8Cqk6g`) | `{"sprite_labels":["bg-desk"]}` | The user added it at about 16:00 UTC, with policy `{}`. **Applied 16:01 UTC** (`connectors --patch typesafe`, PATCH 200, read back). `GET /v1/models` through the gateway: hg-dev 200 in 0.63 s (lists `jev-latest`, `jev-preview`, …); bg-door **403 `{"error":"sprite is missing required labels: bg-desk"}`** |
 | box (when added) | `{"name_prefix":"bgx-glass-"}`: only glass Sprites | waits for the connector (afternoon) |
 | pushover (when added) | `{"name_prefix":"bg-door"}`: only the door | waits for the connector (afternoon) |
 
