@@ -800,6 +800,11 @@ describe("the command", () => {
     expect(await main(["--door", "nope"])).toBe(2);
     expect(await main(["--door", "http://127.0.0.1:9", "--out", join(tmpdir(), "beats-unreachable.json")])).toBe(2);
   });
+  test("a request the door never answers comes back as no response (status 0) after the timeout, not a hang", async () => {
+    const hang = ((_: unknown, init?: RequestInit) => new Promise<Response>((_, reject) => init?.signal?.addEventListener("abort", () => reject(new Error("timed out"))))) as unknown as typeof fetch;
+    const r = await doorApi("http://door.invalid", new Recorder(), hang, 50).health();
+    expect(r).toMatchObject({ status: 0, ok: false, body: null, problem: "no response (timed out)" });
+  });
   test("a request body that fails its schema is a checker bug and throws before anything is sent", async () => {
     let sent = 0;
     const api = doorApi("http://door.invalid", new Recorder(), (async () => (sent++, new Response("{}"))) as unknown as typeof fetch);

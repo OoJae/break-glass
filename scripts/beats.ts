@@ -78,6 +78,10 @@ export const SSE_RETRY_MS = 2_000;
  * after the backfill. Later, it is a new emission, such as a re-ring, which the pager never sends sooner than 60 s.
  */
 export const BACKFILL_FENCE_MS = 2_000;
+/** A request the door has not answered by then is reported as no response (status 0), so a hung door cannot hang a take. */
+export const REQUEST_TIMEOUT_MS = 30_000;
+/** The event stream must open by then, or the door counts as unreachable. */
+export const STREAM_OPEN_TIMEOUT_MS = 15_000;
 
 // ---- arguments ---------------------------------------------------------------------------------
 
@@ -979,7 +983,7 @@ const firstIssues = (issues: readonly string[]) => issues.slice(0, 2).join("; ")
  * throws), the response against `res` (or ApiError). A response that fails its schema is a contract issue; it also
  * makes the reply not ok, so a driver never builds the next request from a malformed body.
  */
-export function doorApi(base: string, rec: Recorder, fetchImpl: typeof fetch = fetch) {
+export function doorApi(base: string, rec: Recorder, fetchImpl: typeof fetch = fetch, timeoutMs = REQUEST_TIMEOUT_MS) {
   async function call<T>(method: "GET" | "POST", path: string, params: Record<string, string> = {}, body?: unknown, query = ""): Promise<Reply<T>> {
     const route = API_ROUTES.find((r) => r.method === method && r.path === path);
     if (!route) throw new Error(`beat checker bug: ${method} ${path} is not in API_ROUTES`);
@@ -991,7 +995,8 @@ export function doorApi(base: string, rec: Recorder, fetchImpl: typeof fetch = f
     let r: Response;
     let text: string;
     try {
-      r = await fetchImpl(url, { method, headers: route.req ? { "content-type": "application/json" } : {}, body: route.req ? JSON.stringify(body) : undefined });
+      const signal = AbortSignal.timeout(timeoutMs);
+      r = await fetchImpl(url, { method, signal, headers: route.req ? { "content-type": "application/json" } : {}, body: route.req ? JSON.stringify(body) : undefined });
       text = await r.text();
     } catch (e) {
       return { status: 0, ok: false, body: null, error: null, problem: `no response (${(e as Error).message})` };
@@ -1257,10 +1262,17 @@ export async function checkOnce(args: BeatArgs, run: number, deps: CheckDeps = {
       },
     };
     const stream = openStream(`${args.door}/events${args.token ? `?token=${encodeURIComponent(args.token)}` : ""}`, (m) => rec.onSse(m), hooks, fetchImpl, deps.retryMs);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error(`not open after ${STREAM_OPEN_TIMEOUT_MS / 1000} s`)), STREAM_OPEN_TIMEOUT_MS);
+    });
     try {
-      await stream.ready;
+      await Promise.race([stream.ready, late]);
     } catch (e) {
+      stream.close();
       throw new DoorUnreachable(`the event stream would not open: ${(e as Error).message}`);
+    } finally {
+      clearTimeout(timer);
     }
     done = args.mode === "demo" ? await driveDemo(api, rec, args, ctx, wait) : await watchDrill(api, rec, args, ctx, wait);
     stream.close();
