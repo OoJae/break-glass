@@ -1,0 +1,44 @@
+# M3 wake reliability: GET $BG_DOOR_URL/health every 30 minutes and append one line to probes/wake.csv on the `probes`
+# branch (columns: WAKE_CSV_HEADER in src/shared/contracts.ts). It runs only once the repository variable BG_DOOR_URL
+# holds the door's public URL; until then every scheduled run is skipped.
+name: wake-probe
+on:
+  schedule:
+    - cron: "7,37 * * * *"
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: wake-probe
+  cancel-in-progress: false
+jobs:
+  probe:
+    if: ${{ vars.BG_DOOR_URL != '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - name: Keep the probe script, then switch to the probes branch (created on the first run)
+        run: |
+          cp scripts/wake-probe.sh "$RUNNER_TEMP/wake-probe.sh"
+          if git ls-remote --exit-code --heads origin probes >/dev/null; then
+            git fetch origin probes
+            git switch probes
+          else
+            git switch --orphan probes
+          fi
+      - name: Probe the door
+        env:
+          BG_DOOR_URL: ${{ vars.BG_DOOR_URL }}
+        run: |
+          mkdir -p probes
+          bash "$RUNNER_TEMP/wake-probe.sh" "$BG_DOOR_URL" probes/wake.csv
+      - name: Commit the line
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add probes/wake.csv
+          git commit -m "wake probe $(tail -n 1 probes/wake.csv | cut -d, -f1-2)"
+          git push origin probes
