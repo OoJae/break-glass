@@ -61,8 +61,8 @@ The Demo Family people are made up. Variant 2 needs the family's consent before 
 ## The run
 
 Times are from the PIN. "Wait" means do nothing on camera. The times are the plan; wait for each event, not for the
-clock. In the four live Setup B runs (`docs/facts/w7-beats.md`) the ER sheet came 8.8–21.6 s after the PIN, the ASK
-20–65 s after it, and the re-ring about 60 s after the first page.
+clock. In the live Setup B runs (`docs/facts/w7-beats.md`, `docs/facts/integ-setup-b.md`) the ER sheet came 7.8–21.6 s
+after the PIN, the first ASK 15–65 s after it, and the re-ring about 60 s after the first page.
 
 | When | Who | Does | Beat |
 |---|---|---|---|
@@ -88,7 +88,10 @@ Order matters in two places:
 
 ## After each take
 
-1. Read the checker's table. A required beat that is not `PASS` means a retake. The table says which beat and why.
+1. Read the checker's table. A required beat that is not `PASS` means a retake. The table says which beat and why,
+   and the door's warnings follow the verdict. "door warned at …: the glass sent no status within 60 s of the PIN"
+   means the laptop's `sprite api` calls stalled (live at 15:26 UTC: every call timed out for a minute). Wait until
+   `sprite list` answers in about a second, then retake.
 2. The timings file stays in `scratch/beats/`. A variant 2 take is the family's incident: its details (who acked, the
    place near their hospital) never go into the repo. Only a variant 1 take may be copied to `docs/submission/beats/`,
    to back a claim in the README. A take against a fake door is marked `synthetic: true`.
