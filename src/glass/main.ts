@@ -1,0 +1,312 @@
+/**
+ * The glass (BUILD_SPEC §5 W2): the one computer that may read the family binder, for one incident.
+ *
+ *   bun run glass.js serve                                              the service the door starts
+ *   bun run glass.js render --seed <seed.json> --incident <incident.json> [--now <iso>]
+ *                                                                       print the ER sheet a fake-Box seed gives
+ *
+ * serve, in order: hold the Sprite awake; check incident.json; start the expiry timer (I-31); the binder gate (I-3);
+ * mount the include-list into RAM (I-16); render the ER sheet with no model (I-18) and upload it through the write
+ * guard (I-17); report status er_sheet; write needs and roster. Every out/ file goes through airlock-io within the
+ * covert-channel caps. Family text stays under /dev/shm/bg; the ledger too (AGENT_HOME).
+ *
+ * Statuses: the first status the glass writes is er_sheet (or a failure). Earlier phases are not written, because one
+ * status per 2 s means a status at boot would hold back the er_sheet record the door pages on; their timings are in
+ * timings_ms.
+ */
+import { createHash } from "node:crypto";
+import { readFile, readdir, rm } from "node:fs/promises";
+import { join } from "node:path";
+import { ledger, type Ledger } from "../core/ledger.ts";
+import { nodeFs } from "../shared/airlock-io.ts";
+import {
+  PATHS,
+  RE,
+  V,
+  type BoxPort,
+  type GlassError,
+  type GlassPhase,
+  type GlassStatus,
+  type IncidentFile,
+  type ModelId,
+  type ModelState,
+} from "../shared/contracts.ts";
+import { binderFromSeed, essentialPaths, mountBinder, MountError, type MountedBinder } from "./boxmount.ts";
+import { erSheetInputFrom, renderErSheet } from "./ersheet.ts";
+import { expiryDeadlineMs, startExpiry, type Expiry } from "./expiry.ts";
+import { guardedWriter, meteredBox, type BoxMeter } from "./guard.ts";
+import { spriteHold, type Hold } from "./hold.ts";
+import { parseIncident, readIncident } from "./inbox.ts";
+import { createGlassOutbox, type GlassOutbox } from "./outbox.ts";
+import { compileNeeds, compilePlan, compileRoster } from "./plan.ts";
+import { selfCheck, systemResolver, type Resolver } from "./selfcheck.ts";
+
+export { renderErSheet, type ErSheetInput } from "./ersheet.ts";
+export type { UnverifiedDiff } from "./unverified.ts";
+
+export interface GlassOptions {
+  /** Disk root for code and model weights (PATHS.glass.root). The glass never writes family text there. */
+  root?: string;
+  /** RAM root for everything that can hold family text (PATHS.glass.shm). */
+  shm?: string;
+  /** The Box to read and write. Default: boxFor(incident). */
+  box?: BoxPort;
+  /** How to reach Box for an incident when `box` is not given. */
+  boxFor?: (incident: IncidentFile) => BoxPort;
+  resolves?: Resolver;
+  now?: () => Date;
+  /** in/ poll interval and expiry tick (ms). Default 250. */
+  pollMs?: number;
+  /** The keep-awake hold. Default: the Sprite's Tasks API. */
+  hold?: () => Hold;
+  /** The running bundle, checked against incident.bundle_sha256 (serve passes it; runs from source leave it out). */
+  bundlePath?: string;
+}
+
+export interface GlassHandle {
+  /** Resolves when the glass has stopped: expired, failed, or stop() was called. */
+  done: Promise<void>;
+  stop(): Promise<void>;
+  readonly phase: GlassPhase;
+}
+
+const DEFAULT_POLL_MS = 250;
+/** incident.json is written before the service starts; this only covers a slow fs/write. */
+const INCIDENT_WAIT_MS = 30_000;
+const EXPIRY_TICK_MAX_MS = 1_000;
+const AT_MOST_MS = 86_400_000;
+
+export async function startGlass(opts: GlassOptions = {}): Promise<GlassHandle> {
+  const shm = opts.shm ?? PATHS.glass.shm;
+  process.env.AGENT_HOME ??= join(shm, "agent"); // the ledger is family-adjacent: RAM too (I-16)
+  const now = opts.now ?? (() => new Date());
+  const pollMs = opts.pollMs ?? DEFAULT_POLL_MS;
+  const hold = (opts.hold ?? spriteHold)();
+  const abort = new AbortController();
+  const state = {
+    phase: "booting" as GlassPhase,
+    egressOk: null as boolean | null,
+    binder: { files: 0, bytes: 0, skipped: 0 },
+    erSheetFileId: null as string | null,
+    model: "off" as ModelState,
+    modelId: null as ModelId | null,
+    timings: { self_check: null as number | null, mount: null as number | null, er_sheet: null as number | null, model_ready: null as number | null },
+    error: null as GlassError | null,
+  };
+  let outbox: GlassOutbox | null = null;
+  let meter: BoxMeter | null = null;
+  let expiry: Expiry | null = null;
+  let ended = false;
+  let markDone!: () => void;
+  const done = new Promise<void>((r) => (markDone = r));
+
+  const status = (): GlassStatus => ({
+    phase: state.phase,
+    egress_ok: state.egressOk,
+    binder: { ...state.binder },
+    box: { reads: meter?.reads ?? 0, writes: meter?.writes ?? 0, bytes_out: meter?.bytesOut ?? 0, er_sheet_file_id: state.erSheetFileId },
+    provider_bytes_out: providerBytesOut(),
+    model: state.model,
+    model_id: state.modelId,
+    timings_ms: { ...state.timings },
+    error: state.error,
+  });
+  const report = (phase: GlassPhase) => {
+    state.phase = phase;
+    outbox?.status(status());
+  };
+  /** Stop the glass. A terminal status (failed, expired) is written first; stop() drops a queued ordinary one. */
+  const end = async (wipe: boolean, finalStatus: boolean) => {
+    if (ended) return;
+    ended = true;
+    abort.abort();
+    expiry?.stop();
+    if (finalStatus) await outbox?.flush();
+    await outbox?.close(); // nothing reaches out/ after this, even from a step still in flight
+    if (wipe) await wipeShm(shm);
+    await hold.release().catch((err: unknown) => console.error(`glass: releasing the hold: ${(err as Error).message}`));
+    markDone();
+  };
+  const fail = async (code: GlassError, detail?: string) => {
+    if (ended || abort.signal.aborted) return;
+    state.error = code;
+    if (detail) console.error(`glass: ${code}: ${detail}`);
+    report("failed");
+    await end(true, true);
+  };
+  const expire = async () => {
+    if (ended || abort.signal.aborted) return;
+    abort.abort();
+    report("expired");
+    await end(true, true);
+  };
+
+  const run = async (): Promise<void> => {
+    const read = await readIncident(join(shm, "in", "incident.json"), { waitMs: INCIDENT_WAIT_MS, pollMs, stopped: () => abort.signal.aborted });
+    if (!read?.id) {
+      console.error(`glass: no usable incident.json in ${join(shm, "in")}${read ? `: ${read.issues.slice(0, 3).join("; ")}` : ""}`);
+      return end(false, false);
+    }
+    outbox = await createGlassOutbox({ fs: nodeFs(), dir: join(shm, "out"), incidentId: read.id, now });
+    const incident = read.incident;
+    if (!incident) return fail("incident_invalid", read.issues.slice(0, 3).join("; "));
+    const bundleIssue = opts.bundlePath ? await bundleMismatch(opts.bundlePath, incident.bundle_sha256) : null;
+    if (bundleIssue) return fail("incident_invalid", bundleIssue);
+    if (incident.shelf.backend !== "off") {
+      state.model = "waiting";
+      state.modelId = incident.shelf.model_id;
+    }
+    expiry = startExpiry({ deadlineMs: expiryDeadlineMs(incident), now, tickMs: Math.min(pollMs, EXPIRY_TICK_MAX_MS), onExpire: () => void expire() });
+
+    state.phase = "self_check";
+    const gate = await selfCheck(opts.resolves ?? systemResolver());
+    state.timings.self_check = sinceStart();
+    if (abort.signal.aborted) return;
+    state.egressOk = gate.ok;
+    if (!gate.ok) return fail("egress_unlocked", `resolved: ${gate.resolved.join(", ")}`);
+    state.phase = "locked";
+
+    let box: BoxPort;
+    try {
+      ({ box, meter } = meteredBox(opts.box ?? (opts.boxFor ?? noBox)(incident)));
+    } catch (err) {
+      return fail("box_unreachable", (err as Error).message);
+    }
+    state.phase = "mounting";
+    let binder: MountedBinder;
+    try {
+      binder = await mountBinder(box, {
+        root: incident.box.root,
+        dir: join(shm, "binder"),
+        budgetBytes: incident.limits.shm_budget_bytes,
+        essential: essentialPaths(incident.subject.person),
+        signal: abort.signal,
+      });
+    } catch (err) {
+      if (abort.signal.aborted) return;
+      return fail(err instanceof MountError ? err.code : "box_unreachable", (err as Error).message);
+    }
+    state.binder = { files: binder.files.size, bytes: binder.bytes, skipped: binder.skipped.length };
+    state.timings.mount = sinceStart();
+    state.phase = "mounted";
+
+    let sheet: string;
+    try {
+      sheet = renderErSheet(erSheetInputFrom(binder.files, incident, incident.opened_at));
+    } catch (err) {
+      return fail("render_failed", (err as Error).message);
+    }
+    const writer = guardedWriter(box, { rootId: binder.rootId, incidentId: incident.incident_id });
+    try {
+      state.erSheetFileId = (await writer.write(`Incidents/${incident.incident_id}/er-sheet.md`, sheet)).id;
+    } catch (err) {
+      return fail("box_write_failed", (err as Error).message);
+    }
+    if (abort.signal.aborted) return;
+    state.timings.er_sheet = sinceStart();
+    report("er_sheet");
+
+    const agentId = await box.whoami().then((u) => u.id, () => null);
+    const planFile = binder.files.get("plan.md");
+    const plan = compilePlan(planFile ? { text: planFile.text, version: planFile.entry.version_number, modifiedBy: planFile.entry.modified_by } : null);
+    // The sheet is already in Box: a needs or roster record that fails its schema is logged, and the glass stays up.
+    await outbox.send("needs", compileNeeds(incident, plan, now().toISOString())).catch(logError);
+    await outbox.send("roster", compileRoster(incident, plan, agentId, "initial")).catch(logError);
+    if (abort.signal.aborted) return;
+    report("steady");
+  };
+
+  void run().catch((err: unknown) => fail(failCodeFor(state.phase), (err as Error).message));
+  return {
+    done,
+    stop: () => end(false, false),
+    get phase() {
+      return state.phase;
+    },
+  };
+}
+
+/** Bytes this glass sent to anything but Box, from its own ledger (local Ollama is loopback and records 0). Must be 0. */
+export function providerBytesOut(from: Ledger = ledger()): number {
+  return from
+    .totals()
+    .filter((t) => t.provider !== "box")
+    .reduce((n, t) => n + t.bytesOut, 0);
+}
+
+/** Remove everything under the RAM root except out/, where the last status must stay for the door. */
+export async function wipeShm(shm: string): Promise<void> {
+  for (const name of await readdir(shm).catch(() => [] as string[])) {
+    if (name !== "out") await rm(join(shm, name), { recursive: true, force: true });
+  }
+}
+
+function logError(err: unknown): void {
+  console.error(`glass: ${(err as Error).message}`);
+}
+
+function sinceStart(): number {
+  return Math.min(Math.round(performance.now()), AT_MOST_MS);
+}
+
+function failCodeFor(phase: GlassPhase): GlassError {
+  if (phase === "booting" || phase === "self_check") return "incident_invalid";
+  if (phase === "mounted") return "render_failed";
+  if (phase === "er_sheet" || phase === "steady") return "box_write_failed";
+  return "box_unreachable";
+}
+
+function noBox(incident: IncidentFile): BoxPort {
+  throw new Error(`no ${incident.box.backend} Box adapter in this build`);
+}
+
+async function bundleMismatch(path: string, expected: string): Promise<string | null> {
+  const bytes = await readFile(path).catch(() => null);
+  if (!bytes) return `cannot read the running bundle ${path}`;
+  const sha = createHash("sha256").update(bytes).digest("hex");
+  return sha === expected ? null : `the running bundle's sha256 is ${sha}, not ${expected}`;
+}
+
+// ---------------------------------------------------------------------------------------------
+// CLI
+// ---------------------------------------------------------------------------------------------
+
+const USAGE = "usage: glass serve | glass render --seed <seed.json> --incident <incident.json> [--now <iso>]";
+
+async function serve(): Promise<number> {
+  const handle = await startGlass({ bundlePath: Bun.main.endsWith(".js") ? Bun.main : undefined });
+  process.on("SIGTERM", () => void handle.stop());
+  await handle.done;
+  return handle.phase === "failed" || handle.phase === "booting" ? 1 : 0;
+}
+
+/** Print the ER sheet for a seed and an incident. Exit 2 on bad input. */
+async function render(args: readonly string[]): Promise<number> {
+  const flag = (name: string) => {
+    const i = args.indexOf(name);
+    return i >= 0 ? args[i + 1] : undefined;
+  };
+  const seedPath = flag("--seed");
+  const incidentPath = flag("--incident");
+  const nowIso = flag("--now");
+  if (!seedPath || !incidentPath) return usage();
+  if (nowIso !== undefined && !RE.isoUtc.test(nowIso)) return usage(`--now ${nowIso} is not an ISO UTC time`);
+  const seed = V.fakeBoxSeed.check(JSON.parse(await readFile(seedPath, "utf8")));
+  if (!seed.ok) return usage(`${seedPath}: ${seed.issues.slice(0, 3).join("; ")}`);
+  const checked = parseIncident(await readFile(incidentPath, "utf8"));
+  if (!checked.incident) return usage(`${incidentPath}: ${checked.issues.slice(0, 3).join("; ")}`);
+  if (seed.value.root !== checked.incident.box.root) return usage(`the seed is for "${seed.value.root}", the incident reads "${checked.incident.box.root}"`);
+  process.stdout.write(renderErSheet(erSheetInputFrom(binderFromSeed(seed.value), checked.incident, nowIso ?? checked.incident.opened_at)));
+  return 0;
+}
+
+function usage(problem?: string): number {
+  console.error(problem ? `glass: ${problem}\n${USAGE}` : USAGE);
+  return 2;
+}
+
+if (import.meta.main) {
+  const [cmd, ...rest] = process.argv.slice(2);
+  const code = cmd === "serve" ? await serve() : cmd === "render" ? await render(rest) : usage();
+  process.exit(code);
+}

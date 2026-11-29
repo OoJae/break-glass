@@ -1,0 +1,83 @@
+{
+  "v": 1,
+  "incident_id": "920001",
+  "mode": "demo",
+  "sprite": "bgx-glass-d-920001",
+  "opened_at": "2026-11-29T04:07:00Z",
+  "tz": "America/Chicago",
+  "situation": "er_visit",
+  "box": {
+    "backend": "fake",
+    "root": "Demo Family",
+    "connection_id": null
+  },
+  "subject": {
+    "person": "dad",
+    "label": "Dad"
+  },
+  "roster": [
+    {
+      "role": "child_b",
+      "display_name": "Ben",
+      "rank": 1,
+      "box_user_id": "9101"
+    },
+    {
+      "role": "child_a",
+      "display_name": "Ada",
+      "rank": 2,
+      "box_user_id": "9102"
+    },
+    {
+      "role": "spouse",
+      "display_name": "Mom",
+      "rank": 3,
+      "box_user_id": "9103"
+    },
+    {
+      "role": "aunt",
+      "display_name": "Aunt Rosa",
+      "rank": null,
+      "box_user_id": null
+    }
+  ],
+  "places": [
+    {
+      "id": "home",
+      "kind": "home",
+      "name": "Home"
+    },
+    {
+      "id": "hosp_02",
+      "kind": "hosp",
+      "name": "Northwestern Memorial ER"
+    },
+    {
+      "id": "pharm_01",
+      "kind": "pharm",
+      "name": "24-hour pharmacy (synthetic)"
+    }
+  ],
+  "allow_auto": [
+    "notify_relative",
+    "pharmacy_lookup",
+    "parking_info",
+    "pet_care"
+  ],
+  "shelf": {
+    "backend": "off",
+    "model_id": "qwen3:4b-instruct",
+    "embed_model": null
+  },
+  "limits": {
+    "max_age_s": 600,
+    "poll_ms": 5000,
+    "shm_budget_bytes": 33554432
+  },
+  "fake_edits": [
+    "ada_first_tonight",
+    "mom_new_med_note",
+    "ben_approves_proposal"
+  ],
+  "bundle_sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+}
