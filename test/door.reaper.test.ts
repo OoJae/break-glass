@@ -74,6 +74,8 @@ describe("reapPlan", () => {
       ["bgx-glass-d-800001", "stray"],
     ]);
     expect(reapPlan(glasses, ops, "prod", at(late)).map((p) => p.sprite)).toEqual(["bgx-glass-r-spike1", "bgx-glass-r-1300"]);
+    // A throwaway door (the selftest) reaps no strays: its new ops.db knows no other door's incidents.
+    expect(reapPlan(glasses, ops, "dev", at(late), false)).toEqual([]);
   });
 });
 

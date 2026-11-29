@@ -45,6 +45,8 @@ export interface StartDoorOptions {
   fakeSeed?: () => Uint8Array | null;
   /** The reaper's interval while any glass exists (tests). */
   reapIntervalMs?: number;
+  /** Reap strays of this door's id range (default true; the selftest's throwaway door passes false). */
+  reapStrays?: boolean;
 }
 
 /** The desk's tree as a SpriteFs: hg-dev or bgx-desk through the fleet, or a local directory (local:<dir>). */
@@ -150,6 +152,7 @@ export async function startDoor(opts: StartDoorOptions = {}): Promise<DoorHandle
     idKind: cfg.idKind,
     now,
     intervalMs: opts.reapIntervalMs,
+    strays: opts.reapStrays ?? true,
     expire: async (id) => {
       const row = ops.incident(id);
       return !row || !isLive(row) ? true : (await runtime.resolve(row, "max_age", null)).confirmed404;
@@ -204,7 +207,7 @@ export async function selftest(o: { bundle: Uint8Array; fakeSeed?: Uint8Array; e
   const tmp = mkdtempSync(join(tmpdir(), "bg-selftest-"));
   const env = { ...base, BG_MODE: "dev", BG_DOOR_HOME: base.BG_DOOR_HOME ?? join(tmp, "home"), BG_DESK: base.BG_DESK ?? `local:${join(tmp, "desk")}`, BG_FAMILY: base.BG_FAMILY ?? "" };
   const seed = o.fakeSeed;
-  const door = await startDoor({ env, port: 0, bundle: () => o.bundle, ...(seed ? { fakeSeed: () => seed } : {}) });
+  const door = await startDoor({ env, port: 0, bundle: () => o.bundle, reapStrays: false, ...(seed ? { fakeSeed: () => seed } : {}) });
   const fleet = createFleet(transportFromEnv(env), "door", { mode: "dev" });
   try {
     const pin = loadFamilies(doorConfigFromEnv(env)).demo.auth.demo_pin!;

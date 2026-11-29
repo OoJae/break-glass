@@ -42,7 +42,7 @@ function ageMs(g: SpriteInfo, now: Date): number | null {
 }
 
 /** What the reaper would delete now, and why. Pure: reads ops.db, deletes nothing. */
-export function reapPlan(glasses: readonly SpriteInfo[], ops: Ops, idKind: "prod" | "dev", now: Date): ReapPlanItem[] {
+export function reapPlan(glasses: readonly SpriteInfo[], ops: Ops, idKind: "prod" | "dev", now: Date, strays = true): ReapPlanItem[] {
   const plan: ReapPlanItem[] = [];
   for (const g of glasses) {
     if (!g.name.startsWith(GLASS_ANY_PREFIX)) continue;
@@ -52,12 +52,12 @@ export function reapPlan(glasses: readonly SpriteInfo[], ops: Ops, idKind: "prod
     if (age === null) continue;
     const item = (reason: ReapReason, incidentId: string | null) => plan.push({ sprite: g.name, reason, age_s: Math.floor(age / 1000), incident_id: incidentId });
     if (!name) {
-      if (age >= STRAY_MIN_AGE_MS) item("stray", null);
+      if (strays && age >= STRAY_MIN_AGE_MS) item("stray", null);
       continue;
     }
     const row = ops.incident(name.incident_id);
     if (!row) {
-      if (incidentIdKind(name.incident_id) === idKind && age >= STRAY_MIN_AGE_MS) item("stray", null);
+      if (strays && incidentIdKind(name.incident_id) === idKind && age >= STRAY_MIN_AGE_MS) item("stray", null);
       continue;
     }
     const incidentAgeMs = now.getTime() - Date.parse(row.opened_at);
@@ -75,6 +75,11 @@ export interface ReapDeps {
   now?: () => Date;
   /** Resolve a live incident past its max age (it reads cpu.stat, deletes and confirms); true if the 404 was confirmed. */
   expire?: (incidentId: string) => Promise<boolean>;
+  /**
+   * Reap strays (default true). A throwaway door (the selftest, with a new ops.db) passes false: it knows no other
+   * door's incidents, so every glass of another door in its id range would look like its own stray.
+   */
+  strays?: boolean;
 }
 
 async function destroyOne(o: ReapDeps, item: ReapPlanItem, now: () => Date): Promise<boolean> {
@@ -95,7 +100,7 @@ export async function reapOnce(o: ReapDeps): Promise<ReapAction[]> {
   const now = o.now ?? (() => new Date());
   const glasses = await o.fleet.list(GLASS_ANY_PREFIX);
   const actions: ReapAction[] = [];
-  for (const item of reapPlan(glasses, o.ops, o.idKind, now())) {
+  for (const item of reapPlan(glasses, o.ops, o.idKind, now(), o.strays ?? true)) {
     const expire = item.reason === "max_age" && item.incident_id && o.expire ? o.expire : null;
     const confirmed404 = expire ? await expire(item.incident_id!).catch(() => false) : await destroyOne(o, item, now);
     const mode = item.incident_id ? (o.ops.incident(item.incident_id)?.mode ?? null) : parseGlassName(item.sprite)?.letter === "r" ? "real" : null;

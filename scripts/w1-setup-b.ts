@@ -39,7 +39,7 @@ async function main(): Promise<number> {
   const tmp = mkdtempSync(join(tmpdir(), "bg-setup-b-"));
   const env = { ...process.env, BG_MODE: "dev", BG_DOOR_HOME: join(tmp, "home"), BG_DESK: "hg-dev", BG_FAMILY: "" };
   const bundle = await glassBundle();
-  const door = await startDoor({ env, port: 0, bundle: () => bundle });
+  const door = await startDoor({ env, port: 0, bundle: () => bundle, reapStrays: false });
   const fleet = createFleet(transportFromEnv(env), "door", { mode: "dev" });
   const out: Record<string, unknown> = { check: "w1-setup-b", started_at: new Date().toISOString(), glass_bundle_bytes: bundle.byteLength, desk: "hg-dev", synthetic: false };
   try {
