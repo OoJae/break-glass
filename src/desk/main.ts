@@ -23,12 +23,14 @@
  * A file dropped into <root>/audit/ is deleted once read.
  */
 import { mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { ledger } from "../core/ledger.ts";
-import { upsertRecords, type PineconeRecord } from "../partners/pinecone.ts";
+import { heartbeat, isSprite } from "../core/sprite.ts";
+import { upsertRecords, warmGateway, type PineconeRecord } from "../partners/pinecone.ts";
 import { JEV_BACKENDS, PATHS, backendsFromEnv, type JevBackend } from "../shared/contracts.ts";
 import { AUDIT_REPORT, dropCanariesFile, pineconeAudit, readCanaries, runAudit, type AuditReport } from "./audit.ts";
+import { HOLD_NAME, awakeHold, stallOf, type StartHold } from "./awake.ts";
 import { pineconeCity } from "./city.ts";
 import { deskConfigs, loadDeskConfig } from "./config.ts";
 import { createJev } from "./jev-backend.ts";
@@ -133,11 +135,21 @@ function deskOptions(root: string, v: Values): DeskOptions {
 }
 
 /**
+ * The keep-awake for a serving desk (awake.ts): the deployed desk only, on a Sprite and serving PATHS.desk.root, so a
+ * builder's serve test on hg-dev never holds (or releases) the real desk's lock.
+ */
+export function defaultHold(root: string): StartHold | null {
+  return isSprite() && resolve(root) === PATHS.desk.root ? () => heartbeat(HOLD_NAME) : null;
+}
+
+/**
  * Tick every SERVE_POLL_MS until SIGTERM or SIGINT. A failed tick is logged and retried after a backoff. A stop waits
  * for the tick in progress and background work, at most SERVE_STOP_GRACE_MS (out/ writes are tmp + rename, so a forced
  * exit is safe; a live run the desk stops waiting on is settled by the next desk, judgments.ts).
+ * At start it discovers the gateway once (pinecone.ts warmGateway), so the first incident does not pay for it. While it
+ * has work it holds the Sprite awake, and a sleep that overran is logged as a stall (awake.ts).
  */
-async function serve(opts: DeskOptions): Promise<number> {
+async function serve(opts: DeskOptions, hold: StartHold | null = defaultHold(opts.root)): Promise<number> {
   const desk = await openDesk(opts);
   let stop = false;
   const onSignal = () => {
@@ -145,17 +157,32 @@ async function serve(opts: DeskOptions): Promise<number> {
     setTimeout(() => process.exit(0), SERVE_STOP_GRACE_MS).unref();
   };
   for (const sig of ["SIGTERM", "SIGINT"] as const) process.on(sig, onSignal);
-  ledger().record({ kind: "system", actor: "desk", summary: `desk serving ${opts.root} (jev ${opts.jev.backend}, city ${opts.city ? "pinecone" : "off"}, link ${opts.link})` });
+  const record = (summary: string, data?: unknown) => ledger().record({ kind: "system", actor: "desk", summary: summary.slice(0, 240), ...(data !== undefined ? { data } : {}) });
+  record(`desk serving ${opts.root} (jev ${opts.jev.backend}, city ${opts.city ? "pinecone" : "off"}, link ${opts.link}, keep-awake ${hold ? "on" : "off"})`);
+  if (opts.city || opts.lessons) {
+    const t0 = performance.now();
+    void warmGateway().then(
+      () => record(`gateway discovered at start in ${Math.round(performance.now() - t0)} ms`),
+      (err: Error) => record(`gateway discovery at start failed (${err.message.slice(0, 120)}); the first lookup tries again`),
+    );
+  }
+  const awake = hold ? awakeHold(hold, record) : null;
   while (!stop) {
     try {
-      await desk.tick();
+      const r = await desk.tick();
+      awake?.update(Date.now(), r.processed.length > 0 || r.wrote.length > 0 || desk.pending() > 0);
+      const w0 = Date.now();
+      const m0 = performance.now();
       await Bun.sleep(SERVE_POLL_MS);
+      const stall = stallOf(SERVE_POLL_MS, Date.now() - w0, performance.now() - m0, desk.pending());
+      if (stall) record(`desk stalled: a ${SERVE_POLL_MS} ms sleep took ${stall.wall_ms} ms (monotonic ${stall.mono_ms} ms, ${stall.jobs} job(s) in flight, ${awake?.held() ? "held awake" : "not held"})`, { ...stall, held: awake?.held() ?? null });
     } catch (err) {
-      ledger().record({ kind: "system", actor: "desk", summary: `desk tick failed: ${(err as Error).message}`.slice(0, 240) });
+      record(`desk tick failed: ${(err as Error).message}`);
       await Bun.sleep(SERVE_ERROR_BACKOFF_MS);
     }
   }
   await desk.idle();
+  await awake?.release();
   desk.close();
   return 0;
 }

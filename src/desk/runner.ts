@@ -113,6 +113,8 @@ export interface Desk {
   tick(): Promise<TickResult>;
   /** Wait for background work (live answers, late logistics answers, settling). Returns the out/ files it wrote. */
   idle(): Promise<string[]>;
+  /** Background jobs in flight (a serving desk stays awake while there are any, awake.ts). */
+  pending(): number;
   close(): void;
 }
 
@@ -156,6 +158,7 @@ export async function openDesk(opts: DeskOptions): Promise<Desk> {
       if (late.length || statusChanged(ctx)) await writeStatus(ctx, late);
       return late;
     },
+    pending: () => ctx.jobs.size,
     close: () => store.close(),
   };
 }
