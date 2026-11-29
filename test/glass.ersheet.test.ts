@@ -50,6 +50,36 @@ describe("ER sheet: golden", () => {
   });
 });
 
+describe("ER sheet: who made the record (V2P2S-10)", () => {
+  const withAgent = (seed: FakeBoxSeed, agentId: string | null) => renderErSheet(erSheetInputFrom(binderFromSeed(seed), loadIncident(), loadIncident().opened_at, agentId));
+
+  test("the agent made the record and its source copy: the sheet is the reviewed golden, with or without the agent's id", () => {
+    expect(withAgent(loadSeed(), loadSeed().agent.id)).toBe(golden("er-sheet.golden.md"));
+    expect(withAgent(loadSeed(), null)).toBe(golden("er-sheet.golden.md"));
+  });
+
+  test("Ada edits records/dad.record.md in Box: it is still shown, but nothing is called verified", () => {
+    const seed = withVersion(loadSeed(), "records/dad.record.md", current(loadSeed(), "records/dad.record.md"), "u-ada", "2026-11-29T01:00:00Z");
+    const text = withAgent(seed, seed.agent.id);
+    expect(text).toContain("records: dad.record.md v2 · changed by Ada outside the approval flow · not verified\n");
+    expect(text).toContain("> **Call 911 first.** Assembled by code. No AI wrote this page.\n");
+    expect(text).not.toContain("records the family verified");
+    expect(text).toContain("> **records/dad.record.md v2 was changed by Ada outside the approval flow**, so nothing on this page is verified.");
+    expect(section(text, "## Medications").filter((l) => l.startsWith("- ")).length).toBeGreaterThan(0); // the entries stay on the page
+    expect(text).not.toContain("verified by Ben");
+    // Without the agent's id the author cannot be checked: the sheet is as before.
+    expect(withAgent(seed, null)).toContain("verified by Ben");
+  });
+
+  test("someone else's version of records/sources/dad.source.md is not used to show changes", () => {
+    const seed = withVersion(loadSeed(), "records/sources/dad.source.md", current(loadSeed(), "medical/dad.md"), "u-mom", "2026-11-29T01:00:00Z");
+    const text = withAgent(seed, seed.agent.id);
+    expect(text).toContain("> **medical/dad.md has no verified copy**, so changes to it cannot be shown. Read it in Box.");
+    expect(section(text, "## Changed since verification (quoted verbatim, not verified)")).not.toContain("### Added");
+    expect(text).toContain("records: dad.record.md v1 · verified by Ben · 2026-11-28\n"); // the record itself is still the agent's
+  });
+});
+
 describe("ER sheet: editors are named as the family names them", () => {
   test("on W6's demo seed the Box account 'Linda Demo' (u-mom) is 'Mom' from incident.json's roster, as on the rest of the sheet", () => {
     const demo = JSON.parse(readFileSync(join(import.meta.dir, "..", "demo", "binder.seed.json"), "utf8")) as FakeBoxSeed;

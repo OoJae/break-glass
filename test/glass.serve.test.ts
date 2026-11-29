@@ -16,7 +16,7 @@ import type { Shelf } from "../src/glass/shelf.ts";
 import { awaitEgressLock } from "../src/glass/selfcheck.ts";
 import { createOutbox, nodeFs } from "../src/shared/airlock-io.ts";
 import { ENV, parseEnvelope, PATHS, SHM_BUDGET_BYTES, STATUS_MIN_INTERVAL_MS, type AnyEnvelope, type FakeBoxSeed, type GlassStatus, type IncidentFile } from "../src/shared/contracts.ts";
-import { loadIncident, loadSeed, withVersion } from "./fixtures/glass/fixtures.ts";
+import { current, loadIncident, loadSeed, withVersion } from "./fixtures/glass/fixtures.ts";
 import { memoryBox, type MemoryBox } from "./fixtures/glass/memory-box.ts";
 
 process.env.AGENT_HOME ??= mkdtempSync(join(tmpdir(), "glass-serve-agent-"));
@@ -337,6 +337,25 @@ describe("I-17: human files keep their versions", () => {
     const before = new Set(seed.files.map((f) => f.path));
     expect(r.box.paths().filter((p) => !before.has(p))).toEqual(["Incidents/920001/er-sheet.md"]);
     for (const f of seed.files) expect(r.box.versionsOf(f.path)).toEqual(f.versions.map((v) => ({ content: v.content, by: v.by })));
+  });
+
+  test("V2P2S-10: the glass checks the record's author with its own users/me; a record Ada changed is not called verified", async () => {
+    const seed = withVersion(loadSeed(), "records/dad.record.md", current(loadSeed(), "records/dad.record.md"), "u-ada", "2026-11-29T01:00:00Z");
+    const r = await rig({ seed });
+    await until(() => statuses(r.shm).length);
+    const text = r.box.versionsOf("Incidents/920001/er-sheet.md")[0]!.content;
+    expect(text).toContain("records: dad.record.md v2 · changed by Ada outside the approval flow · not verified\n");
+    expect(text).not.toContain("records the family verified");
+    // users/me down: the sheet does not wait for it, and cannot tell who made the record.
+    const box = memoryBox(seed);
+    box.failNext("whoami", new Error("users/me timed out"));
+    const shm = mkdtempSync(join(tmpdir(), "glass-shm-"));
+    mkdirSync(join(shm, "in"));
+    writeFileSync(join(shm, "in", "incident.json"), JSON.stringify(loadIncident()));
+    const glass = await startGlass({ shm, box, resolves: async () => false, now: () => new Date(OPENED + 5_000), pollMs: 20, hold: () => ({ release: async () => {} }), ledger: freshLedger() });
+    handles.push(glass);
+    await until(() => box.paths().includes("Incidents/920001/er-sheet.md"));
+    expect(box.versionsOf("Incidents/920001/er-sheet.md")[0]!.content).toContain("verified by Ben");
   });
 
   test("a failed upload → failed/box_write_failed, and the RAM binder is wiped", async () => {

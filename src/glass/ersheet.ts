@@ -16,7 +16,7 @@ import {
   type RoleId,
   type VerifiedRecord,
 } from "../shared/contracts.ts";
-import { compilePlan, onCallTonight } from "./plan.ts";
+import { compilePlan, knownBoxUserId, onCallTonight } from "./plan.ts";
 import { hasChanges, unverifiedDiff, type UnverifiedDiff } from "./unverified.ts";
 
 export interface ErSheetInput {
@@ -31,6 +31,11 @@ export interface ErSheetInput {
   unverifiable?: string[];
   /** The record file exists but failed parseRecordMd() (or names another person), so nothing on the sheet is verified. */
   recordInvalid?: boolean;
+  /**
+   * The record's current version was made by someone other than the agent (edited in Box outside the approval flow):
+   * it is still shown, but as not verified. Set only when the agent's Box user id was known (V2P2S-10).
+   */
+  recordChangedBy?: string;
 }
 
 /** A mounted binder: binder-relative path → the Box entry and text of its current version. */
@@ -66,21 +71,30 @@ export function renderErSheet(input: ErSheetInput): string {
   return out.join("\n");
 }
 
-/** Everything renderErSheet() needs, read from the mounted binder. Pure. */
-export function erSheetInputFrom(binder: BinderView, incident: IncidentFile, generatedAt: string): ErSheetInput {
+/**
+ * Everything renderErSheet() needs, read from the mounted binder. Pure. With the agent's Box user id, the record and its
+ * source copy count as verified only if the agent made their current versions (only the glass writes them, after a
+ * person's approval): a record someone else changed is shown as not verified, and a source copy someone else changed
+ * is not used to show changes. Without the id (users/me did not answer in time), who made them cannot be checked.
+ */
+export function erSheetInputFrom(binder: BinderView, incident: IncidentFile, generatedAt: string, agentId: string | null = null): ErSheetInput {
   const person = incident.subject.person;
   const paths = { record: `records/${person}.record.md`, source: `records/sources/${person}.source.md`, medical: `medical/${person}.md`, plan: "plan.md" };
   const recordFile = binder.get(paths.record);
   const parsed = recordFile ? parseRecordMd(recordFile.text).record : null;
   const record = parsed?.meta.person === person ? parsed : null;
   const medical = binder.get(paths.medical) ?? null;
-  const source = binder.get(paths.source);
   const plan = binder.get(paths.plan);
+  const agent = knownBoxUserId(agentId);
+  const byOther = (f: { entry: BoxEntry } | undefined) => agent !== null && f !== undefined && f.entry.modified_by?.id !== agent;
+  const source = byOther(binder.get(paths.source)) ? undefined : binder.get(paths.source);
+  const changer = record && recordFile && byOther(recordFile) ? recordFile.entry.modified_by : undefined;
   return {
     incident,
     record,
     recordVersion: recordFile?.entry.version_number ?? null,
     recordInvalid: recordFile !== undefined && record === null,
+    ...(changer !== undefined ? { recordChangedBy: changer ? (rosterNames(incident).get(changer.id) ?? changer.name) : "someone unknown" } : {}),
     diff: source ? [unverifiedDiff(paths.medical, medical, source.text, incident.tz, rosterNames(incident), { version: record?.meta.source_version ?? null, sha1: record?.meta.source_sha1 ?? null })] : [],
     unverifiable: medical && !source ? [paths.medical] : [],
     onCall: onCallTonight(incident, compilePlan(plan ? { text: plan.text, version: plan.entry.version_number, modifiedBy: plan.entry.modified_by } : null)),
@@ -99,6 +113,7 @@ export function rosterNames(incident: IncidentFile): Map<string, string> {
 
 function recordsLine(input: ErSheetInput): string {
   const file = `${input.incident.subject.person}.record.md ${version(input.recordVersion)}`;
+  if (input.record && input.recordChangedBy !== undefined) return `${file} · changed by ${input.recordChangedBy} outside the approval flow · not verified`;
   if (input.record) return `${file} · verified by ${input.record.meta.verified_by} · ${input.record.meta.verified_at}`;
   return input.recordInvalid ? `${file} · could not be read` : "none";
 }
@@ -107,10 +122,12 @@ function recordsLine(input: ErSheetInput): string {
 function banner(input: ErSheetInput): string[] {
   const person = input.incident.subject.person;
   const paragraphs = [
-    input.record
+    input.record && input.recordChangedBy === undefined
       ? "**Call 911 first.** Assembled by code from records the family verified. No AI wrote this page."
       : "**Call 911 first.** Assembled by code. No AI wrote this page.",
   ];
+  if (input.record && input.recordChangedBy !== undefined)
+    paragraphs.push(`**records/${person}.record.md ${version(input.recordVersion)} was changed by ${input.recordChangedBy} outside the approval flow**, so nothing on this page is verified. Check it against medical/${person}.md in Box.`);
   if (input.recordInvalid) paragraphs.push(`**records/${person}.record.md could not be read**, so nothing on this page is verified. Read medical/${person}.md in Box.`);
   else if (!input.record) paragraphs.push(`**No verified record for ${input.incident.subject.label} yet**, so nothing on this page is verified. Read medical/${person}.md in Box.`);
   for (const d of input.diff) {

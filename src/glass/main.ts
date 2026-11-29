@@ -104,6 +104,8 @@ const INCIDENT_WAIT_MS = 30_000;
  * restarts at once cannot spin it (a sleeping service does not keep a Sprite awake: spike-fleet, cold with services up).
  */
 const RESTART_IDLE_MS = 30_000;
+/** How long the ER sheet waits past the mount for users/me (the gateway answers in 125–250 ms, during the mount). */
+const AGENT_ID_GRACE_MS = 1_000;
 const EXPIRY_TICK_MAX_MS = 1_000;
 const AT_MOST_MS = 86_400_000;
 
@@ -254,9 +256,12 @@ export async function startGlass(opts: GlassOptions = {}): Promise<GlassHandle> 
     state.timings.mount = sinceStart();
     state.phase = "mounted";
 
+    // The sheet checks who made the record when users/me has answered (it ran during the mount); it waits at most
+    // AGENT_ID_GRACE_MS more, so a stalled users/me cannot hold the ER sheet back.
+    const agentAtRender = await Promise.race([agentIdOf, Bun.sleep(AGENT_ID_GRACE_MS).then(() => null)]);
     let sheet: string;
     try {
-      sheet = renderErSheet(erSheetInputFrom(binder.files, incident, incident.opened_at));
+      sheet = renderErSheet(erSheetInputFrom(binder.files, incident, incident.opened_at, agentAtRender));
     } catch (err) {
       return fail("render_failed", (err as Error).message);
     }
@@ -421,7 +426,8 @@ async function render(args: readonly string[]): Promise<number> {
   const checked = parseIncident(incidentText);
   if (!checked.incident) return usage(`${incidentPath}: ${checked.issues.slice(0, 3).join("; ")}`);
   if (seed.value.root !== checked.incident.box.root) return usage(`the seed is for "${seed.value.root}", the incident reads "${checked.incident.box.root}"`);
-  process.stdout.write(renderErSheet(erSheetInputFrom(binderFromSeed(seed.value), checked.incident, nowIso ?? checked.incident.opened_at)));
+  // The fake Box's whoami is the seed's agent, so the glass and `render` check the record's author the same way.
+  process.stdout.write(renderErSheet(erSheetInputFrom(binderFromSeed(seed.value), checked.incident, nowIso ?? checked.incident.opened_at, seed.value.agent.id)));
   return 0;
 }
 
