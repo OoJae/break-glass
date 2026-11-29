@@ -6,6 +6,7 @@ import { describe, expect, test } from "bun:test";
 import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import * as contracts from "../src/shared/contracts.ts";
 import { PATTERNS, V, type BoxEntry, type FakeBoxPort, type FakeBoxSeed } from "../src/shared/contracts.ts";
 import { BoxConflictError, BoxNotFoundError, BoxStaleWriteError, FAKE_STATE_FILE, FAKE_VERSION_CAP, createFakeBox, fakeSeedIssues } from "../src/demo/fakebox.ts";
 
@@ -85,6 +86,7 @@ describe("fake Box: the §4.3 semantics table", () => {
     expect(err).toBeInstanceOf(BoxStaleWriteError);
     expect((err as Error).name).toBe("BoxStaleWriteError");
     const after = await box.info(plan.id);
+    expect(err).toMatchObject({ status: 412, fileId: plan.id, expectedEtag: plan.etag, currentEtag: after.etag });
     expect(after.version_number).toBe(3);
     expect(await box.readText(plan.id)).toBe("## On call\n1. Ada — child_a\n");
     const ok = await box.writeText(root.id, "plan.md", "agent write", { ifMatch: after.etag! });
@@ -154,6 +156,10 @@ describe("fake Box: the §4.3 semantics table", () => {
     await expect(box.ensureFolder(root.id, "plan.md/x")).rejects.toBeInstanceOf(BoxConflictError);
     await expect(box.writeText(root.id, "Incidents", "x")).rejects.toBeInstanceOf(BoxConflictError);
     await expect(box.writeText(root.id, "a/b.md", "x")).rejects.toThrow("not a valid Box item name");
+  });
+
+  test("the errors are the contracts' own classes (D42), so instanceof works across both Box backends", () => {
+    expect([BoxStaleWriteError, BoxNotFoundError, BoxConflictError]).toEqual([contracts.BoxStaleWriteError, contracts.BoxNotFoundError, contracts.BoxConflictError]);
   });
 
   test("unknown ids are 404s; folders list folders first, then files, by name", async () => {

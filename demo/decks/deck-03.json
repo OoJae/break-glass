@@ -1,6 +1,8 @@
 {
   "deck_id": "deck-03",
   "purpose": "calibration",
+  "namespace": "demo",
+  "p_source": "synthetic",
   "items": [
     {
       "item_id": "i-03-001",

@@ -11,6 +11,7 @@ import {
   BODY_SCHEMAS,
   DIAL,
   V,
+  deckScope,
   domainIssues,
   maxEnvelopeBytes,
   parsePlanMd,
@@ -39,6 +40,9 @@ describe("label decks", () => {
   test("each deck is a valid desk_out.deck body for the Demo Family that fits one envelope", () => {
     for (const d of decks) {
       expect(validate(BODY_SCHEMAS.desk_out.deck, d)).toEqual([]);
+      expect(V.deck.check(d).issues).toEqual([]);
+      // Synthetic p: the desk registers the deck in the public demo namespace, and graduation never counts it.
+      expect([d.namespace, d.p_source, deckScope(d)]).toEqual(["demo", "synthetic", { namespace: "demo", graduates: false }]);
       expect(domainIssues(BODY_SCHEMAS.desk_out.deck, d, domains)).toEqual([]);
       expect(JSON.stringify(d).length).toBeLessThan(maxEnvelopeBytes("desk_out", "deck") - 1024);
       expect(new Set(d.items.map((i) => stableStringify(i.state))).size).toBe(d.items.length);

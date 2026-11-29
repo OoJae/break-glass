@@ -4,7 +4,8 @@
  *   deck-02  calibration, 40 items: pet_care and overnight_bag, 2 items per p decile for each
  *   deck-03  calibration, 40 items: school_pickup and hotel_for_relative, 2 items per p decile for each
  * Every state is a Demo Family JevState built by seeded code, and items are shuffled so their order says nothing about p.
- * p is SYNTHETIC: it stands in until W3 runs Jev on the same states, and no graduation may count on it.
+ * p is SYNTHETIC: it stands in until W3 runs Jev on the same states. Each deck says so (p_source "synthetic", namespace
+ * "demo"), so the desk registers its items but graduation never counts their labels (deckScope, D39).
  * demo/decks/labels-synthetic.json holds synthetic labels (yes with probability p; deck-01: 68 of 70) for tests only.
  *   bun run src/demo/decks.ts build | check
  */
@@ -80,7 +81,8 @@ function deck(id: number, purpose: DeckBody["purpose"], plan: Array<{ step: Step
     [items[i], items[j]] = [items[j]!, items[i]!];
   }
   const tag = String(id).padStart(2, "0");
-  return { deck_id: `deck-${tag}`, purpose, items: items.map((it, n): DeckItem => ({ item_id: `i-${tag}-${String(n + 1).padStart(3, "0")}`, ...it })) };
+  // Public demo decks (namespace demo) whose p is a placeholder: the desk registers them, and graduation never counts them.
+  return { deck_id: `deck-${tag}`, purpose, namespace: "demo", p_source: "synthetic", items: items.map((it, n): DeckItem => ({ item_id: `i-${tag}-${String(n + 1).padStart(3, "0")}`, ...it })) };
 }
 
 /** Two items per p decile for each step: p = 0.025, 0.075, …, 0.975. */

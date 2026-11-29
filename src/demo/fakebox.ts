@@ -15,6 +15,9 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "
 import { join } from "node:path";
 import { validate, type JsonSchema } from "../core/schema.ts";
 import {
+  BoxConflictError,
+  BoxNotFoundError,
+  BoxStaleWriteError,
   S,
   V,
   type BinderRoot,
@@ -35,35 +38,9 @@ export const FAKE_FILE_MAX_CHARS = 1_048_576;
 export const FAKE_STATE_FILE = "state.json";
 const FIRST_ID = 1_000_000_000_001;
 
-/** ifMatch was given and the file has a newer etag (most likely a human edit). Nothing was written. */
-export class BoxStaleWriteError extends Error {
-  readonly status = 412;
-  readonly fileId: string;
-  readonly expectedEtag: string;
-  readonly currentEtag: string;
-  constructor(fileId: string, expectedEtag: string, currentEtag: string) {
-    super(`Box file ${fileId} changed since etag ${expectedEtag} (it is now ${currentEtag}); nothing was written`);
-    this.name = "BoxStaleWriteError";
-    this.fileId = fileId;
-    this.expectedEtag = expectedEtag;
-    this.currentEtag = currentEtag;
-  }
-}
-export class BoxNotFoundError extends Error {
-  readonly status = 404;
-  constructor(what: string) {
-    super(`${what} not found`);
-    this.name = "BoxNotFoundError";
-  }
-}
-/** A name is taken by an item of the other type (Box's 409 item_name_in_use). */
-export class BoxConflictError extends Error {
-  readonly status = 409;
-  constructor(message: string) {
-    super(message);
-    this.name = "BoxConflictError";
-  }
-}
+// The Box errors both backends throw live in contracts §11 (D42), so `instanceof` works whichever Box the glass holds.
+export { BoxConflictError, BoxNotFoundError, BoxStaleWriteError } from "../shared/contracts.ts";
+/** Over the fake's per-file limit (FAKE_FILE_MAX_CHARS). Only the fake has this limit, so the class stays here. */
 export class BoxLimitError extends Error {
   readonly status = 413;
   constructor(message: string) {
