@@ -1,0 +1,435 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#0E0F11">
+  <title>Break Glass · an emergency agent for one family</title>
+  <meta name="description" content="Break Glass creates one computer that can open Dad's medical binder, only while there is an emergency, and deletes it when the family taps Resolve. Built on Fly.io Sprites.">
+  <meta property="og:title" content="Break Glass">
+  <meta property="og:description" content="No emergency, no computer. A computer that can open the family's medical binder exists only during an emergency.">
+  <meta property="og:image" content="https://bg-door-b642d.sprites.app/img/og-image.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="icon" href="/img/favicon-brand.svg" type="image/svg+xml">
+  <link rel="preload" href="/fonts/big-shoulders-stencil.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="/fonts/big-shoulders-display.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="/fonts/public-sans.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="/fonts/martian-mono.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/css/brand.css">
+  <link rel="stylesheet" href="/css/site.css">
+  <script type="module" src="/vendor/motion/motion.min.js"></script>
+  <script type="module" src="/js/site.js"></script>
+</head>
+<body class="page-home">
+  <a class="skip" href="#main">Skip to content</a>
+
+  <header class="site-header">
+    <div class="site-header__in">
+      <a class="brandmark" href="/home.html" aria-label="Break Glass, home">
+        <img class="brandmark__glyph" src="/img/brand/glyph.svg" alt="" width="28" height="28">
+        <span class="brandmark__word" aria-hidden="true">Break Glass</span>
+      </a>
+      <nav class="site-nav" aria-label="Site">
+        <ul>
+          <li><a href="/how.html">How it works</a></li>
+          <li><a href="/proof.html">Proof</a></li>
+          <li><a href="/brand.html">Brand</a></li>
+        </ul>
+      </nav>
+      <a class="btn btn--alarm" href="/drill" data-drill>Try the live drill</a>
+    </div>
+  </header>
+
+  <main id="main">
+    <!-- The hero: the box on the wall. Scrolling breaks it. -->
+    <section class="scene scene--open" data-scene="open" aria-labelledby="box-title">
+      <div class="scene__stage">
+        <p class="scene__clock" aria-hidden="true">
+          <span class="clock__time" data-clock>02:00</span>
+          <span class="clock__event" data-clock-event>Kitchen, Sunday night</span>
+        </p>
+
+        <div class="box" data-box>
+          <div class="box__frame">
+            <span class="box__screw box__screw--tl"></span><span class="box__screw box__screw--tr"></span>
+            <span class="box__screw box__screw--bl"></span><span class="box__screw box__screw--br"></span>
+            <p class="box__top">In case of emergency</p>
+            <div class="box__window" data-window>
+              <div class="box__recess">
+                <p class="box__empty" data-empty>No computer can open the binder.</p>
+                <article class="glasscard" data-card aria-label="The glass computer for this emergency">
+                  <p class="glasscard__kicker"><span class="glasscard__dot"></span>Glass · incident 2252</p>
+                  <p class="glasscard__name">bgx-glass-d-2252</p>
+                  <dl class="glasscard__facts">
+                    <div><dt>born</dt><dd>02:00:01.12</dd></div>
+                    <div><dt>egress</dt><dd>api.sprites.dev only</dd></div>
+                    <div><dt>binder</dt><dd>can read it</dd></div>
+                  </dl>
+                </article>
+              </div>
+              <div class="pane" data-pane aria-hidden="true">
+                <div class="pane__whole" data-whole></div>
+                <div class="pane__sheen" data-sheen></div>
+              </div>
+            </div>
+            <h1 class="box__bottom" id="box-title">Break glass</h1>
+          </div>
+          <div class="hammer" data-hammer aria-hidden="true">
+            <svg viewBox="0 0 26 120" focusable="false">
+              <defs>
+                <linearGradient id="hm-steel-a" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ECEFF1"/><stop offset="0.45" stop-color="#A3A9AF"/><stop offset="1" stop-color="#5C6168"/></linearGradient>
+                <linearGradient id="hm-handle-a" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#E5392F"/><stop offset="0.55" stop-color="#D7261E"/><stop offset="1" stop-color="#9E1812"/></linearGradient>
+              </defs>
+              <circle cx="13" cy="3" r="2.4" fill="none" stroke="#9AA0A6" stroke-width="1.3"/>
+              <g fill="none" stroke="#9AA0A6" stroke-width="1.1">
+                <ellipse cx="13" cy="8.6" rx="1.5" ry="2.7"/><rect x="12.45" y="11.4" width="1.1" height="5" rx="0.55"/>
+                <ellipse cx="13" cy="19.2" rx="1.5" ry="2.7"/><rect x="12.45" y="22" width="1.1" height="5" rx="0.55"/>
+                <ellipse cx="13" cy="29.8" rx="1.5" ry="2.7"/><rect x="12.45" y="32.6" width="1.1" height="5" rx="0.55"/>
+                <ellipse cx="13" cy="40.4" rx="1.5" ry="2.7"/>
+              </g>
+              <path d="M13 43 V50.5" stroke="#9AA0A6" stroke-width="1.2"/>
+              <rect x="10.4" y="49.5" width="5.2" height="50" rx="2.6" fill="url(#hm-handle-a)"/>
+              <circle cx="13" cy="52.6" r="1.25" fill="#0E0F11" opacity="0.55"/>
+              <rect x="9.6" y="96.4" width="6.8" height="4.4" rx="1" fill="#5C6168"/>
+              <path d="M0.5 105 L4.6 100.4 H23.6 Q25.4 100.4 25.4 102.2 V107.8 Q25.4 109.6 23.6 109.6 H4.6 Z" fill="url(#hm-steel-a)"/>
+            </svg>
+          </div>
+        </div>
+
+        <div class="scene__caption">
+          <p class="scene__line">An emergency agent for one family. It can open Dad's medical binder only while there is an emergency.</p>
+          <p class="scene__cue" data-cue>Scroll to break the glass</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- The thesis, once the glass is broken. -->
+    <section class="thesis" aria-labelledby="thesis-title">
+      <div class="wrap grid">
+        <h2 class="display display--hero thesis__title" id="thesis-title" data-lines>
+          <span class="line"><span>No emergency,</span></span>
+          <span class="line"><span>no computer.</span></span>
+        </h2>
+        <div class="thesis__body" data-reveal>
+          <p class="lede">Box opens the family's binder for one kind of computer only: a Fly.io Sprite whose name starts with <code>bgx-glass-</code>. There isn't one until someone breaks the glass. When the family taps Resolve, it's deleted.</p>
+          <p class="kicker thesis__pattern">The pattern: break-glass Sprites. A computer's existence is the permission.</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- The night, by the door's clock. -->
+    <section class="night" aria-labelledby="night-title">
+      <header class="night__head wrap grid">
+        <p class="kicker">Incident 2252</p>
+        <h2 class="display night__title" id="night-title" data-lines>
+          <span class="line"><span>One night,</span></span>
+          <span class="line"><span>by the door's clock</span></span>
+        </h2>
+        <p class="night__note" data-reveal>Every time below comes from the door's ledger for the filmed run (incident 2252, with the real Box), counted from the PIN. That run happened in the afternoon; we set its clock to 2 a.m.</p>
+      </header>
+
+      <ol class="beats wrap">
+        <li class="beat" aria-labelledby="b1">
+          <div class="beat__time"><time datetime="PT0S"><span class="dim">02:00:</span>00.00</time><span class="beat__delta">The PIN</span></div>
+          <div class="beat__body">
+            <h3 class="display beat__title" id="b1" data-lines><span class="line"><span>Someone breaks</span></span><span class="line"><span>the glass</span></span></h3>
+            <p data-reveal>Call 911 first. Then scan the card on the fridge and type the family PIN. The card opens the family's door, a small computer that checks the PIN. A wrong PIN opens nothing.</p>
+          </div>
+          <div class="beat__art" data-reveal>
+            <div class="paper fridge">
+              <span class="fridge__magnet" aria-hidden="true"></span>
+              <div class="fridge__head"><img src="/img/brand/glyph.svg" alt="" width="26" height="26"><span class="fridge__name">Break Glass</span></div>
+              <p class="fridge__family">Demo Family · Chicago</p>
+              <ol class="fridge__steps">
+                <li><strong>Call 911 first.</strong></li>
+                <li>Scan this card.</li>
+                <li>Type the family PIN.</li>
+              </ol>
+              <div class="fridge__qr">
+                <img src="/img/drill-qr.svg" alt="QR code that opens the live drill" width="104" height="104" loading="lazy">
+                <p>This code opens the live drill. Scan it with your phone.</p>
+              </div>
+            </div>
+          </div>
+        </li>
+
+        <li class="beat" aria-labelledby="b2">
+          <div class="beat__time"><time datetime="PT0.17S"><span class="dim">02:00:</span>00.17</time><span class="beat__delta">+0.17 s</span></div>
+          <div class="beat__body">
+            <h3 class="display beat__title" id="b2" data-lines><span class="line"><span>Everyone on call</span></span><span class="line"><span>is paged first</span></span></h3>
+            <p data-reveal>Ben, Ada and Mom are paged before any computer exists. The order comes from the family's plan, and each page says who is #1.</p>
+            <p class="fact" data-reveal>PIN to first page: 0.16 s <span class="dim">(median of 8)</span></p>
+            <p class="note" data-reveal>In the public demo the phones are drawn on the page. The door can also ring real phones through Pushover.</p>
+          </div>
+          <div class="beat__art">
+            <div class="pagers" data-ring>
+              <div class="pager">
+                <p class="pager__top"><img src="/img/brand/glyph.svg" alt="" width="16" height="16"><span class="pager__app">Break Glass</span><span class="pager__time">02:00:00.17</span></p>
+                <p class="pager__text">DRILL · Dad → Northwestern Memorial ER. You're #1 on call (02:00).</p>
+                <span class="pager__to">To Ben</span>
+              </div>
+              <div class="pager">
+                <p class="pager__top"><img src="/img/brand/glyph.svg" alt="" width="16" height="16"><span class="pager__app">Break Glass</span><span class="pager__time">02:00:00.23</span></p>
+                <p class="pager__text">DRILL · Dad → Northwestern Memorial ER. You're #2 on call (02:00).</p>
+                <span class="pager__to">To Ada</span>
+              </div>
+              <div class="pager">
+                <p class="pager__top"><img src="/img/brand/glyph.svg" alt="" width="16" height="16"><span class="pager__app">Break Glass</span><span class="pager__time">02:00:00.29</span></p>
+                <p class="pager__text">DRILL · Dad → Northwestern Memorial ER. You're #3 on call (02:00).</p>
+                <span class="pager__to">To Mom</span>
+              </div>
+            </div>
+          </div>
+        </li>
+
+        <li class="beat" aria-labelledby="b3">
+          <div class="beat__time"><time datetime="PT1.12S"><span class="dim">02:00:</span>01.12</time><span class="beat__delta">+1.12 s</span></div>
+          <div class="beat__body">
+            <h3 class="display beat__title" id="b3" data-lines><span class="line"><span>One computer</span></span><span class="line"><span>is born</span></span></h3>
+            <p data-reveal>The door creates a new Fly.io Sprite for this incident: <code>bgx-glass-d-2252</code>. Before any of the binder reaches it, the door locks its network to <code>api.sprites.dev</code> and reads the rule back. The glass has no internet.</p>
+            <p class="note" data-reveal>A moment earlier, Box had refused the desk and the door: 403, “sprite name must start with ‘bgx-glass-’”.</p>
+          </div>
+          <div class="beat__art" data-reveal>
+            <div class="ledger-wrap ledger--panel">
+              <table class="ledger">
+                <caption>The door's ledger</caption>
+                <tbody>
+                  <tr><td class="t">00.51</td><td class="w">door → Box</td><td class="no">403</td></tr>
+                  <tr><td class="t">01.06</td><td class="w">desk → Box</td><td class="no">403</td></tr>
+                  <tr><td class="t">01.12</td><td class="w">create</td><td class="g">bgx-glass-d-2252 <span class="d">585 ms</span></td></tr>
+                  <tr><td class="t">01.29</td><td class="w">egress</td><td class="g">api.sprites.dev only <span class="d">135 ms</span></td></tr>
+                  <tr><td class="t">01.49</td><td class="w">read back</td><td class="yes">matches <span class="d">190 ms</span></td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </li>
+
+        <li class="beat beat--sheet" aria-labelledby="b4">
+          <div class="beat__time"><time datetime="PT10.83S"><span class="dim">02:00:</span>10.83</time><span class="beat__delta">+10.83 s</span></div>
+          <div class="beat__body">
+            <h3 class="display beat__title" id="b4" data-lines><span class="line"><span>The ER sheet is</span></span><span class="line"><span>written by code</span></span></h3>
+            <p data-reveal>The glass copies Dad's binder from Box into memory and puts together an ER sheet from records the family checked. It's plain code. No model writes this page.</p>
+            <p class="fact" data-reveal>PIN to ER sheet: 3.4 s <span class="dim">(median of 6 births)</span>. 10.8 s in the filmed run, with the real Box.</p>
+            <p class="note" data-reveal><span class="mono">02:00:11.46</span> Box answers the glass: 200.</p>
+          </div>
+          <div class="beat__art" data-reveal>
+            <article class="paper ersheet" aria-label="Example ER sheet for the made-up Demo Family">
+              <header class="ersheet__head">
+                <h4 class="ersheet__title">ER sheet<span>Robert Demo (“Dad”)</span></h4>
+                <span class="ersheet__stamp">Made-up family</span>
+              </header>
+              <p class="ersheet__notice"><strong>Call 911 first.</strong> Assembled by code from records the family verified. No AI wrote this page.</p>
+              <dl>
+                <div class="ersheet__row"><dt>Allergies</dt><dd>Penicillin: hives, moderate</dd></div>
+                <div class="ersheet__row"><dt>Medications</dt><dd>Warfarin 5 mg, nightly, for atrial fibrillation · <span class="ersheet__flag">anticoagulant</span></dd><dd>Metformin 500 mg, with dinner</dd></div>
+                <div class="ersheet__row"><dt>Conditions</dt><dd>Atrial fibrillation, since 2019 · type 2 diabetes, since 2015</dd></div>
+                <div class="ersheet__row"><dt>Devices</dt><dd>Pacemaker, since 2023</dd></div>
+                <div class="ersheet__row"><dt>Directive</dt><dd>Full code. The paper copy is in the kitchen drawer.</dd></div>
+                <div class="ersheet__row"><dt>On call</dt><dd>1. Ben · 2. Ada · 3. Mom</dd></div>
+              </dl>
+              <p class="ersheet__foot">bgx-glass-d-2252 · deterministic renderer · no model</p>
+            </article>
+          </div>
+        </li>
+
+        <li class="beat" aria-labelledby="b5">
+          <div class="beat__time"><time datetime="PT13.41S"><span class="dim">02:00:</span>13.41</time><span class="beat__delta">+13.41 s</span></div>
+          <div class="beat__body">
+            <h3 class="display beat__title" id="b5" data-lines><span class="line"><span>The desk plans</span></span><span class="line"><span>the night</span></span></h3>
+            <p data-reveal>A third computer, the desk, never sees the binder. It gets typed records: what's needed tonight, and who is on call. TypeSafe's Jev helps it decide when it may act alone and when it must ask.</p>
+            <p data-reveal>The family's plan allows two steps alone. Everything else, it asks first.</p>
+            <p class="fact" data-reveal>Pinecone remembers the city: 1.4 s from city memory <span class="dim">(median of 18 lookups)</span>. Apify looks up what memory doesn't have.</p>
+          </div>
+          <div class="beat__art" data-reveal>
+            <div class="dial">
+              <div class="dial__col dial__col--alone">
+                <h4>Alone: the family allows it</h4>
+                <ul><li>Tell the rest of the family tonight</li><li>Find a 24-hour pharmacy near the hospital</li></ul>
+              </div>
+              <div class="dial__col dial__col--ask">
+                <h4>Asks first</h4>
+                <ul><li>Ask someone to bring an overnight bag</li><li>Ask someone to look after the pets</li></ul>
+              </div>
+              <div class="pager">
+                <p class="pager__top"><img src="/img/brand/glyph.svg" alt="" width="16" height="16"><span class="pager__app">Break Glass</span><span class="pager__time">An ask</span></p>
+                <p class="pager__text">DRILL · May I ask someone to bring an overnight bag? Yes · No</p>
+              </div>
+            </div>
+          </div>
+        </li>
+
+        <li class="beat beat--swap" aria-labelledby="b6">
+          <div class="beat__time"><time datetime="PT32.5S"><span class="dim">02:00:</span>32.50</time><span class="beat__delta">+32.5 s</span></div>
+          <div class="beat__body">
+            <h3 class="display beat__title" id="b6" data-lines><span class="line"><span>Ada moves</span></span><span class="line"><span>herself to #1</span></span></h3>
+            <p data-reveal>Ada is five minutes away. She opens plan.md in Box and puts herself first. About 6.5 s after her save, the door pages her as #1. No model is in that loop.</p>
+            <div class="pager" data-reveal>
+              <p class="pager__top"><img src="/img/brand/glyph.svg" alt="" width="16" height="16"><span class="pager__app">Break Glass</span><span class="pager__time">02:00:32.50</span></p>
+              <p class="pager__text">DRILL · plan.md changed: you're now #1 on call for Dad (Northwestern Memorial ER).</p>
+              <span class="pager__to">To Ada</span>
+            </div>
+          </div>
+          <div class="beat__art" data-reveal>
+            <div class="paper diff" role="figure" aria-label="Ada's edit to plan.md">
+              <p class="diff__head"><span>plan.md</span><span>saved by Ada, in Box</span></p>
+              <span class="diff__line diff__line--add">+ Tonight I'm first, I'm five minutes away. (Ada)</span>
+              <span class="diff__line diff__line--ctx">  ## On call</span>
+              <span class="diff__line diff__line--del">- 1. Ben — child_b</span>
+              <span class="diff__line diff__line--del">- 2. Ada — child_a</span>
+              <span class="diff__line diff__line--add">+ 1. Ada — child_a</span>
+              <span class="diff__line diff__line--add">+ 2. Ben — child_b</span>
+              <span class="diff__line diff__line--ctx">  3. Mom — spouse</span>
+            </div>
+          </div>
+        </li>
+
+        <li class="beat" aria-labelledby="b7">
+          <div class="beat__time"><time datetime="PT2M55.13S"><span class="dim">02:</span>02:55.13</time><span class="beat__delta">+2 min 55 s</span></div>
+          <div class="beat__body">
+            <h3 class="display beat__title" id="b7" data-lines><span class="line"><span>A local model</span></span><span class="line"><span>answers, offline</span></span></h3>
+            <p data-reveal>Anyone on call can ask the binder a question in plain words. A local Ollama model on the glass answers from the binder and saves the answer to Box. Its files came over the Sprites API, not the internet, and it was ready at 02:01:54.</p>
+            <p class="fact" data-reveal>0 bytes from the glass to model providers. The answer took 59.5 s in the filmed run.</p>
+          </div>
+          <div class="beat__art" data-reveal>
+            <div class="qa">
+              <div class="qa__field">
+                <span class="label">Example question</span>
+                <p class="qa__q">Does Dad take a blood thinner?</p>
+              </div>
+              <div class="qa__file">
+                <svg viewBox="0 0 18 22" aria-hidden="true" focusable="false"><path d="M1.5 1.5h10l5 5v14h-15z" fill="none" stroke="#A9C7CB" stroke-width="1.2"/><path d="M11.5 1.5v5h5" fill="none" stroke="#A9C7CB" stroke-width="1.2"/></svg>
+                <span>Saved to Box<br><span class="g">Incidents/2252/answers/q01.md</span><br><span class="dim">local model · no internet</span></span>
+              </div>
+            </div>
+          </div>
+        </li>
+      </ol>
+    </section>
+
+    <!-- The finale: Resolve. The shards fly back and the pane seals. -->
+    <section class="scene scene--close" data-scene="close" aria-labelledby="deleted-title">
+      <div class="scene__stage">
+        <div class="finale__text">
+          <p class="kicker"><span class="mono">02:02:55.15</span> Resolve</p>
+          <h2 class="display finale__title" id="deleted-title" data-lines>
+            <span class="line"><span>Then it's</span></span>
+            <span class="line"><span>deleted.</span></span>
+          </h2>
+          <p data-reveal>Someone on call taps Resolve. The glass writes its postmortem to Box. The door deletes the glass, then checks that it's gone: 404. Box refuses the desk and the door again. Until the next emergency, no computer can open the binder.</p>
+          <div class="ledger-wrap" data-reveal>
+            <table class="ledger">
+              <caption>The door's ledger</caption>
+              <tbody>
+                <tr><td class="t">02:03:03.86</td><td class="w">GET bgx-glass-d-2252</td><td class="yes">404</td></tr>
+                <tr><td class="t">02:03:04.08</td><td class="w">door → Box</td><td class="no">403</td></tr>
+                <tr><td class="t">02:03:04.26</td><td class="w">desk → Box</td><td class="no">403</td></tr>
+              </tbody>
+            </table>
+          </div>
+          <p class="fact" data-reveal>It lived 182 s. 0 of 30 Box writes fell outside that window.</p>
+        </div>
+
+        <div class="box" data-box>
+          <div class="box__frame">
+            <span class="box__screw box__screw--tl"></span><span class="box__screw box__screw--tr"></span>
+            <span class="box__screw box__screw--bl"></span><span class="box__screw box__screw--br"></span>
+            <p class="box__top" aria-hidden="true">In case of emergency</p>
+            <div class="box__window" data-window>
+              <div class="box__recess">
+                <p class="box__empty" data-empty>No computer can open the binder.</p>
+                <article class="glasscard" data-card aria-hidden="true">
+                  <p class="glasscard__kicker"><span class="glasscard__dot"></span>Glass · incident 2252</p>
+                  <p class="glasscard__name">bgx-glass-d-2252</p>
+                  <dl class="glasscard__facts glasscard__live">
+                    <div><dt>born</dt><dd>02:00:01.12</dd></div>
+                    <div><dt>egress</dt><dd>api.sprites.dev only</dd></div>
+                    <div><dt>binder</dt><dd>can read it</dd></div>
+                  </dl>
+                  <dl class="glasscard__facts glasscard__gone">
+                    <div><dt>deleted</dt><dd>02:03:03.86</dd></div>
+                    <div><dt>GET</dt><dd>404</dd></div>
+                    <div><dt>binder</dt><dd>no one can read it</dd></div>
+                  </dl>
+                </article>
+              </div>
+              <div class="pane" data-pane aria-hidden="true">
+                <div class="pane__whole" data-whole></div>
+                <div class="pane__sheen" data-sheen></div>
+              </div>
+            </div>
+            <p class="box__bottom" aria-hidden="true">Break glass</p>
+          </div>
+          <div class="hammer" data-hammer aria-hidden="true">
+            <svg viewBox="0 0 26 120" focusable="false">
+              <defs>
+                <linearGradient id="hm-steel-b" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ECEFF1"/><stop offset="0.45" stop-color="#A3A9AF"/><stop offset="1" stop-color="#5C6168"/></linearGradient>
+                <linearGradient id="hm-handle-b" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#E5392F"/><stop offset="0.55" stop-color="#D7261E"/><stop offset="1" stop-color="#9E1812"/></linearGradient>
+              </defs>
+              <circle cx="13" cy="3" r="2.4" fill="none" stroke="#9AA0A6" stroke-width="1.3"/>
+              <g fill="none" stroke="#9AA0A6" stroke-width="1.1">
+                <ellipse cx="13" cy="8.6" rx="1.5" ry="2.7"/><rect x="12.45" y="11.4" width="1.1" height="5" rx="0.55"/>
+                <ellipse cx="13" cy="19.2" rx="1.5" ry="2.7"/><rect x="12.45" y="22" width="1.1" height="5" rx="0.55"/>
+                <ellipse cx="13" cy="29.8" rx="1.5" ry="2.7"/><rect x="12.45" y="32.6" width="1.1" height="5" rx="0.55"/>
+                <ellipse cx="13" cy="40.4" rx="1.5" ry="2.7"/>
+              </g>
+              <path d="M13 43 V50.5" stroke="#9AA0A6" stroke-width="1.2"/>
+              <rect x="10.4" y="49.5" width="5.2" height="50" rx="2.6" fill="url(#hm-handle-b)"/>
+              <circle cx="13" cy="52.6" r="1.25" fill="#0E0F11" opacity="0.55"/>
+              <rect x="9.6" y="96.4" width="6.8" height="4.4" rx="1" fill="#5C6168"/>
+              <path d="M0.5 105 L4.6 100.4 H23.6 Q25.4 100.4 25.4 102.2 V107.8 Q25.4 109.6 23.6 109.6 H4.6 Z" fill="url(#hm-steel-b)"/>
+            </svg>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Try it. -->
+    <section class="cta" aria-labelledby="cta-title">
+      <div class="wrap grid">
+        <h2 class="display cta__title" id="cta-title" data-lines>
+          <span class="line"><span>Break it</span></span>
+          <span class="line"><span>yourself</span></span>
+        </h2>
+        <div class="cta__body" data-reveal>
+          <p class="lede">Run the whole night on the Demo Family, a made-up family in Chicago. The phones ring on the page, and the demo PIN is shown there. One demo runs at a time, for up to 10 minutes.</p>
+          <div class="cta__actions">
+            <a class="btn btn--alarm btn--big" href="/drill" data-drill>Try the live drill</a>
+            <a class="btn btn--quiet btn--big" href="/how.html">How it works</a>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="wrap grid site-footer__grid">
+      <div class="site-footer__mark"><img src="/img/brand/logo.svg" alt="Break Glass" width="190" height="27" loading="lazy"></div>
+      <p class="site-footer__made">The family is made up. Dad, Mom, Ben, Ada and Aunt Rosa are fictional, and so is everything in their binder. In a real emergency, call 911 first.</p>
+      <ul class="site-footer__links">
+        <li><a href="https://github.com/OoJae/break-glass">Code on GitHub</a></li>
+        <li><a href="/how.html">How it works</a></li>
+        <li><a href="/proof.html">Proof</a></li>
+        <li><a href="/brand.html">Brand</a></li>
+      </ul>
+      <p class="site-footer__legal label"><span>Fly.io Hacksgiving 2026</span><span>Built on Fly.io Sprites</span></p>
+    </div>
+  </footer>
+
+  <div class="crackflash" data-crackflash aria-hidden="true">
+    <svg class="crackflash__lines" viewBox="-140 -140 280 280" focusable="false">
+      <path pathLength="1" d="M0 0 L34 -14 L52 -12 L96 -38 L132 -44"/>
+      <path pathLength="1" d="M0 0 L22 26 L26 48 L58 92 L64 128"/>
+      <path pathLength="1" d="M0 0 L-30 16 L-58 14 L-104 40"/>
+      <path pathLength="1" d="M0 0 L-12 -30 L-30 -46 L-44 -96 L-70 -126"/>
+      <path pathLength="1" d="M0 0 L10 -36 L8 -60 L22 -104"/>
+      <path pathLength="1" d="M0 0 L-24 -6 L-40 -24 L-92 -36"/>
+      <path pathLength="1" d="M34 -14 L22 26 L-30 16 L-12 -30 L10 -36 Z"/>
+    </svg>
+  </div>
+</body>
+</html>
