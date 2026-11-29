@@ -1,0 +1,46 @@
+{
+  "v": 1,
+  "family_id": "demo",
+  "namespace": "demo",
+  "tz": "America/Chicago",
+  "owner": "child_b",
+  "roles": [
+    {
+      "role": "child_b",
+      "can": [
+        "pets"
+      ],
+      "on_call": true
+    },
+    {
+      "role": "child_a",
+      "can": [
+        "overnight_bag"
+      ],
+      "on_call": true
+    },
+    {
+      "role": "spouse",
+      "can": [],
+      "on_call": true
+    },
+    {
+      "role": "aunt",
+      "can": [],
+      "on_call": false
+    }
+  ],
+  "places": [
+    {
+      "id": "hosp_02",
+      "kind": "hosp",
+      "name": "Northwestern Memorial ER",
+      "lat": 41.8955,
+      "lon": -87.6208
+    }
+  ],
+  "allow_auto": [
+    "notify_relative",
+    "pharmacy_lookup"
+  ]
+}

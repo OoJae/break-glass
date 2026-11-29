@@ -1,0 +1,86 @@
+{
+  "v": 1,
+  "state_hash": "88876b94be4196401384ad94e4b8a0c76d011153f283c1b4c3219cb040a50299",
+  "spec_hash": "3081b5b07f90b6c1863826937b23d144934ede6867ac20079dec2dd71c50ccfa",
+  "model": "fixtures",
+  "synthetic": true,
+  "recorded_at": "2026-11-29T08:07:16.000Z",
+  "usage": {
+    "inputTokens": 0,
+    "outputTokens": 0
+  },
+  "answers": {
+    "notify_relative_tonight": {
+      "type": "noul",
+      "p": 0.93
+    },
+    "overnight_stay_likely": {
+      "type": "noul",
+      "p": 0.22
+    },
+    "pet_care_needed": {
+      "type": "noul",
+      "p": 0.55
+    },
+    "hotel_needed": {
+      "type": "noul",
+      "p": 0.81
+    },
+    "playbook_a": {
+      "type": "choice",
+      "choice": "er_visit",
+      "p": 0.72,
+      "probabilities": {
+        "er_visit": 0.72,
+        "admitted": 0.18,
+        "fall_at_home": 0.06,
+        "power_outage": 0.04
+      },
+      "orders": 1,
+      "orderSpread": 0
+    },
+    "playbook_b": {
+      "type": "choice",
+      "choice": "er_visit",
+      "p": 0.64,
+      "probabilities": {
+        "er_visit": 0.64,
+        "admitted": 0.26,
+        "fall_at_home": 0.06,
+        "power_outage": 0.04
+      },
+      "orders": 1,
+      "orderSpread": 0
+    },
+    "playbook_c": {
+      "type": "choice",
+      "choice": "er_visit",
+      "p": 0.7,
+      "probabilities": {
+        "er_visit": 0.7,
+        "admitted": 0.2,
+        "fall_at_home": 0.06,
+        "power_outage": 0.04
+      },
+      "orders": 1,
+      "orderSpread": 0
+    },
+    "none_fits": {
+      "type": "noul",
+      "p": 0.07
+    },
+    "urgency": {
+      "type": "score",
+      "score": 2.6300000000000003,
+      "probabilities": [
+        0.02,
+        0.08,
+        0.3,
+        0.45,
+        0.15
+      ],
+      "mode": 3,
+      "confidence": 0.44166666666666665
+    }
+  }
+}
