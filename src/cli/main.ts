@@ -5,12 +5,14 @@
 import { parseArgs, UsageError } from "./args.ts";
 import { bundleCommand } from "./bundle.ts";
 import { processIo, type CliIo, type Command } from "./io.ts";
+import { reportCommand } from "./report.ts";
 
 /** Flags that take no value. Every other --flag takes one. */
 const BOOLEAN_FLAGS: ReadonlySet<string> = new Set(["dev", "prod", "force", "json", "push", "help"]);
 
 export const COMMANDS: Readonly<Record<string, Command>> = {
   bundle: bundleCommand,
+  report: reportCommand,
 };
 
 function help(io: CliIo): void {

@@ -1,0 +1,1358 @@
+{
+ "synthetic": true,
+ "note": "SYNTHETIC: hand-made rows for the W5 report tests. No Sprite was born for them; the values were chosen so the nearest-rank percentiles can be checked by hand.",
+ "rows": [
+  {
+   "kind": "incident",
+   "actor": "door",
+   "summary": "SYNTHETIC demo 950001 opened",
+   "data": {
+    "public": {
+     "incident_id": "950001",
+     "mode": "demo",
+     "event": "opened",
+     "situation": "er_visit",
+     "t_ms": 0
+    }
+   }
+  },
+  {
+   "kind": "page",
+   "actor": "door",
+   "summary": "SYNTHETIC page",
+   "data": {
+    "public": {
+     "incident_id": "950001",
+     "page_id": "p-950001-001",
+     "role": "child_b",
+     "template_id": "incident_open",
+     "backend": "webphones",
+     "priority": 0,
+     "ms": 4,
+     "t_ms": 420,
+     "ok": true
+    }
+   }
+  },
+  {
+   "kind": "page",
+   "actor": "door",
+   "summary": "SYNTHETIC page",
+   "data": {
+    "public": {
+     "incident_id": "950001",
+     "page_id": "p-950001-002",
+     "role": "child_a",
+     "template_id": "incident_open",
+     "backend": "webphones",
+     "priority": 0,
+     "ms": 4,
+     "t_ms": 450,
+     "ok": true
+    }
+   }
+  },
+  {
+   "kind": "birth",
+   "actor": "door",
+   "summary": "SYNTHETIC birth create",
+   "data": {
+    "public": {
+     "incident_id": "950001",
+     "sprite": "bgx-glass-d-950001",
+     "step": "create",
+     "attempt": 1,
+     "ms": 300,
+     "t_ms": 500,
+     "ok": true,
+     "error": null
+    }
+   }
+  },
+  {
+   "kind": "birth",
+   "actor": "door",
+   "summary": "SYNTHETIC birth egress_set",
+   "data": {
+    "public": {
+     "incident_id": "950001",
+     "sprite": "bgx-glass-d-950001",
+     "step": "egress_set",
+     "attempt": 1,
+     "ms": 140,
+     "t_ms": 700,
+     "ok": true,
+     "error": null
+    }
+   }
+  },
+  {
+   "kind": "birth",
+   "actor": "door",
+   "summary": "SYNTHETIC birth egress_readback",
+   "data": {
+    "public": {
+     "incident_id": "950001",
+     "sprite": "bgx-glass-d-950001",
+     "step": "egress_readback",
+     "attempt": 1,
+     "ms": 130,
+     "t_ms": 830,
+     "ok": true,
+     "error": null
+    }
+   }
+  },
+  {
+   "kind": "birth",
+   "actor": "door",
+   "summary": "SYNTHETIC birth privileges",
+   "data": {
+    "public": {
+     "incident_id": "950001",
+     "sprite": "bgx-glass-d-950001",
+     "step": "privileges",
+     "attempt": 1,
+     "ms": 140,
+     "t_ms": 840,
+     "ok": true,
+     "error": null
+    }
+   }
+  },
+  {
+   "kind": "birth",
+   "actor": "door",
+   "summary": "SYNTHETIC birth push",
+   "data": {
+    "public": {
+     "incident_id": "950001",
+     "sprite": "bgx-glass-d-950001",
+     "step": "push",
+     "attempt": 1,
+     "ms": 800,
+     "t_ms": 1700,
+     "ok": true,
+     "error": null
+    }
+   }
+  },
+  {
+   "kind": "birth",
+   "actor": "door",
+   "summary": "SYNTHETIC birth service",
+   "data": {
+    "public": {
+     "incident_id": "950001",
+     "sprite": "bgx-glass-d-950001",
+     "step": "service",
+     "attempt": 1,
+     "ms": 140,
+     "t_ms": 1850,
+     "ok": true,
+     "error": null
+    }
+   }
+  },
+  {
+   "kind": "birth",
+   "actor": "door",
+   "summary": "SYNTHETIC birth first_status",
+   "data": {
+    "public": {
+     "incident_id": "950001",
+     "sprite": "bgx-glass-d-950001",
+     "step": "first_status",
+     "attempt": 1,
+     "ms": 0,
+     "t_ms": 3100,
+     "ok": true,
+     "error": null
+    }
+   }
+  },
+  {
+   "kind": "birth",
+   "actor": "door",
+   "summary": "SYNTHETIC birth er_sheet",
+   "data": {
+    "public": {
+     "incident_id": "950001",
+     "sprite": "bgx-glass-d-950001",
+     "step": "er_sheet",
+     "attempt": 1,
+     "ms": 0,
+     "t_ms": 5200,
+     "ok": true,
+     "error": null
+    }
+   }
+  },
+  {
+   "kind": "birth",
+   "actor": "door",
+   "summary": "SYNTHETIC birth delete",
+   "data": {
+    "public": {
+     "incident_id": "950001",
+     "sprite": "bgx-glass-d-950001",
+     "step": "delete",
+     "attempt": 1,
+     "ms": 310,
+     "t_ms": 60000,
+     "ok": true,
+     "error": null
+    }
+   }
+  },
+  {
+   "kind": "birth",
+   "actor": "door",
+   "summary": "SYNTHETIC birth confirm_404",
+   "data": {
+    "public": {
+     "incident_id": "950001",
+     "sprite": "bgx-glass-d-950001",
+     "step": "confirm_404",
+     "attempt": 1,
+     "ms": 190,
+     "t_ms": 60190,
+     "ok": true,
+     "error": null
+    }
+   }
+  },
+  {
+   "kind": "incident",
+   "actor": "door",
+   "summary": "SYNTHETIC demo 950001 closed",
+   "data": {
+    "public": {
+     "incident_id": "950001",
+     "mode": "demo",
+     "event": "resolved",
+     "situation": "er_visit",
+     "t_ms": 61000
+    }
+   }
+  },
+  {
+   "kind": "incident",
+   "actor": "door",
+   "summary": "SYNTHETIC demo 950002 opened",
+   "data": {
+    "public": {
+     "incident_id": "950002",
+     "mode": "demo",
+     "event": "opened",
+     "situation": "er_visit",
+     "t_ms": 0
+    }
+   }
+  },
+  {
+   "kind": "page",
+   "actor": "door",
+   "summary": "SYNTHETIC page",
+   "data": {
+    "public": {
+     "incident_id": "950002",
+     "page_id": "p-950002-001",
+     "role": "child_b",
+     "template_id": "incident_open",
+     "backend": "webphones",
+     "priority": 0,
+     "ms": 4,
+     "t_ms": 380,
+     "ok": true
+    }
+   }
+  },
+  {
+   "kind": "birth",
+   "actor": "door",
+   "summary": "SYNTHETIC birth create",
+   "data": {
+    "public": {
+     "incident_id": "950002",
+     "sprite": "bgx-glass-d-950002",
+     "step": "create",
+     "attempt": 1,
+     "ms": 310,
+     "t_ms": 510,
+     "ok": true,
+     "error": null
+    }
+   }
+  },
+  {
+   "kind": "birth",
+   "actor": "door",
+   "summary": "SYNTHETIC birth egress_set",
+   "data": {
+    "public": {
+     "incident_id": "950002",
+     "sprite": "bgx-glass-d-950002",
+     "step": "egress_set",
+     "attempt": 1,
+     "ms": 140,
+     "t_ms": 700,
+     "ok": true,
+     "error": null
+    }
+   }
+  },
+  {
+   "kind": "birth",
+   "actor": "door",
+   "summary": "SYNTHETIC birth egress_readback",
+   "data": {
+    "public": {
+     "incident_id": "950002",
+     "sprite": "bgx-glass-d-950002",
+     "step": "egress_readback",
+     "attempt": 1,
+     "ms": 130,
+     "t_ms": 830,
+     "ok": true,
+     "error": null
+    }
+   }
+  },
+  {
+   "kind": "birth",
+   "actor": "door",
+   "summary": "SYNTHETIC birth privileges",
+   "data": {
+    "public": {
+     "incident_id": "950002",
+     "sprite": "bgx-glass-d-950002",
+     "step": "privileges",
+     "attempt": 1,
+     "ms": 140,
+     "t_ms": 840,
+     "ok": true,
+     "error": null
+    }
+   }
+  },
+  {
+   "kind": "birth",
+   "actor": "door",
+   "summary": "SYNTHETIC birth push",
+   "data": {
+    "public": {
+     "incident_id": "950002",
+     "sprite": "bgx-glass-d-950002",
+     "step": "push",
+     "attempt": 1,
+     "ms": 800,
+     "t_ms": 1700,
+     "ok": true,
+     "error": null
+    }
+   }
+  },
+  {
+   "kind": "birth",
+   "actor": "door",
+   "summary": "SYNTHETIC birth service",
+   "data": {
+    "public": {
+     "incident_id": "950002",
+     "sprite": "bgx-glass-d-950002",
+     "step": "service",
+     "attempt": 1,
+     "ms": 140,
+     "t_ms": 1850,
+     "ok": true,
+     "error": null
+    }
+   }
+  },
+  {
+   "kind": "birth",
+   "actor": "door",
+   "summary": "SYNTHETIC birth first_status",
+   "data": {
+    "public": {
+     "incident_id": "950002",
+     "sprite": "bgx-glass-d-950002",
+     "step": "first_status",
+     "attempt": 1,
+     "ms": 0,
+     "t_ms": 3400,
+     "ok": true,
+     "error": null
+    }
+   }
+  },
+  {
+   "kind": "birth",
+   "actor": "door",
+   "summary": "SYNTHETIC birth er_sheet",
+   "data": {
+    "public": {
+     "incident_id": "950002",
+     "sprite": "bgx-glass-d-950002",
+     "step": "er_sheet",
+     "attempt": 1,
+     "ms": 0,
+     "t_ms": 6100,
+     "ok": true,
+     "error": null
+    }
+   }
+  },
+  {
+   "kind": "birth",
+   "actor": "door",
+   "summary": "SYNTHETIC birth delete",
+   "data": {
+    "public": {
+     "incident_id": "950002",
+     "sprite": "bgx-glass-d-950002",
+     "step": "delete",
+     "attempt": 1,
+     "ms": 320,
+     "t_ms": 60000,
+     "ok": true,
+     "error": null
+    }
+   }
+  },
+  {
+   "kind": "birth",
+   "actor": "door",
+   "summary": "SYNTHETIC birth confirm_404",
+   "data": {
+    "public": {
+     "incident_id": "950002",
+     "sprite": "bgx-glass-d-950002",
+     "step": "confirm_404",
+     "attempt": 1,
+     "ms": 200,
+     "t_ms": 60200,
+     "ok": true,
+     "error": null
+    }
+   }
+  },
+  {
+   "kind": "incident",
+   "actor": "door",
+   "summary": "SYNTHETIC demo 950002 closed",
+   "data": {
+    "public": {
+     "incident_id": "950002",
+     "mode": "demo",
+     "event": "resolved",
+     "situation": "er_visit",
+     "t_ms": 61000
+    }
+   }
+  },
+  {
+   "kind": "incident",
+   "actor": "door",
+   "summary": "SYNTHETIC demo 950003 opened",
+   "data": {
+    "public": {
+     "incident_id": "950003",
+     "mode": "demo",
+     "event": "opened",
+     "situation": "er_visit",
+     "t_ms": 0
+    }
+   }
+  },
+  {
+   "kind": "page",
+   "actor": "door",
+   "summary": "SYNTHETIC page",
+   "data": {
+    "public": {
+     "incident_id": "950003",
+     "page_id": "p-950003-001",
+     "role": "child_b",
+     "template_id": "incident_open",
+     "backend": "webphones",
+     "priority": 0,
+     "ms": 4,
+     "t_ms": 610,
+     "ok": true
+    }
+   }
+  },
+  {
+   "kind": "birth",
+   "actor": "door",
+   "summary": "SYNTHETIC birth create",
+   "data": {
+    "public": {
+     "incident_id": "950003",
+     "sprite": "bgx-glass-d-950003",
+     "step": "create",
+     "attempt": 1,
+     "ms": 290,
+     "t_ms": 490,
+     "ok": true,
+     "error": null
+    }
+   }
+  },
+  {
+   "kind": "birth",
+   "actor": "door",
+   "summary": "SYNTHETIC birth egress_set",
+   "data": {
+    "public": {
+     "incident_id": "950003",
+     "sprite": "bgx-glass-d-950003",
+     "step": "egress_set",
+     "attempt": 1,
+     "ms": 140,
+     "t_ms": 700,
+     "ok": true,
+     "error": null
+    }
+   }
+  },
+  {
+   "kind": "birth",
+   "actor": "door",
+   "summary": "SYNTHETIC birth egress_readback",
+   "data": {
+    "public": {
+     "incident_id": "950003",
+     "sprite": "bgx-glass-d-950003",
+     "step": "egress_readback",
+     "attempt": 1,
+     "ms": 130,
+     "t_ms": 830,
+     "ok": true,
+     "error": null
+    }
+   }
+  },
+  {
+   "kind": "birth",
+   "actor": "door",
+   "summary": "SYNTHETIC birth privileges",
+   "data": {
+    "public": {
+     "incident_id": "950003",
+     "sprite": "bgx-glass-d-950003",
+     "step": "privileges",
+     "attempt": 1,
+     "ms": 140,
+     "t_ms": 840,
+     "ok": true,
+     "error": null
+    }
+   }
+  },
+  {
+   "kind": "birth",
+   "actor": "door",
+   "summary": "SYNTHETIC birth push",
+   "data": {
+    "public": {
+     "incident_id": "950003",
+     "sprite": "bgx-glass-d-950003",
+     "step": "push",
+     "attempt": 1,
+     "ms": 800,
+     "t_ms": 1700,
+     "ok": true,
+     "error": null
+    }
+   }
+  },
+  {
+   "kind": "birth",
+   "actor": "door",
+   "summary": "SYNTHETIC birth service",
+   "data": {
+    "public": {
+     "incident_id": "950003",
+     "sprite": "bgx-glass-d-950003",
+     "step": "service",
+     "attempt": 1,
+     "ms": 140,
+     "t_ms": 1850,
+     "ok": true,
+     "error": null
+    }
+   }
+  },
+  {
+   "kind": "birth",
+   "actor": "door",
+   "summary": "SYNTHETIC birth first_status",
+   "data": {
+    "public": {
+     "incident_id": "950003",
+     "sprite": "bgx-glass-d-950003",
+     "step": "first_status",
+     "attempt": 1,
+     "ms": 0,
+     "t_ms": 3300,
+     "ok": true,
+     "error": null
+    }
+   }
+  },
+  {
+   "kind": "birth",
+   "actor": "door",
+   "summary": "SYNTHETIC birth er_sheet",
+   "data": {
+    "public": {
+     "incident_id": "950003",
+     "sprite": "bgx-glass-d-950003",
+     "step": "er_sheet",
+     "attempt": 1,
+     "ms": 0,
+     "t_ms": 7300,
+     "ok": true,
+     "error": null
+    }
+   }
+  },
+  {
+   "kind": "birth",
+   "actor": "door",
+   "summary": "SYNTHETIC birth delete",
+   "data": {
+    "public": {
+     "incident_id": "950003",
+     "sprite": "bgx-glass-d-950003",
+     "step": "delete",
+     "attempt": 1,
+     "ms": 300,
+     "t_ms": 60000,
+     "ok": true,
+     "error": null
+    }
+   }
+  },
+  {
+   "kind": "birth",
+   "actor": "door",
+   "summary": "SYNTHETIC birth confirm_404",
+   "data": {
+    "public": {
+     "incident_id": "950003",
+     "sprite": "bgx-glass-d-950003",
+     "step": "confirm_404",
+     "attempt": 1,
+     "ms": 180,
+     "t_ms": 60180,
+     "ok": true,
+     "error": null
+    }
+   }
+  },
+  {
+   "kind": "incident",
+   "actor": "door",
+   "summary": "SYNTHETIC demo 950003 closed",
+   "data": {
+    "public": {
+     "incident_id": "950003",
+     "mode": "demo",
+     "event": "resolved",
+     "situation": "er_visit",
+     "t_ms": 61000
+    }
+   }
+  },
+  {
+   "kind": "incident",
+   "actor": "door",
+   "summary": "SYNTHETIC demo 950004 opened",
+   "data": {
+    "public": {
+     "incident_id": "950004",
+     "mode": "demo",
+     "event": "opened",
+     "situation": "er_visit",
+     "t_ms": 0
+    }
+   }
+  },
+  {
+   "kind": "page",
+   "actor": "door",
+   "summary": "SYNTHETIC page",
+   "data": {
+    "public": {
+     "incident_id": "950004",
+     "page_id": "p-950004-001",
+     "role": "child_b",
+     "template_id": "incident_open",
+     "backend": "webphones",
+     "priority": 0,
+     "ms": 4,
+     "t_ms": 400,
+     "ok": true
+    }
+   }
+  },
+  {
+   "kind": "birth",
+   "actor": "door",
+   "summary": "SYNTHETIC birth create",
+   "data": {
+    "public": {
+     "incident_id": "950004",
+     "sprite": "bgx-glass-d-950004",
+     "step": "create",
+     "attempt": 1,
+     "ms": 2340,
+     "t_ms": 2540,
+     "ok": true,
+     "error": null
+    }
+   }
+  },
+  {
+   "kind": "birth",
+   "actor": "door",
+   "summary": "SYNTHETIC birth egress_set",
+   "data": {
+    "public": {
+     "incident_id": "950004",
+     "sprite": "bgx-glass-d-950004",
+     "step": "egress_set",
+     "attempt": 1,
+     "ms": 140,
+     "t_ms": 700,
+     "ok": true,
+     "error": null
+    }
+   }
+  },
+  {
+   "kind": "birth",
+   "actor": "door",
+   "summary": "SYNTHETIC birth egress_readback",
+   "data": {
+    "public": {
+     "incident_id": "950004",
+     "sprite": "bgx-glass-d-950004",
+     "step": "egress_readback",
+     "attempt": 1,
+     "ms": 130,
+     "t_ms": 830,
+     "ok": true,
+     "error": null
+    }
+   }
+  },
+  {
+   "kind": "birth",
+   "actor": "door",
+   "summary": "SYNTHETIC birth privileges",
+   "data": {
+    "public": {
+     "incident_id": "950004",
+     "sprite": "bgx-glass-d-950004",
+     "step": "privileges",
+     "attempt": 1,
+     "ms": 140,
+     "t_ms": 840,
+     "ok": true,
+     "error": null
+    }
+   }
+  },
+  {
+   "kind": "birth",
+   "actor": "door",
+   "summary": "SYNTHETIC birth push",
+   "data": {
+    "public": {
+     "incident_id": "950004",
+     "sprite": "bgx-glass-d-950004",
+     "step": "push",
+     "attempt": 1,
+     "ms": 800,
+     "t_ms": 1700,
+     "ok": true,
+     "error": null
+    }
+   }
+  },
+  {
+   "kind": "birth",
+   "actor": "door",
+   "summary": "SYNTHETIC birth service",
+   "data": {
+    "public": {
+     "incident_id": "950004",
+     "sprite": "bgx-glass-d-950004",
+     "step": "service",
+     "attempt": 1,
+     "ms": 140,
+     "t_ms": 1850,
+     "ok": true,
+     "error": null
+    }
+   }
+  },
+  {
+   "kind": "birth",
+   "actor": "door",
+   "summary": "SYNTHETIC birth first_status",
+   "data": {
+    "public": {
+     "incident_id": "950004",
+     "sprite": "bgx-glass-d-950004",
+     "step": "first_status",
+     "attempt": 1,
+     "ms": 0,
+     "t_ms": 3900,
+     "ok": true,
+     "error": null
+    }
+   }
+  },
+  {
+   "kind": "birth",
+   "actor": "door",
+   "summary": "SYNTHETIC birth er_sheet",
+   "data": {
+    "public": {
+     "incident_id": "950004",
+     "sprite": "bgx-glass-d-950004",
+     "step": "er_sheet",
+     "attempt": 1,
+     "ms": 0,
+     "t_ms": 9800,
+     "ok": true,
+     "error": null
+    }
+   }
+  },
+  {
+   "kind": "birth",
+   "actor": "door",
+   "summary": "SYNTHETIC birth delete",
+   "data": {
+    "public": {
+     "incident_id": "950004",
+     "sprite": "bgx-glass-d-950004",
+     "step": "delete",
+     "attempt": 1,
+     "ms": 900,
+     "t_ms": 60000,
+     "ok": true,
+     "error": null
+    }
+   }
+  },
+  {
+   "kind": "birth",
+   "actor": "door",
+   "summary": "SYNTHETIC birth confirm_404",
+   "data": {
+    "public": {
+     "incident_id": "950004",
+     "sprite": "bgx-glass-d-950004",
+     "step": "confirm_404",
+     "attempt": 1,
+     "ms": 3100,
+     "t_ms": 63100,
+     "ok": true,
+     "error": null
+    }
+   }
+  },
+  {
+   "kind": "incident",
+   "actor": "door",
+   "summary": "SYNTHETIC demo 950004 closed",
+   "data": {
+    "public": {
+     "incident_id": "950004",
+     "mode": "demo",
+     "event": "resolved",
+     "situation": "er_visit",
+     "t_ms": 61000
+    }
+   }
+  },
+  {
+   "kind": "incident",
+   "actor": "door",
+   "summary": "SYNTHETIC demo 950005 opened",
+   "data": {
+    "public": {
+     "incident_id": "950005",
+     "mode": "demo",
+     "event": "opened",
+     "situation": "er_visit",
+     "t_ms": 0
+    }
+   }
+  },
+  {
+   "kind": "page",
+   "actor": "door",
+   "summary": "SYNTHETIC page",
+   "data": {
+    "public": {
+     "incident_id": "950005",
+     "page_id": "p-950005-001",
+     "role": "child_b",
+     "template_id": "incident_open",
+     "backend": "webphones",
+     "priority": 0,
+     "ms": 4,
+     "t_ms": 390,
+     "ok": true
+    }
+   }
+  },
+  {
+   "kind": "birth",
+   "actor": "door",
+   "summary": "SYNTHETIC birth create",
+   "data": {
+    "public": {
+     "incident_id": "950005",
+     "sprite": "bgx-glass-d-950005",
+     "step": "create",
+     "attempt": 1,
+     "ms": 305,
+     "t_ms": 505,
+     "ok": true,
+     "error": null
+    }
+   }
+  },
+  {
+   "kind": "birth",
+   "actor": "door",
+   "summary": "SYNTHETIC birth egress_set",
+   "data": {
+    "public": {
+     "incident_id": "950005",
+     "sprite": "bgx-glass-d-950005",
+     "step": "egress_set",
+     "attempt": 1,
+     "ms": 140,
+     "t_ms": 700,
+     "ok": true,
+     "error": null
+    }
+   }
+  },
+  {
+   "kind": "birth",
+   "actor": "door",
+   "summary": "SYNTHETIC birth egress_readback",
+   "data": {
+    "public": {
+     "incident_id": "950005",
+     "sprite": "bgx-glass-d-950005",
+     "step": "egress_readback",
+     "attempt": 1,
+     "ms": 130,
+     "t_ms": 830,
+     "ok": true,
+     "error": null
+    }
+   }
+  },
+  {
+   "kind": "birth",
+   "actor": "door",
+   "summary": "SYNTHETIC birth privileges",
+   "data": {
+    "public": {
+     "incident_id": "950005",
+     "sprite": "bgx-glass-d-950005",
+     "step": "privileges",
+     "attempt": 1,
+     "ms": 140,
+     "t_ms": 840,
+     "ok": true,
+     "error": null
+    }
+   }
+  },
+  {
+   "kind": "birth",
+   "actor": "door",
+   "summary": "SYNTHETIC birth push",
+   "data": {
+    "public": {
+     "incident_id": "950005",
+     "sprite": "bgx-glass-d-950005",
+     "step": "push",
+     "attempt": 1,
+     "ms": 800,
+     "t_ms": 1700,
+     "ok": true,
+     "error": null
+    }
+   }
+  },
+  {
+   "kind": "birth",
+   "actor": "door",
+   "summary": "SYNTHETIC birth service",
+   "data": {
+    "public": {
+     "incident_id": "950005",
+     "sprite": "bgx-glass-d-950005",
+     "step": "service",
+     "attempt": 1,
+     "ms": 140,
+     "t_ms": 1850,
+     "ok": false,
+     "error": "service_failed"
+    }
+   }
+  },
+  {
+   "kind": "birth",
+   "actor": "door",
+   "summary": "SYNTHETIC birth failed",
+   "data": {
+    "public": {
+     "incident_id": "950005",
+     "sprite": "bgx-glass-d-950005",
+     "step": "failed",
+     "attempt": 1,
+     "ms": 0,
+     "t_ms": 1860,
+     "ok": false,
+     "error": "service_failed"
+    }
+   }
+  },
+  {
+   "kind": "birth",
+   "actor": "door",
+   "summary": "SYNTHETIC birth delete",
+   "data": {
+    "public": {
+     "incident_id": "950005",
+     "sprite": "bgx-glass-d-950005",
+     "step": "delete",
+     "attempt": 1,
+     "ms": 305,
+     "t_ms": 60000,
+     "ok": true,
+     "error": null
+    }
+   }
+  },
+  {
+   "kind": "birth",
+   "actor": "door",
+   "summary": "SYNTHETIC birth confirm_404",
+   "data": {
+    "public": {
+     "incident_id": "950005",
+     "sprite": "bgx-glass-d-950005",
+     "step": "confirm_404",
+     "attempt": 1,
+     "ms": 195,
+     "t_ms": 60195,
+     "ok": true,
+     "error": null
+    }
+   }
+  },
+  {
+   "kind": "incident",
+   "actor": "door",
+   "summary": "SYNTHETIC demo 950005 closed",
+   "data": {
+    "public": {
+     "incident_id": "950005",
+     "mode": "demo",
+     "event": "failed",
+     "situation": "er_visit",
+     "t_ms": 61000
+    }
+   }
+  },
+  {
+   "kind": "access",
+   "actor": "door",
+   "summary": "SYNTHETIC access probe",
+   "data": {
+    "public": {
+     "incident_id": "950001",
+     "caller": "desk",
+     "sprite": "hg-dev",
+     "phase": "before",
+     "status": 403,
+     "body": "{\"error\":\"sprite name must start with 'bgx-glass-'\"}",
+     "at": "2026-11-29T07:00:00.000Z"
+    }
+   }
+  },
+  {
+   "kind": "access",
+   "actor": "door",
+   "summary": "SYNTHETIC access probe",
+   "data": {
+    "public": {
+     "incident_id": "950001",
+     "caller": "glass",
+     "sprite": "bgx-glass-d-950001",
+     "phase": "during",
+     "status": 200,
+     "body": "Break Glass Agent",
+     "at": "2026-11-29T07:00:00.000Z"
+    }
+   }
+  },
+  {
+   "kind": "access",
+   "actor": "door",
+   "summary": "SYNTHETIC access probe",
+   "data": {
+    "public": {
+     "incident_id": "950001",
+     "caller": "desk",
+     "sprite": "hg-dev",
+     "phase": "after",
+     "status": 403,
+     "body": "{\"error\":\"sprite name must start with 'bgx-glass-'\"}",
+     "at": "2026-11-29T07:00:00.000Z"
+    }
+   }
+  },
+  {
+   "kind": "access",
+   "actor": "door",
+   "summary": "SYNTHETIC access probe",
+   "data": {
+    "public": {
+     "incident_id": "950002",
+     "caller": "desk",
+     "sprite": "hg-dev",
+     "phase": "before",
+     "status": 404,
+     "body": "{\"error\":\"no box connection configured for this organization\"}",
+     "at": "2026-11-29T07:00:00.000Z"
+    }
+   }
+  },
+  {
+   "kind": "access",
+   "actor": "door",
+   "summary": "SYNTHETIC access probe",
+   "data": {
+    "public": {
+     "incident_id": "950002",
+     "caller": "glass",
+     "sprite": "bgx-glass-d-950002",
+     "phase": "during",
+     "status": 404,
+     "body": "{\"error\":\"no box connection configured for this organization\"}",
+     "at": "2026-11-29T07:00:00.000Z"
+    }
+   }
+  },
+  {
+   "kind": "access",
+   "actor": "door",
+   "summary": "SYNTHETIC access probe",
+   "data": {
+    "public": {
+     "incident_id": "950002",
+     "caller": "desk",
+     "sprite": "hg-dev",
+     "phase": "after",
+     "status": 404,
+     "body": "{\"error\":\"no box connection configured for this organization\"}",
+     "at": "2026-11-29T07:00:00.000Z"
+    }
+   }
+  },
+  {
+   "kind": "airlock",
+   "actor": "door",
+   "summary": "SYNTHETIC airlock crossing",
+   "data": {
+    "public": {
+     "at": "2026-11-29T07:00:01.000Z",
+     "incident_id": "950001",
+     "from": "glass",
+     "to": "door",
+     "kind": "status",
+     "seq": 1,
+     "bytes": 412,
+     "fields": [
+      "$.phase",
+      "$.model"
+     ],
+     "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "verdict": "pass",
+     "issues": []
+    }
+   }
+  },
+  {
+   "kind": "airlock",
+   "actor": "door",
+   "summary": "SYNTHETIC airlock crossing",
+   "data": {
+    "public": {
+     "at": "2026-11-29T07:00:01.000Z",
+     "incident_id": "950001",
+     "from": "glass",
+     "to": "door",
+     "kind": "status",
+     "seq": 2,
+     "bytes": 388,
+     "fields": [
+      "$.phase"
+     ],
+     "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "verdict": "pass",
+     "issues": []
+    }
+   }
+  },
+  {
+   "kind": "airlock",
+   "actor": "door",
+   "summary": "SYNTHETIC airlock crossing",
+   "data": {
+    "public": {
+     "at": "2026-11-29T07:00:01.000Z",
+     "incident_id": "950001",
+     "from": "glass",
+     "to": "door",
+     "kind": "needs",
+     "seq": 3,
+     "bytes": 1020,
+     "fields": [
+      "$.needs",
+      "$.on_call"
+     ],
+     "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "verdict": "pass",
+     "issues": []
+    }
+   }
+  },
+  {
+   "kind": "airlock",
+   "actor": "door",
+   "summary": "SYNTHETIC airlock crossing",
+   "data": {
+    "public": {
+     "at": "2026-11-29T07:00:01.000Z",
+     "incident_id": "950002",
+     "from": "glass",
+     "to": "door",
+     "kind": "status",
+     "seq": 1,
+     "bytes": 97,
+     "fields": [
+      "$.phase"
+     ],
+     "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "verdict": "reject",
+     "issues": [
+      "$.phase: not in enum"
+     ]
+    }
+   }
+  },
+  {
+   "kind": "reap",
+   "actor": "door",
+   "summary": "SYNTHETIC reap",
+   "data": {
+    "public": {
+     "sprite": "bgx-glass-d-950003",
+     "age_s": 660,
+     "reason": "max_age"
+    }
+   }
+  },
+  {
+   "kind": "shelf",
+   "actor": "door",
+   "summary": "SYNTHETIC shelf push",
+   "data": {
+    "public": {
+     "incident_id": "950001",
+     "sprite": "bgx-glass-d-950001",
+     "backend": "push",
+     "chunks_done": 149,
+     "chunks_total": 149,
+     "bytes": 2580000000,
+     "ms": 88000,
+     "sha_ok": true
+    }
+   }
+  },
+  {
+   "kind": "incident",
+   "actor": "door",
+   "summary": "SYNTHETIC drill opened",
+   "data": {
+    "family": {
+     "incident_id": "950006",
+     "mode": "drill",
+     "event": "opened",
+     "situation": "er_visit",
+     "t_ms": 0
+    }
+   }
+  },
+  {
+   "kind": "ack",
+   "actor": "door",
+   "summary": "SYNTHETIC ack",
+   "data": {
+    "family": {
+     "incident_id": "950006",
+     "page_id": "p-950006-001",
+     "role": "child_b",
+     "latency_ms": 62000
+    }
+   }
+  },
+  {
+   "kind": "ack",
+   "actor": "door",
+   "summary": "SYNTHETIC ack",
+   "data": {
+    "family": {
+     "incident_id": "950006",
+     "page_id": "p-950006-002",
+     "role": "child_a",
+     "latency_ms": 95000
+    }
+   }
+  },
+  {
+   "kind": "call",
+   "actor": "desk",
+   "summary": "SYNTHETIC Apify run",
+   "provider": "apify",
+   "costUsd": 0.0042
+  },
+  {
+   "kind": "call",
+   "actor": "door",
+   "summary": "SYNTHETIC Sprites call",
+   "provider": "sprites",
+   "costUsd": 0
+  }
+ ]
+}
