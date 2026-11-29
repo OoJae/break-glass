@@ -1,12 +1,12 @@
 {
-  "name": "hacksgiving-agent",
-  "version": "0.1.0",
+  "name": "break-glass",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
   "scripts": {
     "typecheck": "bunx tsc --noEmit -p .",
     "test": "bun test",
-    "test:contracts": "bun test test/contracts.test.ts",
+    "test:contracts": "bun test test/contracts.test.ts test/airlock-io.test.ts",
     "doctor": "bun run scripts/doctor.ts",
     "door": "bun run src/door/main.ts",
     "glass": "bun run src/glass/main.ts",
@@ -15,7 +15,7 @@
     "seed": "bun run src/demo/seed.ts"
   },
   "devDependencies": {
-    "@types/bun": "latest",
-    "typescript": "^5.6.0"
+    "@types/bun": "1.4.5",
+    "typescript": "5.9.3"
   }
 }
