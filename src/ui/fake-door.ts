@@ -593,7 +593,7 @@ export function startFakeDoor({ port = 8090, speed = 1, setup = "B", auto = true
       for (const r of inc.onCall) page(inc, r, "resolved", { minutes });
       for (const m of MEMBERS) setPhone(inc, m.role, "idle");
       bill(inc);
-      ledger().record({ kind: "incident", actor: "fake-door", summary: `${inc.summary.mode} resolved`, data: ledgerData(ledgerScopeFor(inc.summary.mode), { incident_id: inc.summary.incident_id, mode: inc.summary.mode, event: "resolved", situation: inc.summary.situation, t_ms: Date.now() - inc.openedMs }) });
+      ledger().record({ kind: "incident", actor: "fake-door", summary: `synthetic (fake door): ${inc.summary.mode} resolved`, data: ledgerData(ledgerScopeFor(inc.summary.mode), { incident_id: inc.summary.incident_id, mode: inc.summary.mode, event: "resolved", situation: inc.summary.situation, t_ms: Date.now() - inc.openedMs }) });
       setIncident(inc, "resolved", { resolved_at: iso() });
       if (live === inc) live = null;
       for (const w of waiters.splice(0)) w();
@@ -620,7 +620,7 @@ export function startFakeDoor({ port = 8090, speed = 1, setup = "B", auto = true
       setGlass(demo, { state: "gone", gone_at: iso(gone), lived_s: Math.round((gone - Date.parse(demo.glass.born_at!)) / 1000), cost_usd: 0.0008 });
     }
     for (const m of MEMBERS) setPhone(demo, m.role, "idle");
-    ledger().record({ kind: "incident", actor: "fake-door", summary: "demo preempted", data: ledgerData("public", { incident_id: demo.summary.incident_id, mode: "demo", event: "preempted", situation: demo.summary.situation, t_ms: Date.now() - demo.openedMs }) });
+    ledger().record({ kind: "incident", actor: "fake-door", summary: "synthetic (fake door): demo preempted", data: ledgerData("public", { incident_id: demo.summary.incident_id, mode: "demo", event: "preempted", situation: demo.summary.situation, t_ms: Date.now() - demo.openedMs }) });
     setIncident(demo, "resolved", { resolved_at: iso() });
     if (live === demo) live = null;
   }
@@ -666,7 +666,7 @@ export function startFakeDoor({ port = 8090, speed = 1, setup = "B", auto = true
     const act = (ms: number, fn: () => void) => auto && later(inc, ms, fn);
     say(inc, "banner", { text: SYNTHETIC_BANNER, level: "info" });
     say(inc, "incident", { incident: inc.summary });
-    ledger().record({ kind: "incident", actor: "fake-door", summary: `${inc.summary.mode} opened`, data: ledgerData(ledgerScopeFor(inc.summary.mode), { incident_id: id, mode: inc.summary.mode, event: "opened", situation: "er_visit", t_ms: 0 }) });
+    ledger().record({ kind: "incident", actor: "fake-door", summary: `synthetic (fake door): ${inc.summary.mode} opened`, data: ledgerData(ledgerScopeFor(inc.summary.mode), { incident_id: id, mode: inc.summary.mode, event: "opened", situation: "er_visit", t_ms: 0 }) });
     line(inc, "incident_opened");
     step(100, () => {
       setIncident(inc, "paging");

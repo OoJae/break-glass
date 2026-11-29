@@ -54,7 +54,7 @@
 .lede { margin: .5rem 0 .8rem; color: var(--muted); max-width: 58rem; }
 .start { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; }
 .start input { width: 6.5rem; font-family: var(--mono); }
-.start button { background: var(--good); border-color: var(--good); color: #fff; }
+.start button { background: var(--good); border-color: var(--good); color: var(--on-good); }
 .start .hint { flex-basis: 100%; margin: 0; color: var(--muted); font-size: .85rem; }
 .message:empty { display: none; }
 .message { color: var(--bad); margin: .5rem 0 0; }
@@ -87,7 +87,6 @@
   .area-ask, .area-logistics, .area-bill { grid-column: span 4; }
   .area-charts { grid-column: 1 / -1; }
   .area-phones .cards { grid-template-columns: repeat(4, minmax(0, 1fr)); }
-  .proof-buttons { grid-template-columns: repeat(auto-fill, minmax(10.5rem, 1fr)); }
   .area-computers .cards { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
 
@@ -159,6 +158,7 @@
 
 /* the proof terminal */
 .proof-buttons { display: grid; gap: .4rem; grid-template-columns: repeat(auto-fill, minmax(min(100%, 8.5rem), 1fr)); }
+@media (min-width: 80rem) { .proof-buttons { grid-template-columns: repeat(auto-fill, minmax(10.5rem, 1fr)); } }
 .proof-btn { display: grid; gap: .05rem; text-align: left; background: var(--card); color: var(--ink); border-color: var(--line); padding: .4rem .6rem; min-height: 0; font-weight: 500; }
 .proof-btn .check { font-family: var(--mono); font-size: .78rem; font-weight: 600; }
 .proof-btn .where { font-size: .7rem; color: var(--muted); }
@@ -213,7 +213,7 @@
 .providers td.num { font-family: var(--mono); text-align: right; }
 
 /* resolve */
-.resolve { background: var(--bad); border-color: var(--bad); color: #fff; width: 100%; min-height: 3rem; font-size: 1rem; }
+.resolve { background: var(--bad); border-color: var(--bad); color: var(--on-bad); width: 100%; min-height: 3rem; font-size: 1rem; }
 .proved { list-style: none; padding: 0; margin: .7rem 0 0; display: grid; gap: .35rem; font-size: .88rem; }
 .proved li { padding-left: 1.3rem; position: relative; }
 .proved li::before { content: "·"; position: absolute; left: .35rem; color: var(--muted); font-weight: 700; }

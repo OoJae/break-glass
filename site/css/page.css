@@ -34,7 +34,7 @@
   padding: 1rem;
   border-radius: var(--radius);
   background: var(--bad);
-  color: #fff;
+  color: var(--on-bad);
   text-decoration: none;
   margin: 1rem 0;
 }

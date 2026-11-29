@@ -234,6 +234,30 @@ describe("routes", () => {
     expect(res.headers.get("content-security-policy")).toContain("script-src 'self'");
   });
 
+  test("a viewer hook that throws gives the public stream; /api/verify says only whether the chain holds", async () => {
+    const s = startServer({
+      port: 0,
+      viewer: () => {
+        throw new Error("token store down");
+      },
+    });
+    const url = `http://localhost:${s.port}`;
+    const stream = await openStream(`${url}/events?token=${INCIDENT_TOKEN}`);
+    try {
+      await waitFor(() => stream.events.some((e) => e.event === "hello"));
+      expect(stream.events.find((e) => e.event === "hello")?.data).toMatchObject({ incident_id: null, phone_id: null });
+      emit("access", { row: accessRow("1207", "family only, hook down") }, "incident:1207");
+      emit("access", { row: accessRow(null, "public, hook down") });
+      await waitFor(() => accessBodies(stream).includes("public, hook down"));
+      expect(accessBodies(stream)).not.toContain("family only, hook down");
+      expect((await fetch(`${url}/phone/${PHONE_TOKEN}/events`)).status).toBe(403);
+      expect(await (await fetch(`${url}/api/verify`)).json()).toEqual({ ok: true });
+    } finally {
+      stream.close();
+      s.stop(true);
+    }
+  });
+
   test("extraRoutes run first", async () => {
     const s = startServer({ port: 0, extraRoutes: [(req, url) => (url.pathname === "/health" ? Response.json({ ok: true }) : undefined)] });
     try {

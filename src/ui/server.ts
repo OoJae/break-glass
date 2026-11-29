@@ -8,7 +8,7 @@
  *   GET /phone/:token/events  SSE: only audience phone:<id>
  *   GET /api/ledger           recent ledger rows, never a {family} row (I-27)
  *   GET /api/totals           per-provider calls, cost and bytes out, over public rows only (I-27)
- *   GET /api/verify           re-derives the ledger hash chain
+ *   GET /api/verify           re-derives the ledger hash chain: {ok} only (a row count would count {family} rows)
  *
  * emit(type, payload, audience = "public") validates the event (validateUiEvent) and delivers it only to the streams
  * where audienceReaches(audience, viewer). An invalid event is dropped, so a page copy that carries a link (PageView.text
@@ -222,7 +222,8 @@ export function startServer({ port = Number(process.env.PORT ?? 8080), extraRout
       return Response.json(rows.map(publicRow), { headers: SECURITY_HEADERS });
     }
     if (path === "/api/totals") return Response.json(publicTotals(L, url.searchParams.get("since")), { headers: SECURITY_HEADERS });
-    if (path === "/api/verify") return Response.json(L.verifyChain(), { headers: SECURITY_HEADERS });
+    // Whether the hash chain holds, and nothing else: a row count would say how many {family} rows exist (I-27).
+    if (path === "/api/verify") return Response.json({ ok: L.verifyChain().ok }, { headers: SECURITY_HEADERS });
     if (isApi) return apiError(404, "not_found");
     // The fridge card's QR opens the door's root with the capability in the fragment (/#c=…): the scan page, once it exists.
     if (path === "/") return (await staticFile("index.html", true)) ?? new Response(null, { status: 302, headers: { ...SECURITY_HEADERS, location: "/drill" } });

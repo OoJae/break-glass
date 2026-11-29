@@ -8,6 +8,8 @@
   --line: #e2e0da;
   --good: #1f7a4d;
   --good-soft: #e6f2ea;
+  --on-good: #ffffff;
+  --on-bad: #ffffff;
   --bad: #b4342d;
   --bad-soft: #f8e7e5;
   --wait: #a86a12;
@@ -28,6 +30,8 @@
     --line: #2a2d31;
     --good: #5fc58b;
     --good-soft: #15291d;
+    --on-good: #0b1d12;
+    --on-bad: #2a0f0c;
     --bad: #f0857b;
     --bad-soft: #2d1716;
     --wait: #e0a64c;
@@ -70,7 +74,7 @@ button {
   transition: opacity .2s ease, background-color .2s ease;
 }
 button.quiet { background: transparent; color: var(--ink); border-color: var(--line); }
-button.primary { background: var(--good); border-color: var(--good); color: #fff; }
+button.primary { background: var(--good); border-color: var(--good); color: var(--on-good); }
 button:disabled { opacity: .45; cursor: default; }
 button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible, a:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 input, select, textarea {
