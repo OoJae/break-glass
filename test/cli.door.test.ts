@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -77,6 +77,11 @@ describe("the door service", () => {
     expect((await chooseBackends(withShelf, { family: false, maxGlasses: 1 })).shelf).toBe("off");
     expect((await chooseBackends(doorFleet(), { pager: "pushover", family: false, maxGlasses: 1 })).pager).toBe("pushover");
     await expect(chooseBackends(doorFleet(), { pager: "sms", family: false, maxGlasses: 1 })).rejects.toThrow("--pager must be webphones | pushover");
+  });
+
+  test("deploy door reads the fake Box seed from the repo, not from the cwd", () => {
+    expect(DEMO_SEED_SOURCE).toBe(join(REPO_ROOT, "demo/binder.seed.json"));
+    expect(existsSync(DEMO_SEED_SOURCE)).toBe(true);
   });
 
   test("the files: the UI beside door.js, glass.js, the seed and the Demo Family; never the Demo Family as the real one", () => {
