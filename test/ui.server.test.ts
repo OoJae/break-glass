@@ -2,14 +2,14 @@
  * src/ui/server.ts: audience routing (I-27), {family} ledger rows never served, invalid events dropped (I-26), the
  * static aliases and the security headers.
  */
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, setSystemTime, spyOn, test } from "bun:test";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { callUrl } from "../src/core/gateway.ts";
 import { ledger, type LedgerRow } from "../src/core/ledger.ts";
 import { ledgerData, type AccessRow, type LedgerPublicPayloads, type PageView, type UiAudience } from "../src/shared/contracts.ts";
-import { emit, isFamilyRow, isPublicRow, pageFor, publicDir, startServer } from "../src/ui/server.ts";
+import { VERIFY_EVERY_MS, emit, isFamilyRow, isPublicRow, pageFor, publicDir, startServer } from "../src/ui/server.ts";
 import { openStream, waitFor, type Stream } from "./ui.helpers.test.ts";
 
 process.env.AGENT_HOME ??= mkdtempSync(join(tmpdir(), "bg-ui-server-"));
@@ -345,6 +345,43 @@ describe("routes", () => {
       stream.close();
       s.stop(true);
     }
+  });
+
+  test("/api/verify answers from the last check: requests re-derive nothing, and a check older than a minute is redone once, after the answer (SEC-03)", async () => {
+    const s = startServer({ port: 0 });
+    const url = `http://localhost:${s.port}/api/verify`;
+    const scans = spyOn(ledger(), "verifyChain");
+    try {
+      for (let i = 0; i < 30; i++) expect(await (await fetch(url)).json()).toEqual({ ok: true });
+      expect(scans).toHaveBeenCalledTimes(0);
+      // A row changed behind the ledger's back: the next check, a minute on, finds it.
+      const last = ledger().record({ kind: "system", actor: "door", summary: "verify check", data: { public: {} } });
+      ledger().db.query("UPDATE events SET summary = ? WHERE id = ?").run("verify check (edited)", last.id);
+      try {
+        setSystemTime(new Date(Date.now() + VERIFY_EVERY_MS));
+        expect(await (await fetch(url)).json()).toEqual({ ok: true });
+        await waitFor(() => scans.mock.calls.length === 1, 3000, "the queued check");
+        await Bun.sleep(20);
+        expect(scans).toHaveBeenCalledTimes(1);
+        for (let i = 0; i < 5; i++) expect(await (await fetch(url)).json()).toEqual({ ok: false });
+        expect(scans).toHaveBeenCalledTimes(1);
+      } finally {
+        ledger().db.query("UPDATE events SET summary = ? WHERE id = ?").run("verify check", last.id);
+        setSystemTime();
+      }
+    } finally {
+      scans.mockRestore();
+      s.stop(true);
+    }
+    expect(ledger().verifyChain().ok).toBe(true);
+  });
+
+  test("the API and the streams answer GET only; HEAD is for the static files (SEC-03)", async () => {
+    for (const path of ["/api/verify", "/api/ledger", "/api/totals", "/events", `/phone/${PHONE_TOKEN}/events`]) {
+      expect((await fetch(base + path, { method: "HEAD" })).status).toBe(404);
+    }
+    expect((await fetch(`${base}/drill`, { method: "HEAD" })).status).toBe(200);
+    expect((await fetch(`${base}/js/render.js`, { method: "HEAD" })).status).toBe(200);
   });
 
   test("extraRoutes run first", async () => {

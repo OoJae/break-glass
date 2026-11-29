@@ -8,7 +8,11 @@
  *   GET /phone/:token/events  SSE: only audience phone:<id>
  *   GET /api/ledger           the newest ?limit= public rows, filtered before the limit (I-27)
  *   GET /api/totals           per-provider calls, cost and bytes out, over public rows only (I-27)
- *   GET /api/verify           re-derives the ledger hash chain: {ok} only (a row count would count {family} rows)
+ *   GET /api/verify           whether the ledger's hash chain held at the last check: {ok} only (a row count would count
+ *                             {family} rows). verifyChain() reads every row on the event loop, so no request runs it
+ *                             (SEC-03): the chain is checked when the server starts, then again at most once a minute,
+ *                             after an answer that found the last check stale.
+ * The API and the streams answer GET only; HEAD is for the static files.
  *
  * A public ledger row is one whose payload is scoped {public: …} and not {family: …} (ledgerData, isPublicRow). A row
  * with no scope never leaves ledger.db either: a gateway call whose caller passed no data (a Pushover page, a receipt
@@ -38,6 +42,8 @@ export function publicDir(moduleUrl: string): string {
 }
 const PUBLIC_DIR = publicDir(import.meta.url);
 const SSE_PING_MS = 15_000;
+/** /api/verify re-derives the hash chain at most this often (see the header). */
+export const VERIFY_EVERY_MS = 60_000;
 const AUDIENCE_RE = /^(public|incident:[0-9]{4,6}|phone:ph-[0-9a-z]{4,12})$/;
 
 /** Static pages served by the door (API_ROUTES owner W4). The token stays in the path; the page reads it from location. */
@@ -196,6 +202,15 @@ async function staticFile(path: string, html: boolean): Promise<Response | null>
 
 export function startServer({ port = Number(process.env.PORT ?? 8080), extraRoutes = [], viewer }: ServerOptions = {}) {
   const L = ledger();
+  /** The last check of the hash chain, and whether the next one is already queued. */
+  const chain = { ok: L.verifyChain().ok, at: Date.now(), queued: false };
+  function chainOk(): boolean {
+    if (!chain.queued && Date.now() - chain.at >= VERIFY_EVERY_MS) {
+      chain.queued = true;
+      setTimeout(() => Object.assign(chain, { ok: L.verifyChain().ok, at: Date.now(), queued: false }), 0);
+    }
+    return chain.ok;
+  }
 
   async function viewerOf(req: Request, url: URL): Promise<UiViewer> {
     if (!viewer) return {};
@@ -258,6 +273,7 @@ export function startServer({ port = Number(process.env.PORT ?? 8080), extraRout
     const path = url.pathname;
     const isApi = path.startsWith("/api/");
     if (req.method !== "GET" && req.method !== "HEAD") return isApi ? apiError(404, "not_found") : new Response("not found", { status: 404 });
+    if (req.method === "HEAD" && (isApi || path === "/events" || PHONE_EVENTS_RE.test(path))) return apiError(404, "not_found");
     if (path === "/events") return sse(req, await viewerOf(req, url), true);
     if (PHONE_EVENTS_RE.test(path)) {
       const who = await viewerOf(req, url);
@@ -265,8 +281,8 @@ export function startServer({ port = Number(process.env.PORT ?? 8080), extraRout
     }
     if (path === "/api/ledger") return Response.json(publicRecent(L, intParam(url, "limit", 300, 2000)), { headers: SECURITY_HEADERS });
     if (path === "/api/totals") return Response.json(publicTotals(L, url.searchParams.get("since")), { headers: SECURITY_HEADERS });
-    // Whether the hash chain holds, and nothing else: a row count would say how many {family} rows exist (I-27).
-    if (path === "/api/verify") return Response.json({ ok: L.verifyChain().ok }, { headers: SECURITY_HEADERS });
+    // Whether the hash chain held at the last check, and nothing else: a row count would say how many {family} rows exist (I-27).
+    if (path === "/api/verify") return Response.json({ ok: chainOk() }, { headers: SECURITY_HEADERS });
     if (isApi) return apiError(404, "not_found");
     // The fridge card's QR opens the door's root with the capability in the fragment (/#c=…): the scan page, once it exists.
     if (path === "/") return (await staticFile("index.html", true)) ?? new Response(null, { status: 302, headers: { ...SECURITY_HEADERS, location: "/drill" } });
