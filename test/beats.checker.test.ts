@@ -2,8 +2,9 @@
  * The beat checker (scripts/beats.ts) against a minimal fake door that lives in this file. The fake door is
  * contract-true: it serves only API_ROUTES routes, every event it sends passes validateUiEvent, and the checker
  * validates every event and response, so a fake that drifts from the contract fails the "contract" beat here. It
- * re-rings the way the door's pager does (the same page delivered again while unacked). Its /health version starts
- * with "fake", so its timings are labeled synthetic. Options break one thing at a time.
+ * re-rings the way W6's pager does (the same page id delivered again while unacked, with a new sent_at), and it shows
+ * the scripted edit's door → glass crossing the way the door's courier does. Its /health version starts with "fake",
+ * so its timings are labeled synthetic. Options break one thing at a time.
  */
 import { afterEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, readFileSync } from "node:fs";
@@ -37,6 +38,7 @@ import {
   PROD_PRESET,
   validateUiEvent,
   type AccessRow,
+  type AirlockCrossing,
   type Backends,
   type ComputerRow,
   type DecisionRecord,
@@ -67,7 +69,7 @@ interface FakeOpts {
   backends?: Partial<Backends>;
   /** PIN → ER sheet as the door reports it. */
   erSheetMs?: number;
-  /** "same": deliver child_a's unacked page again, as the pager does (default). "new": a new page with a later sent_at. */
+  /** "same": deliver child_a's unacked page again with a new sent_at, as W6's pager does (default). "new": a new page id. */
   reRing?: "same" | "new" | false;
   /** Setup A: the door's own probe is a Sprite's 403 (Setup B: the laptop's status 0). */
   doorIsSprite?: boolean;
@@ -105,8 +107,8 @@ interface FakeOpts {
   dropStreamAtMs?: number;
   /** The proof that comes back not ok. */
   failingProof?: string;
-  /** Answer the scripted edit only after this long (it still takes effect after 30 ms). */
-  slowEditMs?: number;
+  /** Answer the scripted edit after answerMs; the edit reaches the glass at once and pages the new #1 after applyMs. */
+  slowEdit?: { answerMs: number; applyMs: number };
 }
 
 function fakeDoor(opts: FakeOpts = {}) {
@@ -139,6 +141,8 @@ function fakeDoor(opts: FakeOpts = {}) {
   let p = 0;
   let glassRow: ComputerRow | null = null;
   let limited = false;
+  /** What happened, in order: "req <path>" for each request, "page <template> <role>" for each page sent. */
+  const log: string[] = [];
   const later = (ms: number, f: () => void) => setTimeout(f, ms);
 
   const send = (ev: UiEvent) => {
@@ -174,6 +178,7 @@ function fakeDoor(opts: FakeOpts = {}) {
   const page = (role: RoleId, template_id: TemplateId, sent_at = iso()): PageView => {
     const pv: PageView = { page_id: `p-${ID}-${String(++p).padStart(3, "0")}`, incident_id: ID, role, template_id, text: `DRILL · ${template_id}. Ack: [link]`, backend: "webphones", priority: 0, drill: true, sent_at, acked_at: null, escalated: false };
     view.pages.push(pv);
+    log.push(`page ${template_id} ${role}`);
     send({ type: "page", t: Date.now(), page: { ...pv } });
     return pv;
   };
@@ -223,14 +228,24 @@ function fakeDoor(opts: FakeOpts = {}) {
     query_id: null,
     lesson_ids: [],
   };
-  const adaEdits = () => {
+  const adaEdits = (newFirst: RoleId = "child_a") => {
     timeline("plan_changed", { role: "child_a" });
-    page("child_a", "on_call_changed");
+    page(newFirst, "on_call_changed");
+  };
+  /** The scripted edit: the courier writes fake_edit to the glass (an airlock crossing), and the glass pages later. */
+  const scriptedEdit = (applyMs = 30, newFirst: RoleId = "child_a") => {
+    const crossing: AirlockCrossing = { at: iso(), incident_id: ID, from: "door", to: "glass", kind: "fake_edit", seq: 7, bytes: 64, fields: ["edit_id"], sha256: "0".repeat(64), verdict: "pass", issues: [] };
+    view.airlock.push(crossing);
+    send({ type: "airlock", t: Date.now(), crossing });
+    later(applyMs, () => adaEdits(newFirst));
   };
   const reRing = () => {
     const unacked = view.pages.find((x) => x.role === "child_a" && x.template_id === "incident_open" && x.acked_at === null);
     if (opts.reRing === "new") page("child_a", "incident_open", iso(Date.now() + 60_000));
-    else if (unacked) send({ type: "page", t: Date.now(), page: { ...unacked } });
+    else if (unacked) {
+      unacked.sent_at = iso();
+      send({ type: "page", t: Date.now(), page: { ...unacked } });
+    }
   };
   const ackPage = (pv: PageView, latency_s: number) => {
     pv.acked_at = iso();
@@ -311,6 +326,7 @@ function fakeDoor(opts: FakeOpts = {}) {
       const url = new URL(req.url);
       const body = req.method === "POST" ? ((await req.json()) as Record<string, string>) : {};
       const path = url.pathname;
+      log.push(`req ${path}`);
       if (path === "/health") {
         if (opts.health === "404") return json({ error: "not_found" }, 404);
         if (opts.health === "bad") return json({ ok: true });
@@ -348,14 +364,14 @@ function fakeDoor(opts: FakeOpts = {}) {
       if (path === `/api/incidents/${ID}/verdict`) {
         later(5, () => {
           timeline("ask_answered", { role: "child_b", step: "pet_care", verdict: "yes" });
-          if (backends.box === "gateway") later(30, adaEdits);
+          if (backends.box === "gateway") later(30, () => adaEdits());
         });
         return json({ ok: true }, 202);
       }
       if (path === `/api/incidents/${ID}/edit`) {
         if (opts.refuseEdit) return opts.badErrorBody ? json({ error: "nope" }, 409) : json({ error: "busy" }, 409);
-        later(30, adaEdits);
-        if (opts.slowEditMs) await Bun.sleep(opts.slowEditMs);
+        scriptedEdit(opts.slowEdit?.applyMs);
+        if (opts.slowEdit) await Bun.sleep(opts.slowEdit.answerMs);
         return json({ ok: true }, 202);
       }
       if (path === "/api/logistics") {
@@ -412,7 +428,9 @@ function fakeDoor(opts: FakeOpts = {}) {
     open,
     resolve,
     adaEdits,
+    scriptedEdit,
     reRing,
+    log,
     ackFirst: () => ackPage(view.pages[0]!, 9),
     stop: () => server.stop(true),
   };
@@ -544,6 +562,15 @@ const accessEv = (caller: AccessRow["caller"], phase: AccessRow["phase"], status
   ev: { type: "access", t: at, row: { incident_id, caller, sprite: caller === "door" ? null : "x", phase, status, body: "words", at: iso(at) } },
   rx: at,
 });
+const timelineEv = (type: TimelineEvent["type"], at: number, fields: Partial<TimelineEvent> = {}): Seen => ({
+  ev: { type: "timeline", t: at, incident_id: ID, event: { n: 1, type, at: iso(at), ...fields }, text: "02:07:16 · x" },
+  rx: at,
+});
+/** The courier's crossing of one door → glass file: the scripted edit (fake_edit) unless named otherwise. */
+const fakeEditEv = (at: number, kind = "fake_edit"): Seen => ({
+  ev: { type: "airlock", t: at, crossing: { at: iso(at), incident_id: ID, from: "door", to: "glass", kind, seq: 7, bytes: 64, fields: ["edit_id"], sha256: "0".repeat(64), verdict: "pass", issues: [] } },
+  rx: at,
+});
 
 describe("beat rules", () => {
   test("a re-ring is the pager delivering an unacked page again, or a later page to the same role; an ack update is not", () => {
@@ -615,6 +642,109 @@ describe("beat rules", () => {
   });
 });
 
+describe("the plan edit when the checker only watches (--mode drill, the filmed take)", () => {
+  const T = Date.parse("2026-11-29T18:30:00Z");
+  const watch = (backends: Partial<Backends> = {}) => ctxFor({ mode: "drill", t0: T, backends: { ...DEV_PRESET, ...backends } });
+  const planEdit = (events: Seen[], ctx = watch()) => byId(evaluateBeats(events, ctx, clean)).plan_edit;
+  /** The scripted edit reaches the glass at T + 30 s; plan_changed and the on_call_changed page come at pageAt. */
+  const edit = (pageAt: number, role: RoleId = "child_a"): Seen[] => [fakeEditEv(T + 30_000), timelineEv("plan_changed", pageAt, { role: "child_a" }), pageEv(role, "on_call_changed", iso(pageAt), pageAt, {}, 9)];
+
+  test("fake Box: timed from the door's fake_edit crossing to the page's sent_at; a late page, the wrong role or no page fails", () => {
+    expect(planEdit(edit(T + 30_000 + PLAN_EDIT_BUDGET_MS))).toMatchObject({ status: "pass", detail: expect.stringContaining("on_call_changed → child_a 7.0 s after the fake_edit reached the glass (door clock") });
+    expect(planEdit(edit(T + 30_001 + PLAN_EDIT_BUDGET_MS))).toMatchObject({ status: "fail", detail: expect.stringContaining("7.0 s after the fake_edit") });
+    // The verifier's case: Ada edits, and on_call_changed goes to child_b 60 s later.
+    expect(planEdit(edit(T + 90_000, "child_b"))).toMatchObject({ status: "fail", detail: expect.stringContaining("on_call_changed → child_b (expected child_a)") });
+    expect(planEdit(edit(T + 33_000).slice(0, 2))).toMatchObject({ status: "fail", detail: "plan_changed, but no on_call_changed page after it" });
+    expect(planEdit(edit(T + 33_000).slice(1))).toMatchObject({ status: "fail", detail: expect.stringContaining("(fake Box, but no fake_edit crossing to time it from)") });
+    expect(planEdit([])).toMatchObject({ status: "fail", detail: "no plan_changed event (a person edits plan.md in Box)" });
+  });
+
+  test("fake Box: the clock starts at the last scripted edit before the page, never at another file or a later edit", () => {
+    const late = T + 30_001 + PLAN_EDIT_BUDGET_MS;
+    // An earlier scripted edit (Mom's note at T + 10 s) does not stretch Ada's 3 s.
+    expect(planEdit([fakeEditEv(T + 10_000), ...edit(T + 33_000)]).status).toBe("pass");
+    // A timeline file the door writes to the glass just before the page does not shorten a late one.
+    expect(planEdit([...edit(late), fakeEditEv(late - 1, "timeline")]).status).toBe("fail");
+    // An edit that reached the glass after the page cannot have caused it.
+    expect(planEdit([...edit(T + 33_000).slice(1), fakeEditEv(T + 34_000)])).toMatchObject({ status: "fail", detail: expect.stringContaining("no fake_edit crossing") });
+  });
+
+  test("real Box: the new #1 must be paged, but the beat is not timed, and says so", () => {
+    const box = watch({ box: "gateway" });
+    expect(planEdit(edit(T + 90_000).slice(1), box)).toMatchObject({ status: "pass", detail: "child_a edited plan.md; on_call_changed → child_a (not timed: a Box save is not on the door's clock)" });
+    expect(planEdit(edit(T + 33_000, "child_b").slice(1), box)).toMatchObject({ status: "fail", detail: expect.stringContaining("(expected child_a)") });
+    expect(planEdit(edit(T + 33_000).slice(1, 2), box).status).toBe("fail");
+    // A page from before the edit (an earlier roster change) is not the edit's page.
+    expect(planEdit([pageEv("child_a", "on_call_changed", iso(T + 5_000), T + 5_000, {}, 4), timelineEv("plan_changed", T + 33_000, { role: "child_a" })], box)).toMatchObject({ status: "fail", detail: "plan_changed, but no on_call_changed page after it" });
+  });
+});
+
+describe("each required beat fails on its own evidence", () => {
+  const T = Date.parse("2026-11-29T02:07:16Z");
+  const born: Seen = { ev: { type: "computer", t: T + 10_000, row: glassRow("born", T + 10_000, null) }, rx: T + 10_000 };
+  const gone: Seen = { ev: { type: "computer", t: T + 50_000, row: glassRow("gone", T + 10_000, T + 50_000) }, rx: T + 50_000 };
+  const beats = (events: Seen[], extra: Partial<RunContext> = {}) => byId(evaluateBeats(events, ctxFor(extra), clean));
+
+  test("an incident with no events passes no required beat but the contract", () => {
+    const r = evaluateBeats([], ctxFor({ setup: "A", run: 2, backends: { ...PROD_PRESET } }), clean);
+    expect(r.filter((b) => b.required && b.status === "pass").map((b) => b.id)).toEqual(["contract"]);
+    expect(r.filter((b) => !b.required).map((b) => b.id)).toEqual(["proofs"]);
+    expect(byId(r)).toMatchObject({
+      er_sheet: { detail: "no er_sheet status, er_sheet_written event or t_er_sheet_ms" },
+      pages_first: { detail: "no incident_open page" },
+      model_answer: { detail: "no question asked (the model never reported ready)" },
+    });
+  });
+
+  test("pages first: pages with no glass born_at fail", () => {
+    expect(beats([pageEv("child_b", "incident_open", iso(T), T, {}, 1)]).pages_first).toMatchObject({ status: "fail", detail: "1 page(s), but no glass row with born_at" });
+  });
+
+  test("Setup A: the door's own probe must read 403 before and after; a 200 or no response fails", () => {
+    const a = { setup: "A" as const, backends: { ...PROD_PRESET } };
+    const window = (door: number) => [accessEv("desk", "before", 403, T), accessEv("door", "before", door, T), born, accessEv("glass", "during", 200, T + 20_000), gone, accessEv("desk", "after", 403, T + 51_000), accessEv("door", "after", door, T + 51_000)];
+    expect(beats(window(403), a)).toMatchObject({ access_before: { status: "pass" }, access_during: { status: "pass" }, access_after: { status: "pass" } });
+    for (const door of [200, 0]) {
+      const r = beats(window(door), a);
+      expect(r.access_before).toMatchObject({ status: "fail", detail: expect.stringContaining(`door ${door}`) });
+      expect(r.access_after).toMatchObject({ status: "fail", detail: expect.stringContaining(`door ${door}`) });
+    }
+  });
+
+  test("the local-model answer, with the shelf on: one that failed or has no version fails", () => {
+    const answer = (ok: boolean, version: number | null): Seen => ({ ev: { type: "answer", t: T, incident_id: ID, q_id: "q01", ok, ms: 41_400, version, box_file_id: null }, rx: T });
+    const shelf = { backends: { ...DEV_PRESET, shelf: "push" as const }, askQid: "q01" };
+    expect(beats([answer(true, 1)], shelf).model_answer).toMatchObject({ required: true, status: "pass" });
+    expect(beats([answer(false, 1)], shelf).model_answer).toMatchObject({ status: "fail", detail: expect.stringContaining("q01 failed") });
+    expect(beats([answer(true, null)], shelf).model_answer).toMatchObject({ status: "fail", detail: expect.stringContaining("· v- ·") });
+  });
+
+  test("the postmortem: a glass that reports a failure or no postmortem file, or never reads gone, fails", () => {
+    const pm = (result: Partial<PostmortemReady>): Seen => ({ ev: { type: "postmortem", t: T + 45_000, incident_id: ID, result: { ok: true, files: ["postmortem"], box_writes_total: 9, box_writes_outside_window: 0, error: null, ...result } }, rx: T + 45_000 });
+    expect(beats([born, pm({}), gone]).postmortem.status).toBe("pass");
+    expect(beats([born, pm({ ok: false, error: "box_write_failed" }), gone]).postmortem).toMatchObject({ status: "fail", detail: expect.stringContaining("ok false") });
+    expect(beats([born, pm({ files: [] }), gone]).postmortem).toMatchObject({ status: "fail", detail: expect.stringContaining("files []") });
+    expect(beats([born, pm({})]).postmortem).toMatchObject({ status: "fail", detail: expect.stringContaining("never read gone") });
+  });
+
+  test("lessons: a family drill's lessons kept in the demo namespace fail", () => {
+    const drill: Seen = { ev: { type: "incident", t: T, incident: { incident_id: ID, mode: "drill", situation: "er_visit", state: "resolved", opened_at: iso(T), resolved_at: iso(T + 60_000), glass: `bgx-glass-r-${ID}`, t_er_sheet_ms: 6400 } }, rx: T };
+    const lessons = (namespace: string): Seen => ({ ev: { type: "lessons", t: T + 60_000, incident_id: ID, stored: { kept: 3, superseded: 0, rejected: 0, namespace, audit: null } }, rx: T + 60_000 });
+    expect(beats([drill, lessons("fam-family01")]).lessons_kept.status).toBe("pass");
+    expect(beats([drill, lessons("demo")]).lessons_kept).toMatchObject({ status: "fail", detail: expect.stringContaining("(wrong namespace for a drill incident)") });
+  });
+
+  test("logistics: an answer to another query id does not count", () => {
+    const answer = (query_id: string): Seen => ({
+      ev: { type: "logistics", t: T, answer: { query_id, need: "pharmacy_24h", place: "hosp_02", kind: "places", candidates: [], source: "memory", latency_ms: 490, cost_usd: 0, answer: { name: "CVS Pharmacy", address: null, open_now: true, hours_today: "Open 24 hours", distance_km: 0.6, source_url: "https://example.org/cvs", run_id: null, dataset_id: null, fetched_at: iso(T), valid_to: null }, actor: null, recipe: null } },
+      rx: T,
+    });
+    const mine = { logisticsQueryId: `l-${ID}-002` };
+    expect(beats([answer(`l-${ID}-002`)], mine).logistics_memory.status).toBe("pass");
+    expect(beats([answer(`l-${ID}-001`)], mine).logistics_memory).toMatchObject({ status: "fail", detail: `no logistics answer for l-${ID}-002` });
+  });
+});
+
 // ---- end to end against the fake door ------------------------------------------------------------
 
 describe("against a fake door", () => {
@@ -639,7 +769,8 @@ describe("against a fake door", () => {
     expect(out.timings).toMatchObject({ synthetic: true, incident_id: ID, glass: `bgx-glass-d-${ID}`, pass: true, setup: "B", mode: "demo", postmortem: { box_writes_total: 14, box_writes_outside_window: 0 }, lessons: { kept: 4, superseded: 0, namespace: "demo" }, stream_gaps: [] });
     expect(out.timings.banners).toEqual([{ at: expect.any(String), level: "warn", text: `incident ${ID}: desk courier slow` }]);
     expect(out.timings.ms.er_sheet_door).toBe(6400);
-    for (const k of ["first_page", "first_ack", "edit_to_on_call_changed", "logistics_seen", "resolve_to_postmortem", "resolve_to_lessons", "resolve_to_gone"]) expect(out.timings.ms[k]).toBeGreaterThanOrEqual(0);
+    for (const k of ["first_page", "first_ack", "edit_to_on_call_changed", "fake_edit_to_on_call_changed_door", "logistics_seen", "resolve_to_postmortem", "resolve_to_lessons", "resolve_to_gone"]) expect(out.timings.ms[k]).toBeGreaterThanOrEqual(0);
+    expect(r.plan_edit.detail).toMatch(/^child_a edited plan\.md; on_call_changed → child_a \d+\.\d s after the edit \(the edit reached the glass \d+\.\d s after the POST\); budget 7\.0 s$/);
     expect(out.timings.access_window.seconds).not.toBeNull();
     expect(out.table).toContain("SYNTHETIC");
     expect(out.table).toContain("PASS: 12/12 required beats passed");
@@ -654,7 +785,7 @@ describe("against a fake door", () => {
     expect(r.access_during).toMatchObject({ required: true, status: "pass" });
     expect(r.access_after).toMatchObject({ required: true, status: "pass" });
     expect(r.model_answer).toMatchObject({ required: true, status: "pass", detail: expect.stringContaining("Box file 1234567891") });
-    expect(r.plan_edit.detail).toContain("child_a edited plan.md");
+    expect(r.plan_edit.detail).toBe("child_a edited plan.md; on_call_changed → child_a (not timed: a Box save is not on the door's clock)");
     expect(r.outside_window.detail).not.toContain("fake Box");
     expect(r.proofs.detail).toContain("box_delete_refused ok");
     expect(r.proofs.detail).toContain("ollama_ps ok");
@@ -732,9 +863,14 @@ describe("against a fake door", () => {
     expect(r.contract.status).toBe("pass");
   });
 
-  test("an edit the door does not answer in time is not a refusal: its page is still awaited and counted", async () => {
-    const out = await checkOnce(argsFor(start({ slowEditMs: 600 }).url), 1, { ...fast, requestTimeoutMs: 200 });
+  test("an edit the door does not answer in time is not a refusal: its page is awaited before the next step, and counted", async () => {
+    const door = start({ slowEdit: { answerMs: 600, applyMs: 400 } });
+    const out = await checkOnce(argsFor(door.url), 1, { ...fast, requestTimeoutMs: 200 });
     expect(byId(out.results).plan_edit).toMatchObject({ status: "pass", detail: expect.stringContaining("on_call_changed → child_a") });
+    // The request gave up at 200 ms and the page came at 400 ms: the logistics request waited for the page.
+    const paged = door.log.indexOf("page on_call_changed child_a");
+    expect(paged).toBeGreaterThan(-1);
+    expect(paged).toBeLessThan(door.log.indexOf("req /api/logistics"));
   });
 
   test("responses are validated: a 2xx that fails its route's schema and an error body that is not an ApiError fail the contract beat", async () => {
@@ -767,7 +903,8 @@ describe("against a fake door", () => {
   });
 
   test("drill mode attaches mid-incident with the token, backfills what it missed (the glass row too), and waits for the people", async () => {
-    const door = start({ mode: "drill", reRing: false });
+    // A family drill has real Box: the access window is required, and Ada's save in Box is not on the door's clock.
+    const door = start({ mode: "drill", reRing: false, backends: { box: "gateway" } });
     door.open();
     await Bun.sleep(150);
     const run = checkOnce(argsFor(door.url, ["--mode", "drill", "--token", tokenFor("incident")]), 1, fast);
@@ -779,12 +916,29 @@ describe("against a fake door", () => {
     door.resolve();
     const out = await run;
     const r = byId(out.results);
-    for (const b of ["pages_first", "er_sheet", "rering", "postmortem", "lessons_kept", "glass_gone", "outside_window", "contract"] as const) expect(r[b].status).toBe("pass");
+    for (const b of ["access_before", "pages_first", "er_sheet", "rering", "access_during", "postmortem", "lessons_kept", "access_after", "glass_gone", "outside_window", "contract"] as const) expect(r[b].status).toBe("pass");
     expect(r.ack.detail).toContain("child_b acked");
-    expect(r.plan_edit).toMatchObject({ status: "pass", detail: expect.stringContaining("save time unknown") });
+    expect(r.plan_edit).toMatchObject({ status: "pass", detail: expect.stringContaining("(not timed: a Box save is not on the door's clock)") });
     expect(r.lessons_kept.detail).toContain("in fam-family01");
     expect(r.ask_answered.status).toBe("fail");
     expect(r.logistics_memory.status).toBe("fail");
+  });
+
+  test("watching a demo with the fake Box: the plan edit is timed from the door's fake_edit crossing, on the door's clock", async () => {
+    const door = start({ reRing: false });
+    door.open();
+    await Bun.sleep(150);
+    const run = checkOnce(argsFor(door.url, ["--mode", "drill", "--token", tokenFor("demo")]), 1, fast);
+    await Bun.sleep(150);
+    door.ackFirst();
+    door.scriptedEdit();
+    door.reRing();
+    await Bun.sleep(100);
+    door.resolve();
+    const out = await run;
+    expect(byId(out.results).plan_edit).toMatchObject({ status: "pass", detail: expect.stringContaining("after the fake_edit reached the glass (door clock; the press is not on the stream); budget 7.0 s") });
+    expect(out.timings.ms.fake_edit_to_on_call_changed_door).toBeGreaterThanOrEqual(0);
+    expect(out.timings.ms.edit_to_on_call_changed).toBeNull();
   });
 });
 

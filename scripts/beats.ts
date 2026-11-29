@@ -16,7 +16,9 @@
  * Required beats: the access window (403 before, 200 during, 403 after) needs the Box connector, so it is required
  * when /health says box=gateway; Setup A also requires the door's own 403. The local-model answer is required when
  * the shelf is not off. "Lessons superseded" is required on the second run (--runs 2). The proof buttons of the
- * 68-76 s shot are shown but never required. Everything else is required in every run. The postmortem and
+ * 68-76 s shot are shown but never required. Everything else is required in every run. The plan edit must page
+ * child_a, timed from the checker's own edit (demo, fake Box) or from the door's fake_edit crossing (watching, fake
+ * Box); with real Box it is not timed, and the detail says so. The postmortem and
  * box_writes_outside_window come from the `postmortem` UI event (or IncidentView.postmortem after a reload), kept and
  * superseded from the `lessons` UI event.
  *
@@ -476,10 +478,10 @@ export function erSheetSeenOf(events: readonly Seen[], id: string): number | nul
 
 /**
  * The first escalation or re-ring. Any of: a page_escalated event; an escalation page; a page marked escalated; an
- * escalated phone; an ack-tracked page delivered again while still unacked (the door's pager re-sends the same page,
- * same page_id and sent_at, with acked_at null; an ack update carries acked_at); or a new ack-tracked page to the
- * same role with a later sent_at. A second delivery counts only when the stream carried it: a reload's copy of a page
- * is its latest state, not another delivery.
+ * escalated phone; an ack-tracked page delivered again while still unacked (W6's pager re-sends the same page_id with
+ * acked_at null and a new sent_at; an ack update carries acked_at); or a new ack-tracked page to the same role with a
+ * later sent_at. A second delivery counts only when the stream carried it: a reload's copy of a page is its latest
+ * state, not another delivery.
  */
 export function reRingOf(events: readonly Seen[], id: string): { rx: number; how: string } | null {
   const found: Array<{ rx: number; how: string }> = [];
@@ -543,7 +545,7 @@ export const BEAT_LABELS: Readonly<Record<BeatId, string>> = {
   rering: "one escalation or re-ring",
   access_during: "access during: glass 200",
   ask_answered: "an ASK answered",
-  plan_edit: "plan edit pages the new #1 ≤ poll + 2 s",
+  plan_edit: "plan edit pages the new #1",
   logistics_memory: "logistics answer from memory",
   model_answer: "local-model answer in Box",
   proofs: "proof buttons inside the glass",
@@ -704,18 +706,54 @@ function askAnsweredCheck(events: readonly Seen[], ctx: RunContext, id: string):
   return { ok: true, detail: `${e.role} answered ${e.verdict}: ${e.step}${ctx.verdictAt === null ? "" : `, ${secs(answered.rx - ctx.verdictAt)} after the tap`}` };
 }
 
-function planEditCheck(events: readonly Seen[], ctx: RunContext, id: string): Check {
+/** The on_call_changed page of the plan edit: the first after the checker's own edit (demo), else after plan_changed. */
+function planEditPage(events: readonly Seen[], ctx: RunContext, id: string): Hit<"page"> | null {
+  const after = ctx.editAt ?? timelineOf(events, id, "plan_changed")?.rx ?? null;
+  return after === null ? null : pageOf(events, id, "on_call_changed", after);
+}
+
+/**
+ * The door's crossing for a scripted edit (door → glass, kind fake_edit, passed), the last one at or before `atMs` on
+ * the door's clock: with the fake Box, when the edit reached the glass. The press on /drill itself is not on the stream.
+ */
+export function fakeEditCrossingOf(events: readonly Seen[], id: string, atMs: number): Hit<"airlock"> | null {
+  const c = (s: Hit<"airlock">) => s.ev.crossing;
+  return ofType(events, "airlock", id).filter((s) => c(s).from === "door" && c(s).to === "glass" && c(s).kind === "fake_edit" && c(s).verdict === "pass" && Date.parse(c(s).at) <= atMs).at(-1) ?? null;
+}
+
+/**
+ * How fast the edit paged the new #1. The checker's own edit (demo, fake Box): from its POST to the page arriving.
+ * Watching with the fake Box: from the fake_edit crossing to the page's sent_at, both on the door's clock. With real
+ * Box the save is not on the door's clock, so the beat is not timed, and says so.
+ */
+function planEditTiming(events: readonly Seen[], ctx: RunContext, id: string, page: Hit<"page">): Check {
+  const budget = `budget ${secs(PLAN_EDIT_BUDGET_MS)}`;
+  const sentAt = Date.parse(page.ev.page.sent_at);
+  const crossing = fakeEditCrossingOf(events, id, sentAt);
   if (ctx.editAt !== null) {
-    const page = pageOf(events, id, "on_call_changed", ctx.editAt);
-    if (!page) return { ok: false, detail: `no on_call_changed page after the ${ADA_EDIT.edit_id} edit` };
     const ms = page.rx - ctx.editAt;
-    const okRole = page.ev.page.role === ADA_EDIT.new_first;
-    return { ok: okRole && ms <= PLAN_EDIT_BUDGET_MS, detail: `on_call_changed → ${page.ev.page.role}${okRole ? "" : ` (expected ${ADA_EDIT.new_first})`} ${secs(ms)} after the edit; budget ${secs(PLAN_EDIT_BUDGET_MS)}` };
+    const queued = crossing && crossing.rx >= ctx.editAt ? ` (the edit reached the glass ${secs(crossing.rx - ctx.editAt)} after the POST)` : "";
+    return { ok: ms <= PLAN_EDIT_BUDGET_MS, detail: `${secs(ms)} after the edit${queued}; ${budget}` };
   }
+  if (ctx.backends?.box !== "fake") return { ok: true, detail: "(not timed: a Box save is not on the door's clock)" };
+  if (!crossing) return { ok: false, detail: "(fake Box, but no fake_edit crossing to time it from)" };
+  const ms = sentAt - Date.parse(crossing.ev.crossing.at);
+  return { ok: ms <= PLAN_EDIT_BUDGET_MS, detail: `${secs(ms)} after the fake_edit reached the glass (door clock; the press is not on the stream); ${budget}` };
+}
+
+/** The Ada beat: plan.md's edit makes child_a #1, and the door pages her on_call_changed, in time when it can be timed. */
+function planEditCheck(events: readonly Seen[], ctx: RunContext, id: string): Check {
   const changed = timelineOf(events, id, "plan_changed");
-  const page = changed ? pageOf(events, id, "on_call_changed", changed.rx) : null;
-  if (!changed || !page) return { ok: false, detail: changed ? "plan_changed, but no on_call_changed page after it" : "no plan_changed event (a person edits plan.md in Box)" };
-  return { ok: true, detail: `${changed.ev.event.role} edited plan.md; on_call_changed → ${page.ev.page.role} ${secs(page.rx - changed.rx)} after plan_changed (save time unknown)` };
+  const page = planEditPage(events, ctx, id);
+  if (!page) {
+    if (ctx.editAt !== null) return { ok: false, detail: `no on_call_changed page after the ${ADA_EDIT.edit_id} edit` };
+    return { ok: false, detail: changed ? "plan_changed, but no on_call_changed page after it" : "no plan_changed event (a person edits plan.md in Box)" };
+  }
+  const role = page.ev.page.role;
+  const okRole = role === ADA_EDIT.new_first;
+  const editor = changed ? `${changed.ev.event.role ?? "?"} edited plan.md; ` : "";
+  const timing = planEditTiming(events, ctx, id, page);
+  return { ok: okRole && timing.ok, detail: `${editor}on_call_changed → ${role}${okRole ? "" : ` (expected ${ADA_EDIT.new_first})`} ${timing.detail}` };
 }
 
 function logisticsCheck(events: readonly Seen[], ctx: RunContext, id: string): Check {
@@ -900,6 +938,9 @@ export function timingsOf(rec: Recorder, ctx: RunContext, results: BeatResult[],
   const from = glassBornAt(ev, id);
   const to = glassGoneOf(ev, id)?.ev.row.gone_at ?? null;
   const logistics = ofType(ev, "logistics", id).find((s) => s.ev.answer.query_id === ctx.logisticsQueryId);
+  const editPage = planEditPage(ev, ctx, id);
+  const editSent = editPage ? Date.parse(editPage.ev.page.sent_at) : null;
+  const editCrossing = editSent === null ? null : fakeEditCrossingOf(ev, id, editSent);
   const answer = ofType(ev, "answer", id).find((s) => s.ev.q_id === ctx.askQid);
   const pm = postmortemOf(ev, id);
   const lessons = lessonsOf(ev, id);
@@ -930,7 +971,8 @@ export function timingsOf(rec: Recorder, ctx: RunContext, results: BeatResult[],
       first_decision: since(ofType(ev, "decision", id)[0]?.rx, ctx.t0),
       rering_after_first_page: since(reRingOf(ev, id)?.rx, firstPage),
       verdict_to_answered: since(timelineOf(ev, id, "ask_answered")?.rx, ctx.verdictAt),
-      edit_to_on_call_changed: since(ctx.editAt === null ? null : pageOf(ev, id, "on_call_changed", ctx.editAt)?.rx, ctx.editAt),
+      edit_to_on_call_changed: since(editPage?.rx, ctx.editAt),
+      fake_edit_to_on_call_changed_door: editSent === null || editCrossing === null ? null : editSent - Date.parse(editCrossing.ev.crossing.at),
       logistics_seen: since(logistics?.rx, ctx.logisticsAt),
       logistics_desk: logistics?.ev.answer.latency_ms ?? null,
       model_ready: since(modelReadyOf(ev, id), ctx.t0),
