@@ -31,6 +31,7 @@ import {
   type ShelfBackend,
 } from "../shared/contracts.ts";
 import { UsageError } from "./args.ts";
+import { parseFamily } from "./devhome.ts";
 import { deployApp, type AppFile, type Check, type DeployOptions, type DeployResult } from "./deploy.ts";
 
 export const DOOR_SERVICE = "door";
@@ -108,6 +109,22 @@ function walk(dir: string, base = dir): string[] {
       const p = join(dir, n);
       return statSync(p).isDirectory() ? walk(p, base) : [relative(base, p)];
     });
+}
+
+/**
+ * The Demo Family with its Box user ids replaced (`--box-users child_b=<id>,child_a=<id>`, W6): the fake seed's ids
+ * (u-ben, u-ada, u-mom) mean nothing to real Box, and the glass names who edited plan.md by these ids. Every role named
+ * must be on the roster; roles not named keep their ids. The result passes V.family and familyIssues() again.
+ */
+export function withBoxUsers(family: FamilyConfig, spec: string): FamilyConfig {
+  const ids = new Map<string, string>();
+  for (const part of spec.split(",")) {
+    const m = /^([a-z_]+)=(\S+)$/.exec(part.trim()); // the id's own pattern is V.family's, checked below
+    if (!m) throw new UsageError(`--box-users: "${part}" is not role=<box user id>`);
+    if (!family.roster.some((r) => r.role === m[1])) throw new UsageError(`--box-users: ${m[1]} is not on ${family.family_id}'s roster`);
+    ids.set(m[1]!, m[2]!);
+  }
+  return parseFamily(JSON.stringify({ ...family, roster: family.roster.map((r) => (ids.has(r.role) ? { ...r, box_user_id: ids.get(r.role)! } : r)) }), `${family.family_id} with --box-users`);
 }
 
 export interface DoorSources {

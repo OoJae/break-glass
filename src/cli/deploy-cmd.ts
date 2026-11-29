@@ -6,7 +6,7 @@ import { buildBundle } from "./bundle.ts";
 import type { DeployResult } from "./deploy.ts";
 import { deployDesk, deployDeskFromHome } from "./desk.ts";
 import { DEMO_FAMILY_SOURCE, loadFamily } from "./devhome.ts";
-import { chooseBackends, deployDoor } from "./door.ts";
+import { chooseBackends, deployDoor, withBoxUsers } from "./door.ts";
 import { userPath, type CliIo, type Command } from "./io.ts";
 
 export function printDeploy(io: CliIo, r: DeployResult): number {
@@ -35,7 +35,10 @@ export async function deskProd(args: Args, io: CliIo): Promise<DeployResult> {
 }
 
 async function doorProd(args: Args, io: CliIo): Promise<DeployResult> {
-  const { demo, real } = prodFamilies(args, io);
+  const families = prodFamilies(args, io);
+  const boxUsers = flagValue(args, "box-users");
+  const demo = boxUsers ? withBoxUsers(families.demo, boxUsers) : families.demo;
+  const real = families.real;
   const fleet = io.fleet();
   const pager = flagValue(args, "pager");
   const box = flagValue(args, "box");
@@ -58,7 +61,7 @@ async function doorProd(args: Args, io: CliIo): Promise<DeployResult> {
 
 export const deployCommand: Command = {
   summary: "bundle + files → the desk (hg-dev or bgx-desk) or the door (bg-door), restart the hardened service, check, roll back on failure",
-  usage: "deploy desk --dev|--prod [--family <family.json>] [--bundle <desk.js>] | deploy door --prod [--pager webphones|pushover] [--box fake|gateway] [--shelf off|push] [--family <family.json>] [--max-glasses <n>]",
+  usage: "deploy desk --dev|--prod [--family <family.json>] [--bundle <desk.js>] | deploy door --prod [--pager webphones|pushover] [--box fake|gateway] [--shelf off|push] [--family <family.json>] [--box-users <role>=<id>,…] [--max-glasses <n>]",
   async run(args, io) {
     const what = args.positional[0];
     const mode = targetMode(args);

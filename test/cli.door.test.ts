@@ -2,7 +2,22 @@ import { describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { chooseBackends, deployDoor, DOOR_ENV_FILE, doorEnv, doorFiles, doorHealth, doorServiceDef, envFileText, HEALTH_ARGV, parseHealth, SHELF_MANIFEST_PATH, type DoorBackendChoice, type DoorSources } from "../src/cli/door.ts";
+import {
+  chooseBackends,
+  deployDoor,
+  DOOR_ENV_FILE,
+  doorEnv,
+  doorFiles,
+  doorHealth,
+  doorServiceDef,
+  envFileText,
+  HEALTH_ARGV,
+  parseHealth,
+  SHELF_MANIFEST_PATH,
+  withBoxUsers,
+  type DoorBackendChoice,
+  type DoorSources,
+} from "../src/cli/door.ts";
 import { loadFamily } from "../src/cli/devhome.ts";
 import { REPO_ROOT } from "../src/cli/io.ts";
 import { backendsFromEnv, isHardened, PATHS, type ExecResult } from "../src/shared/contracts.ts";
@@ -70,6 +85,18 @@ describe("the door service", () => {
     expect(files.find((f) => f.path === PATHS.door.demoFamily)?.mode).toBe("0600");
     expect(() => doorFiles({ ...sources(), family: DEMO })).toThrow("must be a real family");
     expect(() => doorFiles({ ...sources(), demoFamily: { ...DEMO, family_id: "fam-x" } })).toThrow("is family fam-x");
+  });
+});
+
+describe("--box-users", () => {
+  test("replaces the Demo Family's fake Box ids by role, keeps the rest, and refuses roles not on the roster", () => {
+    const real = withBoxUsers(DEMO, "child_b=29211450122,child_a=29211450123");
+    const id = (role: string) => real.roster.find((r) => r.role === role)?.box_user_id;
+    expect([id("child_b"), id("child_a")]).toEqual(["29211450122", "29211450123"]);
+    expect(id("spouse")).toBe(DEMO.roster.find((r) => r.role === "spouse")?.box_user_id);
+    expect(() => withBoxUsers(DEMO, "uncle=1")).toThrow("not on demo's roster");
+    expect(() => withBoxUsers(DEMO, "child_b")).toThrow("is not role=<box user id>");
+    expect(() => withBoxUsers(DEMO, "child_b=no<id>")).toThrow("box_user_id");
   });
 });
 
