@@ -179,8 +179,10 @@ export async function startGlass(opts: GlassOptions = {}): Promise<GlassHandle> 
       backend: incident.shelf.backend,
       modelId: incident.shelf.model_id,
       root: opts.root ?? PATHS.glass.root,
-      onChange: (model) => {
+      onChange: (model, error) => {
         state.model = model;
+        // The reason a model failed goes out in the status (the phase stays as it was: the incident goes on).
+        if (error) state.error ??= error;
         if (model === "ready") state.timings.model_ready = sinceStart();
         if (state.phase === "steady") report("steady");
       },

@@ -298,6 +298,35 @@ describe("the shelf from the loop, and I-18 with a model that is actually ready"
     expect(received).toEqual([manifest]);
   }, 12_000);
 
+  test("push: a warm-up that fails says why in the status (error model_failed), and the incident goes on (phase steady)", async () => {
+    // The live push of 11:05 UTC ended in model failed with error null, so the door could not tell why (W2-WARMUP).
+    const box = memoryBox(loadSeed(), () => new Date(OPENED + 5_000));
+    const failing = (o: ShelfOptions): Shelf => {
+      let state: ModelState = "waiting";
+      const set = (s: ModelState, e?: "model_failed") => {
+        state = s;
+        o.onChange?.(s, e);
+      };
+      return {
+        get state() {
+          return state;
+        },
+        model: null,
+        pull: async () => {},
+        receive: async () => set("loading"),
+        warm: async () => set("failed", "model_failed"),
+        stop: async () => {},
+      };
+    };
+    const r = await rig(box, { incident: { ...loadIncident(), shelf: { ...loadIncident().shelf, backend: "push" } }, shelf: failing });
+    await ready(r.shm);
+    expect(statuses(r.shm)[0]).toMatchObject({ phase: "er_sheet", model: "waiting", error: null });
+    await r.send("shelf_ready", { backend: "push", model_id: "qwen3:4b-instruct", embed_model: null, files: [{ path: "runtime/bin/ollama", sha256: "0".repeat(64), bytes: 1, chunks: 1, mode: "0755" }] });
+    const st = await until(() => statuses(r.shm).find((s) => s.model === "failed"), 8_000);
+    expect(st).toMatchObject({ phase: "steady", model: "failed", error: "model_failed" });
+    expect(r.glass.phase).toBe("steady");
+  }, 12_000);
+
   test("the sheet in Box is the same when the model is ready before it is rendered (registry-phase) as with the shelf off", async () => {
     const off = memoryBox(loadSeed(), () => new Date(OPENED + 5_000));
     const on = memoryBox(loadSeed(), () => new Date(OPENED + 5_000));

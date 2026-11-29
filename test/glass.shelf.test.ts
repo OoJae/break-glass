@@ -7,12 +7,12 @@
  */
 import { afterEach, describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, statSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, lstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, readlinkSync, readSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ANSWER_NUM_PREDICT, KEEP_ALIVE, localModel, MEDICAL_NUM_PREDICT, MEM_FLOOR_BYTES, PLAN_NOTES_MAX_CHARS, PLAN_NUM_PREDICT, answerSchema, planNotesSchema } from "../src/glass/model.ts";
-import { OLLAMA_HOST, OLLAMA_RELEASE, ShelfMismatchError, createShelf, extractTar, fetchRuntime, joinShelf, keepRuntimeMember } from "../src/glass/shelf.ts";
-import { chunkName, type ModelState, type ShelfFile } from "../src/shared/contracts.ts";
+import { OLLAMA_HOST, OLLAMA_RELEASE, ShelfMismatchError, createShelf, extractTar, fetchRuntime, isElfProgram, joinShelf, keepRuntimeMember, shelfMode } from "../src/glass/shelf.ts";
+import { chunkName, type GlassError, type ModelState, type ShelfFile } from "../src/shared/contracts.ts";
 
 const realFetch = globalThis.fetch;
 afterEach(() => {
@@ -169,6 +169,100 @@ describe("push: join the chunks, check, chmod", () => {
     const shelf = createShelf({ backend: "push", modelId: "qwen3:4b-instruct", root, deps: { fetch: shelfFetch().f, spawn: () => (spawned++, { kill: () => {}, exited: new Promise(() => {}) }) } });
     await shelf.receive({ backend: "push", model_id: "qwen3:4b-instruct", embed_model: null, files: [file] });
     expect([shelf.state, spawned]).toEqual(["failed", 0]);
+  });
+
+  /** The start of an ELF file: 64-bit little-endian, e_type 2 (EXEC) or 3 (DYN), and program headers of these p_types. */
+  const elf = (type: 2 | 3, phdrs: number[] = []): Uint8Array => {
+    const b = new Uint8Array(64 + phdrs.length * 56 + 16);
+    const v = new DataView(b.buffer);
+    b.set([0x7f, 0x45, 0x4c, 0x46, 2, 1, 1], 0);
+    v.setUint16(16, type, true);
+    v.setBigUint64(32, 64n, true);
+    v.setUint16(54, 56, true);
+    v.setUint16(56, phdrs.length, true);
+    phdrs.forEach((t, i) => v.setUint32(64 + i * 56, t, true));
+    return b;
+  };
+  const PT = { LOAD: 1, DYNAMIC: 2, INTERP: 3, PHDR: 6 } as const;
+  const one = (shelfDir: string, path: string, bytes: Uint8Array, mode: ShelfFile["mode"]): ShelfFile => {
+    const at = join(shelfDir, chunkName(path, 0));
+    mkdirSync(join(at, ".."), { recursive: true });
+    writeFileSync(at, bytes);
+    return { path, sha256: sha(bytes), bytes: bytes.byteLength, chunks: 1, mode };
+  };
+
+  test("W2-WARMUP: llama-server, 0644 in W5's manifest, is joined executable, so the warm-up reaches ready", async () => {
+    // Live, 11:07 UTC: every file passed its sha256, `ollama serve` answered, and the 1-token chat failed 5.5 s later.
+    // Ollama 0.40.19 starts runtime/lib/ollama/llama-server for each model; with mode 0644 it answers HTTP 500
+    // "error starting llama-server: fork/exec …: permission denied" (MEASURED on hg-dev, 14:40 UTC). The warm stub does
+    // what Ollama does: it refuses to start a runner that is not executable.
+    const root = tmp("glass-shelf-");
+    const shelfDir = join(root, "shelf");
+    const files = [
+      one(shelfDir, "runtime/bin/ollama", elf(2), "0755"),
+      one(shelfDir, "runtime/lib/ollama/llama-server", elf(2), "0644"),
+      one(shelfDir, "runtime/lib/ollama/libllama.so.1.0.0", elf(3, [PT.LOAD, PT.DYNAMIC]), "0644"),
+      one(shelfDir, "models/blobs/sha256-abc", new TextEncoder().encode("GGUF weights"), "0644"),
+    ];
+    const runner = join(root, "ollama", "runtime", "lib", "ollama", "llama-server");
+    const seen: Array<[ModelState, GlassError | null]> = [];
+    const shelf = createShelf({
+      backend: "push",
+      modelId: "qwen3:4b-instruct",
+      root,
+      onChange: (s, e) => seen.push([s, e ?? null]),
+      log: () => {},
+      deps: {
+        fetch: shelfFetch().f,
+        spawn: () => ({ kill: () => {}, exited: new Promise(() => {}) }),
+        warm: async () => {
+          if ((statSync(runner).mode & 0o111) === 0) throw new Error(`ollama-local POST /api/chat → 500: error starting llama-server: fork/exec ${runner}: permission denied`);
+        },
+      },
+    });
+    await shelf.receive({ backend: "push", model_id: "qwen3:4b-instruct", embed_model: null, files });
+    await shelf.warm();
+    expect(seen).toEqual([["verifying", null], ["loading", null], ["ready", null]]);
+    const mode = (p: string) => (statSync(join(root, "ollama", p)).mode & 0o777).toString(8);
+    expect(files.map((f) => mode(f.path))).toEqual(["755", "755", "644", "644"]);
+  });
+
+  test("shelfMode: only an ELF program under runtime/ gains x (EXEC, or DYN with PT_INTERP); libraries, text and blobs keep the manifest's mode", () => {
+    const m = (path: string, head: Uint8Array, mode: ShelfFile["mode"] = "0644") => shelfMode({ path, mode }, head).toString(8);
+    expect(m("runtime/lib/ollama/llama-server", elf(2))).toBe("755");
+    expect(m("runtime/lib/ollama/a-pie-program", elf(3, [PT.PHDR, PT.INTERP, PT.LOAD]))).toBe("755");
+    expect(m("runtime/bin/ollama", elf(2), "0755")).toBe("755");
+    expect(m("runtime/lib/ollama/libggml-base.so.1", elf(3, [PT.LOAD, PT.DYNAMIC]))).toBe("644");
+    expect(m("runtime/lib/ollama/LLAMA_CPP_LICENSE", new TextEncoder().encode("MIT License\n".repeat(8)))).toBe("644");
+    expect(m("models/blobs/sha256-abc", elf(2))).toBe("644");
+    expect(m("runtime/lib/ollama/short", elf(2).subarray(0, 20))).toBe("644");
+    // Real bytes: this Bun is an ELF program on Linux (hg-dev, the glass) and a Mach-O file on macOS.
+    const head = new Uint8Array(64 * 1024);
+    const fd = openSync(process.execPath, "r");
+    const n = readSync(fd, head, 0, head.byteLength, 0);
+    closeSync(fd);
+    expect(isElfProgram(head.subarray(0, n))).toBe(process.platform === "linux");
+  });
+
+  test("a failed shelf says why: model_sha_mismatch for a file that fails its check, model_failed for a failed warm-up", async () => {
+    const run = async (bad: "sha" | "warm") => {
+      const root = tmp("glass-shelf-");
+      const file = one(join(root, "shelf"), "runtime/bin/ollama", elf(2), "0755");
+      const seen: Array<[ModelState, GlassError | null]> = [];
+      const shelf = createShelf({
+        backend: "push",
+        modelId: "qwen3:4b-instruct",
+        root,
+        onChange: (s, e) => seen.push([s, e ?? null]),
+        log: () => {},
+        deps: { fetch: shelfFetch().f, spawn: () => ({ kill: () => {}, exited: new Promise(() => {}) }), warm: async () => Promise.reject(new Error("HTTP 500")) },
+      });
+      await shelf.receive({ backend: "push", model_id: "qwen3:4b-instruct", embed_model: null, files: [bad === "sha" ? { ...file, sha256: "1".repeat(64) } : file] });
+      await shelf.warm();
+      return seen.at(-1);
+    };
+    expect(await run("sha")).toEqual(["failed", "model_sha_mismatch"]);
+    expect(await run("warm")).toEqual(["failed", "model_failed"]);
   });
 
   test("off: no server, no model, and shelf_ready is ignored", async () => {

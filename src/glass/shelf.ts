@@ -3,7 +3,8 @@
  *
  *   push            the door writes 16 MiB chunks to <root>/shelf/<path>.partNNNN, then sends shelf_ready with the
  *                   manifest. The glass joins each file into <root>/ollama/<path>, checks its size and sha256, chmods
- *                   it, starts `ollama serve` and warms the model with a 1-token chat.
+ *                   it (an ELF program in the runtime always gets x: shelfMode), starts `ollama serve` and warms the
+ *                   model with a 1-token chat.
  *   registry-phase  before the binder gate opens, while egress is still open: fetch the Ollama CPU runtime by plain
  *                   HTTPS (the pinned release archive, sha256-checked, only bin/ollama and the CPU libraries kept, with
  *                   no sudo and no install.sh), start `ollama serve`, pull the model from the registry. The door locks
@@ -14,11 +15,11 @@
  * Weights and the runtime are on disk (<root>/ollama); nothing here holds family text.
  */
 import { createHash } from "node:crypto";
-import { chmod, mkdir, open, readFile, rm, symlink } from "node:fs/promises";
+import { chmod, mkdir, open, readFile, rm, symlink, type FileHandle } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { once } from "node:events";
 import { createZstdDecompress } from "node:zlib";
-import { chunkName, type ModelId, type ModelState, type ShelfBackend, type ShelfFile, type ShelfReady } from "../shared/contracts.ts";
+import { chunkName, type GlassError, type ModelId, type ModelState, type ShelfBackend, type ShelfFile, type ShelfReady } from "../shared/contracts.ts";
 import { localModel, warmModel, type GlassModel } from "./model.ts";
 
 export const OLLAMA_HOST = "127.0.0.1:11434";
@@ -60,8 +61,11 @@ export interface ShelfOptions {
   modelId: ModelId;
   /** The disk root (PATHS.glass.root): chunks in <root>/shelf, the joined shelf in <root>/ollama. */
   root: string;
-  /** Called on every state change (the glass reports it in its status). */
-  onChange?: (state: ModelState) => void;
+  /**
+   * Called on every state change (the glass reports it in its status). With "failed" comes the status error:
+   * model_sha_mismatch when a pushed file or the runtime archive failed its check, else model_failed.
+   */
+  onChange?: (state: ModelState, error?: GlassError) => void;
   /** The registry-phase runtime archive (default OLLAMA_RELEASE). */
   release?: { url: string; sha256: string };
   /** Progress and timings, one line each (no family text ever reaches the shelf). Default: stderr. */
@@ -75,15 +79,15 @@ export function createShelf(opts: ShelfOptions): Shelf {
   let state: ModelState = opts.backend === "off" ? "off" : "waiting";
   let server: { kill(): void } | null = null;
   let model: GlassModel | null = null;
-  const set = (s: ModelState) => {
+  const set = (s: ModelState, error?: GlassError) => {
     if (s === state) return;
     state = s;
-    opts.onChange?.(s);
+    opts.onChange?.(s, error);
   };
   const log = opts.log ?? ((line: string) => console.error(`glass shelf: ${line}`));
   const failed = (err: unknown) => {
     log((err as Error).message);
-    set("failed");
+    set("failed", err instanceof ShelfMismatchError ? "model_sha_mismatch" : "model_failed");
   };
   const timed = async <T>(what: string, f: () => Promise<T>): Promise<T> => {
     const t0 = performance.now();
@@ -200,20 +204,22 @@ export async function pullModel(f: typeof fetch, id: ModelId, verifying: () => v
 // push: join, check, chmod
 // ---------------------------------------------------------------------------------------------
 
-/** Join each manifest file from its chunks, check bytes and sha256, chmod it, then delete its chunks. */
+/** Join each manifest file from its chunks, check bytes and sha256, chmod it (shelfMode), then delete its chunks. */
 export async function joinShelf(files: readonly ShelfFile[], shelfDir: string, ollamaDir: string): Promise<void> {
   for (const file of files) {
     const dest = safeJoin(ollamaDir, file.path);
     await mkdir(dirname(dest), { recursive: true });
     const hash = createHash("sha256");
     let bytes = 0;
+    let head: Uint8Array = new Uint8Array(0);
     const out = await open(dest, "w", 0o600);
     try {
       for (let i = 0; i < file.chunks; i++) {
         const chunk = await readFile(safeJoin(shelfDir, chunkName(file.path, i)));
         hash.update(chunk);
         bytes += chunk.byteLength;
-        await out.write(chunk);
+        if (i === 0) head = chunk.subarray(0, ELF_HEAD_BYTES);
+        await writeAll(out, chunk);
       }
     } finally {
       await out.close();
@@ -223,9 +229,54 @@ export async function joinShelf(files: readonly ShelfFile[], shelfDir: string, o
       await rm(dest, { force: true });
       throw new ShelfMismatchError(`${file.path}: ${bytes} B with sha256 ${sha}, expected ${file.bytes} B with ${file.sha256}`);
     }
-    await chmod(dest, Number.parseInt(file.mode, 8));
+    await chmod(dest, shelfMode(file, head));
     for (let i = 0; i < file.chunks; i++) await rm(safeJoin(shelfDir, chunkName(file.path, i)), { force: true });
   }
+}
+
+/** A write may be short: loop until the whole chunk is on disk (the sha256 is of the chunks read, so this must hold). */
+async function writeAll(out: FileHandle, chunk: Uint8Array): Promise<void> {
+  for (let at = 0; at < chunk.byteLength; ) {
+    const { bytesWritten } = await out.write(chunk, at, chunk.byteLength - at);
+    if (bytesWritten <= 0) throw new Error(`a shelf write made no progress at byte ${at}`);
+    at += bytesWritten;
+  }
+}
+
+/** Enough of a file's start to read its ELF header and program headers. */
+const ELF_HEAD_BYTES = 64 * 1024;
+
+/**
+ * The mode a joined file gets: the manifest's, except that an ELF program under runtime/ is always executable (x
+ * wherever r is set). Ollama 0.40.19 runs every model in a separate runtime/lib/ollama/llama-server process. W5's
+ * `shelf build` writes 0644 for every file but bin/ollama, and with that mode `ollama serve` still answers /api/version
+ * but every chat fails: HTTP 500 "error starting llama-server: fork/exec …/llama-server: permission denied" (MEASURED on
+ * hg-dev 14:40 UTC with the shelf's layout and modes; 0755 → 200). The content is already checked by its sha256, so
+ * this only lets the runtime run what the door sent. A model blob is never made executable.
+ */
+export function shelfMode(file: Pick<ShelfFile, "path" | "mode">, head: Uint8Array): number {
+  const mode = Number.parseInt(file.mode, 8);
+  return file.path.startsWith("runtime/") && isElfProgram(head) ? mode | ((mode & 0o444) >> 2) : mode;
+}
+
+/** An ELF executable: type EXEC, or DYN with a PT_INTERP program header (a PIE program; a shared library has none). */
+export function isElfProgram(b: Uint8Array): boolean {
+  if (b.byteLength < 52 || b[0] !== 0x7f || b[1] !== 0x45 || b[2] !== 0x4c || b[3] !== 0x46) return false;
+  const wide = b[4] === 2;
+  const le = b[5] === 1;
+  const v = new DataView(b.buffer, b.byteOffset, b.byteLength);
+  const type = v.getUint16(16, le);
+  if (type === 2) return true;
+  if (type !== 3 || (wide && b.byteLength < 64)) return false;
+  const phoff = wide ? Number(v.getBigUint64(32, le)) : v.getUint32(28, le);
+  const size = v.getUint16(wide ? 54 : 42, le);
+  const count = v.getUint16(wide ? 56 : 44, le);
+  for (let i = 0; i < count; i++) {
+    const at = phoff + i * size;
+    if (at + 4 > b.byteLength) return false;
+    if (v.getUint32(at, le) === 3) return true;
+  }
+  return false;
 }
 
 export class ShelfMismatchError extends Error {
