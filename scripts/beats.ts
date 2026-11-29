@@ -16,8 +16,13 @@
  * Required beats: the access window (403 before, 200 during, 403 after) needs the Box connector, so it is required
  * when /health says box=gateway; Setup A also requires the door's own 403. The local-model answer is required when
  * the shelf is not off. "Lessons superseded" is required on the second run (--runs 2). Everything else is required
- * in every run. Exit code: 0 when every required beat passed, 1 when one failed or is blocked, 2 on bad arguments or
- * an unreachable door. A door whose /health version starts with "fake" makes the timings JSON synthetic: true.
+ * in every run. The postmortem and box_writes_outside_window come from the `postmortem` UI event (or
+ * IncidentView.postmortem after a reload), kept and superseded from the `lessons` UI event.
+ *
+ * A /health that fails its schema, or backends that contradict --setup, fail the run before anything is driven. A
+ * dropped event stream is reopened with the same token and backfilled from GET /api/incidents/:id; the gap is noted.
+ * Exit code: 0 when every required beat passed, 1 when one failed, 2 on bad arguments, a door that does not answer
+ * at all, or a bug in the checker. A door whose /health version starts with "fake" makes the timings synthetic: true.
  */
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
@@ -25,12 +30,13 @@ import { stableStringify } from "../src/core/schema.ts";
 import {
   API_ROUTES,
   BOXMOUNT_POLL_MS,
+  DESK_SPRITE,
+  DEV_DESK_SPRITE,
   NEED_KINDS,
   PAGE_TEMPLATES,
   PATTERNS,
   TEMPLATE_IDS,
   TEXT_PATTERNS,
-  UI_EVENT_TYPES,
   V,
   displayText,
   validateApi,
@@ -38,6 +44,7 @@ import {
   type AccessRow,
   type ApiError,
   type Backends,
+  type ComputerRow,
   type DecisionRecord,
   type DemoResponse,
   type EventType,
@@ -63,11 +70,13 @@ export const ADA_EDIT = { edit_id: "ada_first_tonight", new_first: "child_a" } a
 const TRANSPORT_EVENTS: ReadonlySet<string> = new Set(["hello", "ping", "row"]);
 /** Templates that carry an ack link: the pager re-rings these until they are acked. */
 const ACK_TEMPLATES: ReadonlySet<TemplateId> = new Set(TEMPLATE_IDS.filter((t) => PAGE_TEMPLATES[t].ack));
-/** No UI event or API response carries these numbers yet (contract request in the W7 report). */
-const NO_UI_PATH = {
-  outside_window: "blocked: PostmortemReady.box_writes_outside_window reaches the door, but no UI event or API response carries it",
-  superseded: "blocked: LessonsStored.superseded reaches the door, but no UI event or API response carries it",
-} as const;
+/** The door's SSE `retry:` (ms): how long the checker waits before reopening a dropped stream. */
+export const SSE_RETRY_MS = 2_000;
+/**
+ * A stream event identical to a backfilled one is the same emission (dropped once) when its `t` is at most this long
+ * after the backfill. Later, it is a new emission, such as a re-ring, which the pager never sends sooner than 60 s.
+ */
+export const BACKFILL_FENCE_MS = 2_000;
 
 // ---- arguments ---------------------------------------------------------------------------------
 
@@ -149,6 +158,18 @@ export function tokenIncident(token: string): string | null {
   }
 }
 
+/**
+ * Why the door's backends are not the setup the run claims, or null. Setup A is a Sprite door with the capped token
+ * and the bgx-desk desk (or the no-card relay's local mailbox); Setup B is the laptop door over `sprite api` with the
+ * desk on hg-dev. A wrong --setup would change which beats are required, so it fails the run.
+ */
+export function setupIssue(setup: Setup, b: Backends): string | null {
+  const fits = setup === "A" ? b.transport === "token" && (b.desk === DESK_SPRITE || b.desk.startsWith("local:")) : b.transport === "cli" && b.desk === DEV_DESK_SPRITE;
+  if (fits) return null;
+  const want = setup === "A" ? `transport token and desk ${DESK_SPRITE}` : `transport cli and desk ${DEV_DESK_SPRITE}`;
+  return `--setup ${setup} needs ${want}, but /health says transport ${b.transport} and desk ${displayText(b.desk, 40)}`;
+}
+
 // ---- SSE ---------------------------------------------------------------------------------------
 
 export interface SseMessage {
@@ -200,33 +221,62 @@ export function classifySse(m: SseMessage): Classified {
   return checked.ok ? { kind: "ui", ev: checked.value } : { kind: "invalid", issue: `event "${String(type)}": ${checked.issues.slice(0, 3).join("; ")}` };
 }
 
-/** Open the door's event stream. `ready` resolves once the stream is open; `onEnd` reports a stream that ended by itself. */
-export function openStream(url: string, onMessage: (m: SseMessage) => void, onEnd: (why: string) => void, fetchImpl: typeof fetch = fetch) {
+export interface StreamHooks {
+  /** The stream ended or failed after it had opened; the checker reopens it after SSE_RETRY_MS. */
+  onDrop(why: string): void;
+  /** The stream is open again after a drop. */
+  onReopen(): void;
+}
+
+/**
+ * Open the door's event stream and keep it open: a stream that ends or fails is reopened with the same URL (and so the
+ * same ?token=) after `retryMs`, as the door's `retry:` asks. `ready` resolves once the first connection is open and
+ * rejects if it cannot be opened at all.
+ */
+export function openStream(url: string, onMessage: (m: SseMessage) => void, hooks: StreamHooks, fetchImpl: typeof fetch = fetch, retryMs = SSE_RETRY_MS) {
   const ac = new AbortController();
-  let opened!: () => void;
-  let failed!: (e: Error) => void;
+  let opened = false;
+  let resolveReady!: () => void;
+  let rejectReady!: (e: Error) => void;
   const ready = new Promise<void>((res, rej) => {
-    opened = res;
-    failed = rej;
+    resolveReady = res;
+    rejectReady = rej;
   });
+  const pause = (ms: number) =>
+    new Promise<void>((res) => {
+      const timer = setTimeout(res, ms);
+      ac.signal.addEventListener("abort", () => (clearTimeout(timer), res()), { once: true });
+    });
+  const connect = async (): Promise<void> => {
+    const r = await fetchImpl(url, { signal: ac.signal, headers: { accept: "text/event-stream" } });
+    if (r.status !== 200 || !r.body) throw new Error(`GET ${new URL(url).pathname} → ${r.status}`);
+    if (opened) hooks.onReopen();
+    else {
+      opened = true;
+      resolveReady();
+    }
+    const feed = createSseParser(onMessage);
+    const reader = r.body.getReader();
+    const dec = new TextDecoder();
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) return;
+      feed(dec.decode(value, { stream: true }));
+    }
+  };
   const done = (async () => {
-    try {
-      const r = await fetchImpl(url, { signal: ac.signal, headers: { accept: "text/event-stream" } });
-      if (r.status !== 200 || !r.body) throw new Error(`GET ${new URL(url).pathname} → ${r.status}`);
-      opened();
-      const feed = createSseParser(onMessage);
-      const reader = r.body.getReader();
-      const dec = new TextDecoder();
-      for (;;) {
-        const { value, done: end } = await reader.read();
-        if (end) break;
-        feed(dec.decode(value, { stream: true }));
+    while (!ac.signal.aborted) {
+      let why = "the event stream ended";
+      try {
+        await connect();
+      } catch (e) {
+        if (ac.signal.aborted) return;
+        if (!opened) return rejectReady(e as Error);
+        why = `the event stream failed: ${(e as Error).message}`;
       }
-      if (!ac.signal.aborted) onEnd("the event stream ended before the run did");
-    } catch (e) {
       if (ac.signal.aborted) return;
-      failed(e as Error);
-      onEnd(`the event stream failed: ${(e as Error).message}`);
+      hooks.onDrop(why);
+      await pause(retryMs);
     }
   })();
   return { ready, done, close: () => ac.abort() };
@@ -235,15 +285,17 @@ export function openStream(url: string, onMessage: (m: SseMessage) => void, onEn
 // ---- the record of one run ---------------------------------------------------------------------
 
 export type Ev<K extends UiEventType> = Extract<UiEvent, { type: K }>;
-/** One valid UiEvent and when the checker received it (epoch ms). */
+/** One valid UiEvent and when the checker received it (epoch ms). A backfilled one came from GET /api/incidents/:id. */
 export interface Seen {
   ev: UiEvent;
   rx: number;
+  backfilled?: boolean;
 }
 /** A Seen narrowed to one event type. */
 export interface Hit<K extends UiEventType> {
   ev: Ev<K>;
   rx: number;
+  backfilled?: boolean;
 }
 
 /** The incident a UiEvent is about, or null for door-wide rows (phones, bills, banners). */
@@ -273,13 +325,24 @@ export function incidentOf(ev: UiEvent): string | null {
 
 const withoutT = (ev: UiEvent) => stableStringify({ ...ev, t: 0 });
 
-/** Every valid event of one run, every contract issue, and waiters for the driver. */
+/** A stretch of the run with no event stream: from the drop to the reopen (null while it is still down). */
+export interface StreamGap {
+  from: number;
+  to: number | null;
+  why: string;
+}
+
+/** Every valid event of one run, every contract issue, the stream's gaps, and waiters for the driver. */
 export class Recorder {
   readonly events: Seen[] = [];
   readonly issues: string[] = [];
+  readonly gaps: StreamGap[] = [];
   readonly counts = { events: 0, responses: 0, transport: 0 };
-  private readonly backfilled = new Map<string, number>();
+  /** Backfilled events not yet repeated by the stream: how many, and until when (`t`) a repeat is the same emission. */
+  private readonly backfilled = new Map<string, { n: number; fence: number }>();
   private readonly listeners = new Set<() => void>();
+
+  constructor(private readonly fenceMs = BACKFILL_FENCE_MS) {}
 
   onSse(m: SseMessage, rx = Date.now()): void {
     const c = classifySse(m);
@@ -292,24 +355,45 @@ export class Recorder {
     else this.add(c.ev, rx);
   }
 
-  /** Add an event. Backfilled events (from GET /api/incidents/:id) are dropped once when the stream repeats them. */
-  add(ev: UiEvent, rx: number, backfill = false): void {
+  /** A stream event. One that repeats a backfilled event (same content, `t` no later than the fence) is dropped once. */
+  add(ev: UiEvent, rx: number): void {
     const key = withoutT(ev);
-    if (backfill) this.backfilled.set(key, (this.backfilled.get(key) ?? 0) + 1);
-    else {
-      const n = this.backfilled.get(key) ?? 0;
-      if (n > 0) {
-        this.backfilled.set(key, n - 1);
-        return;
-      }
+    const b = this.backfilled.get(key);
+    if (b && b.n > 0 && ev.t <= b.fence) {
+      b.n--;
+      return;
     }
-    this.events.push({ ev, rx });
-    for (const l of [...this.listeners]) l();
+    this.push({ ev, rx });
+  }
+
+  /**
+   * Events from GET /api/incidents/:id, taken at `at` (epoch ms). An event already recorded is skipped, so a backfill
+   * after a reconnect adds only what the gap missed; the stream's own copy of a new one is then dropped once.
+   */
+  backfill(items: ReadonlyArray<{ ev: UiEvent; rx: number }>, at: number): void {
+    const have = new Set(this.events.map((s) => withoutT(s.ev)));
+    for (const { ev, rx } of items) {
+      const key = withoutT(ev);
+      if (have.has(key)) continue;
+      const b = this.backfilled.get(key);
+      this.backfilled.set(key, { n: (b?.n ?? 0) + 1, fence: at + this.fenceMs });
+      this.push({ ev, rx, backfilled: true });
+    }
   }
 
   response(route: string, issues: readonly string[]): void {
     this.counts.responses++;
     for (const i of issues) this.issues.push(`${route}: ${i}`);
+  }
+
+  /** The stream dropped. Further drops before a reopen belong to the same gap. */
+  drop(why: string, at = Date.now()): void {
+    if (this.gaps.at(-1)?.to !== null) this.gaps.push({ from: at, to: null, why });
+  }
+
+  reopen(at = Date.now()): void {
+    const open = this.gaps.at(-1);
+    if (open && open.to === null) open.to = at;
   }
 
   /** Resolve with the probe's first non-null answer, or null after `timeoutMs`. */
@@ -330,6 +414,21 @@ export class Recorder {
       this.listeners.add(check);
     });
   }
+
+  private push(seen: Seen): void {
+    this.events.push(seen);
+    for (const l of [...this.listeners]) l();
+  }
+}
+
+/** The stream's gaps in one line, or null when it never dropped. */
+export function gapsNote(gaps: readonly StreamGap[]): string | null {
+  if (!gaps.length) return null;
+  const open = gaps.find((g) => g.to === null);
+  const longest = Math.max(...gaps.filter((g) => g.to !== null).map((g) => g.to! - g.from), 0);
+  return open
+    ? `the event stream dropped ${gaps.length} time(s) and was still down at the end (${open.why})`
+    : `the event stream dropped ${gaps.length} time(s) and was reopened and backfilled (longest gap ${secs(longest)})`;
 }
 
 // ---- probes (pure; shared by the driver and the beats) -----------------------------------------
@@ -347,8 +446,15 @@ export const askDecisionOf = (events: readonly Seen[], id: string): DecisionReco
   ofType(events, "decision", id).find((s) => s.ev.decision.decision === "ask" && s.ev.decision.template_id === "ask_yes_no")?.ev.decision ?? null;
 export const glassGoneOf = (events: readonly Seen[], id: string): Hit<"computer"> | null =>
   ofType(events, "computer", id).find((s) => s.ev.row.role === "glass" && s.ev.row.state === "gone") ?? null;
+export const glassBornAt = (events: readonly Seen[], id: string): string | null =>
+  ofType(events, "computer", id).find((s) => s.ev.row.role === "glass" && s.ev.row.born_at !== null)?.ev.row.born_at ?? null;
 export const modelReadyOf = (events: readonly Seen[], id: string): number | null =>
   ofType(events, "glass_status", id).find((s) => s.ev.status.model === "ready")?.rx ?? timelineOf(events, id, "model_ready")?.rx ?? null;
+/** The glass's postmortem_ready as the door showed it: the `postmortem` UI event, or IncidentView.postmortem backfilled. */
+export const postmortemOf = (events: readonly Seen[], id: string): Hit<"postmortem"> | null => ofType(events, "postmortem", id)[0] ?? null;
+/** The desk's lessons_stored for this incident's ops_lessons: the `lessons` UI event, or IncidentView.lessons backfilled. */
+export const lessonsOf = (events: readonly Seen[], id: string): Hit<"lessons"> | null => ofType(events, "lessons", id)[0] ?? null;
+const modeOf = (events: readonly Seen[], id: string) => ofType(events, "incident", id)[0]?.ev.incident.mode ?? null;
 
 /** When the ER sheet was first seen: glass status er_sheet, the er_sheet_written event, or a t_er_sheet_ms. */
 export function erSheetSeenOf(events: readonly Seen[], id: string): number | null {
@@ -361,19 +467,27 @@ export function erSheetSeenOf(events: readonly Seen[], id: string): number | nul
 }
 
 /**
- * The first escalation or re-ring: a page_escalated event, an escalation page, a page marked escalated, an escalated
- * phone, or an ack-tracked page sent again to the same role with a later sent_at (an ack update keeps its sent_at).
+ * The first escalation or re-ring. Any of: a page_escalated event; an escalation page; a page marked escalated; an
+ * escalated phone; an ack-tracked page delivered again while still unacked (the door's pager re-sends the same page,
+ * same page_id and sent_at, with acked_at null; an ack update carries acked_at); or a new ack-tracked page to the
+ * same role with a later sent_at.
  */
 export function reRingOf(events: readonly Seen[], id: string): { rx: number; how: string } | null {
   const found: Array<{ rx: number; how: string }> = [];
   const esc = timelineOf(events, id, "page_escalated");
   if (esc) found.push({ rx: esc.rx, how: `page_escalated (${esc.ev.event.role ?? "?"})` });
   const firstSent = new Map<string, number>();
+  const unacked = new Map<string, number>();
   for (const s of ofType(events, "page", id)) {
     const p = s.ev.page;
     if (p.template_id === "escalation") found.push({ rx: s.rx, how: `escalation page to ${p.role}` });
     else if (p.escalated) found.push({ rx: s.rx, how: `page ${p.page_id} marked escalated` });
     if (!ACK_TEMPLATES.has(p.template_id)) continue;
+    if (p.acked_at === null && !p.escalated) {
+      const n = (unacked.get(p.page_id) ?? 0) + 1;
+      unacked.set(p.page_id, n);
+      if (n === 2) found.push({ rx: s.rx, how: `re-rang ${p.role}: ${p.page_id} (${p.template_id}) delivered again, still unacked` });
+    }
     const key = `${p.role}|${p.template_id}`;
     const sent = Date.parse(p.sent_at);
     const first = firstSent.get(key);
@@ -422,7 +536,7 @@ export const BEAT_LABELS: Readonly<Record<BeatId, string>> = {
   plan_edit: "plan edit pages the new #1 ≤ poll + 2 s",
   logistics_memory: "logistics answer from memory",
   model_answer: "local-model answer in Box",
-  postmortem: "postmortem written",
+  postmortem: "postmortem written before the delete",
   lessons_kept: "lessons kept",
   lessons_superseded: "lessons superseded (second run)",
   access_after: "access after: 403",
@@ -431,7 +545,7 @@ export const BEAT_LABELS: Readonly<Record<BeatId, string>> = {
   contract: "every event and response valid",
 };
 
-export type BeatStatus = "pass" | "fail" | "skip" | "blocked";
+export type BeatStatus = "pass" | "fail" | "skip";
 export interface BeatResult {
   id: BeatId;
   label: string;
@@ -460,7 +574,9 @@ export interface RunContext {
   run: number;
   backends: Backends | null;
   incidentId: string | null;
-  /** Why there is no incident (the demo POST failed, a bad token…), else null. */
+  /** The demo token (demo) or --token (drill), for reopening the stream's backfill. Never printed. */
+  token: string | null;
+  /** Why there is no incident (a bad /health, the demo POST failed, a bad token…), else null. */
   startError: string | null;
   /** The PIN: just before POST /api/demo, or the drill's opened_at. */
   t0: number;
@@ -488,16 +604,40 @@ export function requiredBeats(ctx: Pick<RunContext, "run" | "backends">): Readon
   };
 }
 
-type Check = { ok: boolean; detail: string } | { blocked: string };
+type Check = { ok: boolean; detail: string };
+
+/**
+ * Why an access row is out of §6 order, or null: "before" at or before the birth, "during" between the birth and the
+ * delete, "after" at or after the delete (door clock on both sides).
+ */
+function accessOrderIssue(row: AccessRow, bornAt: string | null, goneAt: string | null): string | null {
+  const at = Date.parse(row.at);
+  const born = bornAt === null ? null : Date.parse(bornAt);
+  const gone = goneAt === null ? null : Date.parse(goneAt);
+  if (row.phase === "before") return born === null ? "no glass born_at to order it against" : at > born ? `probed ${secs(at - born)} after the birth` : null;
+  if (row.phase === "during") {
+    if (born === null) return "no glass born_at to order it against";
+    if (at < born) return `probed ${secs(born - at)} before the birth`;
+    return gone !== null && at > gone ? `probed ${secs(at - gone)} after the delete` : null;
+  }
+  return gone === null ? "the glass has no gone_at" : at < gone ? `probed ${secs(gone - at)} before the delete` : null;
+}
 
 function accessCheck(events: readonly Seen[], ctx: RunContext, id: string, phase: AccessRow["phase"]): Check {
   const want: Array<[Side, number]> = phase === "during" ? [["glass", 200]] : ctx.setup === "A" ? [["desk", 403], ["door", 403]] : [["desk", 403]];
   const shown = phase !== "during" && ctx.setup === "B" ? [...want, ["door", 0] as [Side, number]] : want;
+  const bornAt = glassBornAt(events, id);
+  const goneAt = glassGoneOf(events, id)?.ev.row.gone_at ?? null;
   let ok = true;
   const parts = shown.map(([caller, status]) => {
     const row = accessOf(events, id, caller, phase)?.ev.row;
-    if (want.some(([c]) => c === caller)) ok &&= row?.status === status;
-    return row ? `${caller} ${row.status} ${quote(row.body)}` : `${caller}: no probe`;
+    if (!row) {
+      if (want.some(([c]) => c === caller)) ok = false;
+      return `${caller}: no probe`;
+    }
+    const order = want.some(([c]) => c === caller) ? accessOrderIssue(row, bornAt, goneAt) : null;
+    if (want.some(([c]) => c === caller)) ok &&= row.status === status && order === null;
+    return `${caller} ${row.status} ${quote(row.body)}${order ? ` (out of order: ${order})` : ""}`;
   });
   return { ok, detail: parts.join(" · ") };
 }
@@ -508,7 +648,7 @@ function pagesFirstCheck(events: readonly Seen[], id: string): Check {
   for (const s of ofType(events, "page", id)) {
     if (s.ev.page.template_id === "incident_open" && !firsts.has(s.ev.page.role)) firsts.set(s.ev.page.role, Date.parse(s.ev.page.sent_at));
   }
-  const bornAt = ofType(events, "computer", id).find((s) => s.ev.row.role === "glass" && s.ev.row.born_at !== null)?.ev.row.born_at ?? null;
+  const bornAt = glassBornAt(events, id);
   if (!firsts.size) return { ok: false, detail: "no incident_open page" };
   if (bornAt === null) return { ok: false, detail: `${firsts.size} page(s), but no glass row with born_at` };
   const born = Date.parse(bornAt);
@@ -527,6 +667,26 @@ function erSheetCheck(events: readonly Seen[], ctx: RunContext, id: string): Che
   if (ms === null) return { ok: false, detail: "no er_sheet status, er_sheet_written event or t_er_sheet_ms" };
   const also = seen !== null && src !== "observed" ? `; seen at ${secs(seen - ctx.t0)}` : "";
   return { ok: ms <= ER_SHEET_BUDGET_MS, detail: `${secs(ms)} after the PIN (${src}${also}); budget ${secs(ER_SHEET_BUDGET_MS)}` };
+}
+
+function ackCheck(events: readonly Seen[], id: string): Check {
+  const ack = ofType(events, "ack", id)[0];
+  if (ack) return { ok: true, detail: `${ack.ev.role} acked ${ack.ev.page_id} after ${ack.ev.latency_s} s` };
+  const tl = timelineOf(events, id, "page_acked");
+  return tl ? { ok: true, detail: `page_acked: ${tl.ev.event.role} after ${tl.ev.event.latency_s} s` } : { ok: false, detail: "no ack" };
+}
+
+function reRingCheck(events: readonly Seen[], ctx: RunContext, id: string): Check {
+  const rering = reRingOf(events, id);
+  const firstPage = ofType(events, "page", id)[0];
+  return rering ? { ok: true, detail: `${rering.how}; seen ${secs(rering.rx - (firstPage?.rx ?? ctx.t0))} after the first page` } : { ok: false, detail: "no re-ring or escalation seen" };
+}
+
+function askAnsweredCheck(events: readonly Seen[], ctx: RunContext, id: string): Check {
+  const answered = timelineOf(events, id, "ask_answered");
+  if (!answered) return { ok: false, detail: askDecisionOf(events, id) ? "an ASK was sent but no ask_answered event" : "no ASK decision from the desk" };
+  const e = answered.ev.event;
+  return { ok: true, detail: `${e.role} answered ${e.verdict}: ${e.step}${ctx.verdictAt === null ? "" : `, ${secs(answered.rx - ctx.verdictAt)} after the tap`}` };
 }
 
 function planEditCheck(events: readonly Seen[], ctx: RunContext, id: string): Check {
@@ -562,62 +722,101 @@ function modelAnswerCheck(events: readonly Seen[], ctx: RunContext, id: string):
   return { ok, detail: `${a.q_id} ${a.ok ? "ok" : "failed"} in ${secs(a.ms)} · v${a.version ?? "-"} · ${where}` };
 }
 
-function afterResolve(seen: Seen | null, ctx: RunContext, what: string, extra = ""): Check {
-  if (!seen) return { ok: false, detail: `no ${what}${ctx.resolveAt === null ? " (Resolve was not sent)" : ""}` };
-  return { ok: true, detail: `${ctx.resolveAt === null ? "seen" : `${secs(seen.rx - ctx.resolveAt)} after Resolve`}${extra}` };
+const sinceResolve = (rx: number, ctx: RunContext) => (ctx.resolveAt === null ? "seen" : `${secs(rx - ctx.resolveAt)} after Resolve`);
+const notResolved = (ctx: RunContext) => (ctx.resolveAt === null ? " (Resolve was not sent)" : "");
+
+/** The postmortem: the glass reported it written (or the timeline did), and before the glass was deleted (§6 rows 15-16, I-1). */
+function postmortemCheck(events: readonly Seen[], ctx: RunContext, id: string): Check {
+  const pm = postmortemOf(events, id);
+  const tl = timelineOf(events, id, "postmortem_written");
+  if (!pm && !tl) return { ok: false, detail: `no postmortem event or postmortem_written${notResolved(ctx)}` };
+  if (pm && !(pm.ev.result.ok && pm.ev.result.files.includes("postmortem"))) {
+    const r = pm.ev.result;
+    return { ok: false, detail: `the glass reported ok ${r.ok}, files [${r.files.join(", ")}], error ${r.error ?? "none"}` };
+  }
+  // Door-clock times only: a postmortem recovered from the incident view carries the reload's t, not the door's.
+  const times = [pm && !pm.backfilled ? pm.ev.t : undefined, tl ? Date.parse(tl.ev.event.at) : undefined].filter((x): x is number => x !== undefined);
+  const goneAt = glassGoneOf(events, id)?.ev.row.gone_at ?? null;
+  if (goneAt === null) return { ok: false, detail: "postmortem seen, but the glass never read gone, so its order against the delete is unknown" };
+  const files = pm ? `files [${pm.ev.result.files.join(", ")}]` : "timeline only (no postmortem UI event)";
+  if (!times.length) return { ok: true, detail: `${files} · recovered from the incident view after the run, so its order against the delete was not checked` };
+  const writtenAt = Math.min(...times);
+  if (writtenAt > Date.parse(goneAt)) return { ok: false, detail: `written ${secs(writtenAt - Date.parse(goneAt))} after the glass was deleted` };
+  return { ok: true, detail: `${sinceResolve((pm ?? tl)!.rx, ctx)} · ${files} · ${secs(Date.parse(goneAt) - writtenAt)} before the delete` };
 }
 
-function checksFor(events: readonly Seen[], ctx: RunContext, id: string, issues: readonly string[], counts: Recorder["counts"]): Record<BeatId, Check> {
-  const ack = ofType(events, "ack", id)[0];
-  const ackTl = timelineOf(events, id, "page_acked");
-  const rering = reRingOf(events, id);
-  const answered = timelineOf(events, id, "ask_answered");
-  const lessons = timelineOf(events, id, "lessons_kept");
+function outsideWindowCheck(events: readonly Seen[], ctx: RunContext, id: string): Check {
+  const pm = postmortemOf(events, id);
+  if (!pm) return { ok: false, detail: `no postmortem UI event or IncidentView.postmortem${notResolved(ctx)}` };
+  const r = pm.ev.result;
+  const box = ctx.backends?.box === "fake" ? " (fake Box)" : "";
+  return { ok: r.box_writes_outside_window === 0, detail: `${r.box_writes_outside_window} of ${r.box_writes_total} agent writes under Incidents/${id}/ outside the window${box}` };
+}
+
+/** The `lessons` event for this incident, in the namespace its mode keeps lessons in (demo, or the family's fam-<id>). */
+function lessonsCheck(events: readonly Seen[], ctx: RunContext, id: string, field: "kept" | "superseded"): Check {
+  const l = lessonsOf(events, id);
+  if (!l) {
+    const tl = timelineOf(events, id, "lessons_kept") ? "; lessons_kept on the timeline carries no kept/superseded split" : "";
+    return { ok: false, detail: `no lessons UI event or IncidentView.lessons${notResolved(ctx)}${tl}` };
+  }
+  const s = l.ev.stored;
+  const mode = modeOf(events, id);
+  const nsOk = mode === null || (mode === "demo" ? s.namespace === "demo" : s.namespace.startsWith("fam-"));
+  const audit = s.audit ? ` · audit: ${s.audit.canaries} canaries, max similarity ${s.audit.max_similarity}, ${s.audit.exact_hits} exact hits` : "";
+  const detail = `${s.kept} kept, ${s.superseded} superseded, ${s.rejected} rejected in ${s.namespace}${nsOk ? "" : ` (wrong namespace for a ${mode} incident)`} · ${sinceResolve(l.rx, ctx)}${audit}`;
+  return { ok: nsOk && s[field] >= 1, detail };
+}
+
+function glassGoneCheck(events: readonly Seen[], ctx: RunContext, id: string): Check {
   const gone = glassGoneOf(events, id);
-  const firstPage = ofType(events, "page", id)[0];
+  if (!gone) return { ok: false, detail: `no glass row in state gone${notResolved(ctx)}` };
+  return { ok: true, detail: `${sinceResolve(gone.rx, ctx)} · ${gone.ev.row.name} lived ${gone.ev.row.lived_s ?? "?"} s` };
+}
+
+function contractCheck(issues: readonly string[], counts: Recorder["counts"], gaps: readonly StreamGap[]): Check {
+  const note = gapsNote(gaps);
+  const tail = note ? ` · ${note}` : "";
+  return issues.length
+    ? { ok: false, detail: `${issues.length} issue(s); first: ${issues[0]}${tail}` }
+    : { ok: true, detail: `${counts.events} events and ${counts.responses} responses valid${tail}` };
+}
+
+function checksFor(events: readonly Seen[], ctx: RunContext, id: string, rec: Pick<Recorder, "issues" | "counts" | "gaps">): Record<BeatId, Check> {
   return {
     access_before: accessCheck(events, ctx, id, "before"),
     pages_first: pagesFirstCheck(events, id),
     er_sheet: erSheetCheck(events, ctx, id),
-    ack: ack
-      ? { ok: true, detail: `${ack.ev.role} acked ${ack.ev.page_id} after ${ack.ev.latency_s} s` }
-      : ackTl
-        ? { ok: true, detail: `page_acked: ${ackTl.ev.event.role} after ${ackTl.ev.event.latency_s} s` }
-        : { ok: false, detail: "no ack" },
-    rering: rering ? { ok: true, detail: `${rering.how}; seen ${secs(rering.rx - (firstPage?.rx ?? ctx.t0))} after the first page` } : { ok: false, detail: "no re-ring or escalation seen" },
+    ack: ackCheck(events, id),
+    rering: reRingCheck(events, ctx, id),
     access_during: accessCheck(events, ctx, id, "during"),
-    ask_answered: answered
-      ? { ok: true, detail: `${answered.ev.event.role} answered ${answered.ev.event.verdict}: ${answered.ev.event.step}${ctx.verdictAt === null ? "" : `, ${secs(answered.rx - ctx.verdictAt)} after the tap`}` }
-      : { ok: false, detail: askDecisionOf(events, id) ? "an ASK was sent but no ask_answered event" : "no ASK decision from the desk" },
+    ask_answered: askAnsweredCheck(events, ctx, id),
     plan_edit: planEditCheck(events, ctx, id),
     logistics_memory: logisticsCheck(events, ctx, id),
     model_answer: modelAnswerCheck(events, ctx, id),
-    postmortem: afterResolve(timelineOf(events, id, "postmortem_written"), ctx, "postmortem_written event"),
-    lessons_kept:
-      lessons && (lessons.ev.event.count ?? 0) < 1
-        ? { ok: false, detail: "lessons_kept with count 0" }
-        : afterResolve(lessons, ctx, "lessons_kept event", lessons ? ` · ${lessons.ev.event.count} kept` : ""),
-    lessons_superseded: { blocked: NO_UI_PATH.superseded },
+    postmortem: postmortemCheck(events, ctx, id),
+    lessons_kept: lessonsCheck(events, ctx, id, "kept"),
+    lessons_superseded: lessonsCheck(events, ctx, id, "superseded"),
     access_after: accessCheck(events, ctx, id, "after"),
-    glass_gone: afterResolve(gone, ctx, "glass row in state gone", gone ? ` · ${gone.ev.row.name} lived ${gone.ev.row.lived_s ?? "?"} s` : ""),
-    outside_window: { blocked: NO_UI_PATH.outside_window },
-    contract: issues.length
-      ? { ok: false, detail: `${issues.length} issue(s); first: ${issues[0]}` }
-      : { ok: true, detail: `${counts.events} events and ${counts.responses} responses valid` },
+    glass_gone: glassGoneCheck(events, ctx, id),
+    outside_window: outsideWindowCheck(events, ctx, id),
+    contract: contractCheck(rec.issues, rec.counts, rec.gaps),
   };
 }
 
 /** Every beat of one run, in film order, with whether it is required and why it passed or not. */
-export function evaluateBeats(events: readonly Seen[], ctx: RunContext, issues: readonly string[], counts: Recorder["counts"]): BeatResult[] {
+export function evaluateBeats(events: readonly Seen[], ctx: RunContext, rec: Pick<Recorder, "issues" | "counts" | "gaps">): BeatResult[] {
   const required = requiredBeats(ctx);
   const id = ctx.incidentId;
-  const checks = id === null ? null : checksFor(events, ctx, id, issues, counts);
+  const checks = id === null ? null : checksFor(events, ctx, id, rec);
+  const none: Check = { ok: false, detail: `no incident: ${ctx.startError ?? "not started"}` };
   return BEAT_IDS.map((b) => {
-    const c: Check = checks?.[b] ?? { ok: false, detail: `no incident: ${ctx.startError ?? "not started"}` };
-    const status: BeatStatus = "blocked" in c ? (required[b] ? "blocked" : "skip") : c.ok ? "pass" : required[b] ? "fail" : "skip";
+    // With no incident, the contract beat still names the first invalid response (a bad /health or DemoResponse).
+    const c: Check = checks?.[b] ?? (b === "contract" && rec.issues.length ? contractCheck(rec.issues, rec.counts, rec.gaps) : none);
+    const status: BeatStatus = c.ok ? "pass" : required[b] ? "fail" : "skip";
     const action = ACTION_FOR[b];
-    const refused = action && !("blocked" in c) && !c.ok ? ctx.refused[action] : undefined;
-    const detail = "blocked" in c ? (required[b] ? c.blocked : `not required in run ${ctx.run}`) : refused ? `${c.detail} (the door refused ${action}: ${refused})` : c.detail;
+    const refused = action && !c.ok ? ctx.refused[action] : undefined;
+    const detail = refused ? `${c.detail} (the door refused ${action}: ${refused})` : c.detail;
     return { id: b, label: BEAT_LABELS[b], required: required[b], status, detail };
   });
 }
@@ -647,6 +846,10 @@ export interface Timings {
   ms: Record<string, number | null>;
   /** From the glass's birth to its confirmed 404, as the door reported them. */
   access_window: { from: string | null; to: string | null; seconds: number | null };
+  /** The glass's postmortem_ready and the desk's lessons_stored, as the door showed them (null: not seen). */
+  postmortem: { box_writes_total: number; box_writes_outside_window: number } | null;
+  lessons: { kept: number; superseded: number; rejected: number; namespace: string } | null;
+  stream_gaps: Array<{ from: string; to: string | null; why: string }>;
   beats: BeatResult[];
   event_counts: Partial<Record<UiEventType, number>>;
   issues: string[];
@@ -658,12 +861,15 @@ export function timingsOf(rec: Recorder, ctx: RunContext, results: BeatResult[],
   const since = (rx: number | null | undefined, from: number | null) => (rx === null || rx === undefined || from === null ? null : rx - from);
   const firstPage = ofType(ev, "page", id)[0]?.rx ?? null;
   const glassRows = ofType(ev, "computer", id).filter((s) => s.ev.row.role === "glass");
-  const from = glassRows.find((s) => s.ev.row.born_at !== null)?.ev.row.born_at ?? null;
+  const from = glassBornAt(ev, id);
   const to = glassGoneOf(ev, id)?.ev.row.gone_at ?? null;
   const logistics = ofType(ev, "logistics", id).find((s) => s.ev.answer.query_id === ctx.logisticsQueryId);
   const answer = ofType(ev, "answer", id).find((s) => s.ev.q_id === ctx.askQid);
+  const pm = postmortemOf(ev, id);
+  const lessons = lessonsOf(ev, id);
   const counts: Partial<Record<UiEventType, number>> = {};
   for (const s of ev) counts[s.ev.type] = (counts[s.ev.type] ?? 0) + 1;
+  const isoOf = (ms: number | null) => (ms === null ? null : new Date(ms).toISOString());
   return {
     v: 1,
     tool: "scripts/beats.ts",
@@ -694,11 +900,14 @@ export function timingsOf(rec: Recorder, ctx: RunContext, results: BeatResult[],
       model_ready: since(modelReadyOf(ev, id), ctx.t0),
       answer_seen: since(answer?.rx, ctx.askAt),
       answer_glass: answer?.ev.ms ?? null,
-      resolve_to_postmortem: since(timelineOf(ev, id, "postmortem_written")?.rx, ctx.resolveAt),
-      resolve_to_lessons: since(timelineOf(ev, id, "lessons_kept")?.rx, ctx.resolveAt),
+      resolve_to_postmortem: since((pm ?? timelineOf(ev, id, "postmortem_written"))?.rx, ctx.resolveAt),
+      resolve_to_lessons: since(lessons?.rx, ctx.resolveAt),
       resolve_to_gone: since(glassGoneOf(ev, id)?.rx, ctx.resolveAt),
     },
     access_window: { from, to, seconds: from && to ? Math.round((Date.parse(to) - Date.parse(from)) / 1000) : null },
+    postmortem: pm ? { box_writes_total: pm.ev.result.box_writes_total, box_writes_outside_window: pm.ev.result.box_writes_outside_window } : null,
+    lessons: lessons ? { kept: lessons.ev.stored.kept, superseded: lessons.ev.stored.superseded, rejected: lessons.ev.stored.rejected, namespace: lessons.ev.stored.namespace } : null,
+    stream_gaps: rec.gaps.map((g) => ({ from: isoOf(g.from)!, to: isoOf(g.to), why: g.why })),
     beats: results,
     event_counts: counts,
     issues: rec.issues.slice(0, 50),
@@ -706,9 +915,9 @@ export function timingsOf(rec: Recorder, ctx: RunContext, results: BeatResult[],
 }
 
 export function formatTable(results: readonly BeatResult[], header: string): string {
-  const mark: Record<BeatStatus, string> = { pass: "PASS", fail: "FAIL", skip: "skip", blocked: "BLOCKED" };
+  const mark: Record<BeatStatus, string> = { pass: "PASS", fail: "FAIL", skip: "skip" };
   const w = Math.max(...results.map((r) => r.label.length));
-  const lines = results.map((r) => `${mark[r.status].padEnd(7)}  ${(r.required ? "" : "(opt) ") + r.label}`.padEnd(w + 17) + r.detail);
+  const lines = results.map((r) => `${mark[r.status].padEnd(5)}  ${(r.required ? "" : "(opt) ") + r.label}`.padEnd(w + 15) + r.detail);
   const req = results.filter((r) => r.required);
   const passed = req.filter((r) => r.status === "pass").length;
   const verdict = `${runPassed(results) ? "PASS" : "FAIL"}: ${passed}/${req.length} required beats passed`;
@@ -718,41 +927,70 @@ export function formatTable(results: readonly BeatResult[], header: string): str
 // ---- the door's API ----------------------------------------------------------------------------
 
 export interface Reply<T> {
+  /** The HTTP status, or 0 when no response came (a network error). */
   status: number;
+  /** A 2xx whose body passed its schema. */
   ok: boolean;
-  body: T | ApiError | null;
+  /** The body when ok, else null. */
+  body: T | null;
+  /** The error body when the status is not 2xx and the body passed ApiError, else null. */
+  error: ApiError | null;
+  /** Why it is not ok, in a few words ("409 busy", "200, but the body fails DemoResponse: …"), or null. */
+  problem: string | null;
 }
 
-/** Calls one API_ROUTES route: the request body is checked against its `req` schema, the response against `res` (or ApiError). */
+/** The first two schema issues of a body, in one line. */
+const firstIssues = (issues: readonly string[]) => issues.slice(0, 2).join("; ");
+
+/**
+ * Calls one API_ROUTES route: the request body is checked against its `req` schema (a failure is a checker bug and
+ * throws), the response against `res` (or ApiError). A response that fails its schema is a contract issue; it also
+ * makes the reply not ok, so a driver never builds the next request from a malformed body.
+ */
 export function doorApi(base: string, rec: Recorder, fetchImpl: typeof fetch = fetch) {
   async function call<T>(method: "GET" | "POST", path: string, params: Record<string, string> = {}, body?: unknown, query = ""): Promise<Reply<T>> {
     const route = API_ROUTES.find((r) => r.method === method && r.path === path);
     if (!route) throw new Error(`beat checker bug: ${method} ${path} is not in API_ROUTES`);
     if (route.req) {
       const bad = validateApi(route.req, body);
-      if (bad.length) throw new Error(`beat checker bug: the ${method} ${path} body fails ${route.req}: ${bad.join("; ")}`);
+      if (bad.length) throw new Error(`beat checker bug: the ${method} ${path} body fails ${route.req}: ${firstIssues(bad)}`);
     }
     const url = base + path.replace(/:(\w+)/g, (_, k: string) => encodeURIComponent(params[k] ?? "")) + query;
-    const r = await fetchImpl(url, { method, headers: route.req ? { "content-type": "application/json" } : {}, body: route.req ? JSON.stringify(body) : undefined });
-    const text = await r.text();
-    const ok = r.status >= 200 && r.status < 300;
+    let r: Response;
+    let text: string;
+    try {
+      r = await fetchImpl(url, { method, headers: route.req ? { "content-type": "application/json" } : {}, body: route.req ? JSON.stringify(body) : undefined });
+      text = await r.text();
+    } catch (e) {
+      return { status: 0, ok: false, body: null, error: null, problem: `no response (${(e as Error).message})` };
+    }
+    const is2xx = r.status >= 200 && r.status < 300;
     const label = `${method} ${path} → ${r.status}`;
     let parsed: unknown = null;
     try {
       parsed = text ? JSON.parse(text) : null;
     } catch {
       rec.response(label, ["$: not JSON"]);
-      return { status: r.status, ok: false, body: null };
+      return { status: r.status, ok: false, body: null, error: null, problem: `${r.status}, and the body is not JSON` };
     }
-    const schema = ok ? route.res : "ApiError";
-    rec.response(label, schema === "html" || schema === "sse" || schema === "json" ? [] : validateApi(schema, parsed));
-    return { status: r.status, ok, body: parsed as T | ApiError };
+    const schema = is2xx ? route.res : "ApiError";
+    const issues = schema === "html" || schema === "sse" || schema === "json" ? [] : validateApi(schema, parsed);
+    rec.response(label, issues);
+    if (is2xx) {
+      return issues.length
+        ? { status: r.status, ok: false, body: null, error: null, problem: `${r.status}, but the body fails ${schema}: ${firstIssues(issues)}` }
+        : { status: r.status, ok: true, body: parsed as T, error: null, problem: null };
+    }
+    return issues.length
+      ? { status: r.status, ok: false, body: null, error: null, problem: `${r.status}, and the body fails ApiError: ${firstIssues(issues)}` }
+      : { status: r.status, ok: false, body: null, error: parsed as ApiError, problem: `${r.status} ${(parsed as ApiError).error}` };
   }
   const q = (token: string) => `?token=${encodeURIComponent(token)}`;
   return {
     health: () => call<Health>("GET", "/health"),
     demo: (pin: string) => call<DemoResponse>("POST", "/api/demo", {}, { demo_pin: pin }),
     view: (id: string, token: string) => call<IncidentView>("GET", "/api/incidents/:id", { id }, undefined, q(token)),
+    computers: (token: string) => call<ComputerRow[]>("GET", "/api/computers", {}, undefined, q(token)),
     ack: (id: string, token: string, page_id: string) => call<{ ok: true }>("POST", "/api/incidents/:id/ack", { id }, { token, page_id }),
     verdict: (id: string, token: string, decision_id: string) => call<{ ok: true }>("POST", "/api/incidents/:id/verdict", { id }, { token, decision_id, verdict: "yes" }),
     edit: (id: string, token: string) => call<{ ok: true }>("POST", "/api/incidents/:id/edit", { id }, { token, edit_id: ADA_EDIT.edit_id }),
@@ -763,12 +1001,14 @@ export function doorApi(base: string, rec: Recorder, fetchImpl: typeof fetch = f
 }
 export type DoorApi = ReturnType<typeof doorApi>;
 
-const failure = (r: Reply<unknown>) => `${r.status} ${(r.body as ApiError | null)?.error ?? "no body"}`;
 /** Note a refused request on the context; true when the door accepted it. */
 function refuse(ctx: RunContext, action: Action, r: Reply<unknown>): boolean {
-  if (!r.ok) ctx.refused[action] = failure(r);
+  if (!r.ok) ctx.refused[action] = r.problem ?? `${r.status}`;
   return r.ok;
 }
+
+/** The door answered nothing at all (no /health response, or the event stream would not open). */
+export class DoorUnreachable extends Error {}
 
 // ---- driving one run ---------------------------------------------------------------------------
 
@@ -796,6 +1036,7 @@ function newContext(args: BeatArgs, run: number, backends: Backends | null): Run
     run,
     backends,
     incidentId: null,
+    token: null,
     startError: null,
     t0: Date.now(),
     editAt: null,
@@ -810,16 +1051,17 @@ function newContext(args: BeatArgs, run: number, backends: Backends | null): Run
 }
 
 /**
- * POST /api/demo, waiting out a 429 (one demo per IP per 5 min, §3.7) when its retry_after_s fits the deadline.
- * ctx.t0 is the moment of the request that started the demo.
+ * POST /api/demo, waiting out a 429 (queue_full while a demo is live, or one demo per client per 5 min, §3.7) when
+ * its retry_after_s fits the deadline. ctx.t0 is the moment of the request that started the demo.
  */
 async function startDemo(api: DoorApi, args: BeatArgs, ctx: RunContext, wait: (ms: number) => number): Promise<Reply<DemoResponse>> {
   for (;;) {
     ctx.t0 = Date.now();
     const r = await api.demo(args.demoPin);
-    const retryMs = r.status === 429 ? ((r.body as ApiError | null)?.retry_after_s ?? -1) * 1000 : -1;
+    const after = r.status === 429 ? r.error?.retry_after_s : undefined;
+    const retryMs = after === undefined ? -1 : after * 1000;
     if (retryMs < 0 || wait(retryMs) < retryMs) return r;
-    console.error(`POST /api/demo → 429: retrying in ${retryMs / 1000} s`);
+    console.error(`POST /api/demo → ${r.problem}: retrying in ${retryMs / 1000} s`);
     await Bun.sleep(retryMs);
   }
 }
@@ -827,9 +1069,10 @@ async function startDemo(api: DoorApi, args: BeatArgs, ctx: RunContext, wait: (m
 /** Demo mode: start a demo and play every part, in film order. Returns the run's context. */
 export async function driveDemo(api: DoorApi, rec: Recorder, args: BeatArgs, ctx: RunContext, wait: (ms: number) => number): Promise<RunContext> {
   const started = await startDemo(api, args, ctx, wait);
-  if (!started.ok) return { ...ctx, startError: `POST /api/demo → ${failure(started)}` };
-  const { incident_id: id, token, queue_position } = started.body as DemoResponse;
+  if (!started.ok) return { ...ctx, startError: `POST /api/demo → ${started.problem}` };
+  const { incident_id: id, token, queue_position } = started.body!;
   ctx.incidentId = id;
+  ctx.token = token;
   const first = await rec.until((e) => pageOf(e, id, "incident_open"), wait(queue_position > 0 ? Infinity : WAIT_MS.firstPage));
   if (first) refuse(ctx, "ack", await api.ack(id, token, first.ev.page.page_id));
   await rec.until((e) => erSheetSeenOf(e, id), wait(WAIT_MS.erSheet));
@@ -849,7 +1092,7 @@ export async function driveDemo(api: DoorApi, rec: Recorder, args: BeatArgs, ctx
   ctx.logisticsAt = Date.now();
   const query = await api.logistics(token, args.need, args.place);
   if (refuse(ctx, "logistics", query)) {
-    const qid = (query.body as { query_id: string }).query_id;
+    const qid = query.body!.query_id;
     ctx.logisticsQueryId = qid;
     await rec.until((e) => ofType(e, "logistics", id).find((s) => s.ev.answer.query_id === qid) ?? null, wait(WAIT_MS.logistics));
   }
@@ -858,7 +1101,7 @@ export async function driveDemo(api: DoorApi, rec: Recorder, args: BeatArgs, ctx
     ctx.askAt = Date.now();
     const asked = await api.ask(id, token, args.question);
     if (refuse(ctx, "ask", asked)) {
-      const qid = (asked.body as { q_id: string }).q_id;
+      const qid = asked.body!.q_id;
       ctx.askQid = qid;
       await rec.until((e) => ofType(e, "answer", id).find((s) => s.ev.q_id === qid) ?? null, wait(WAIT_MS.answer));
     }
@@ -870,23 +1113,38 @@ export async function driveDemo(api: DoorApi, rec: Recorder, args: BeatArgs, ctx
   ctx.resolveAt = Date.now();
   // A refusal may only mean the door already resolved (a fake door with --auto on), so the events are still awaited.
   refuse(ctx, "resolve", await api.resolve(id, token));
-  await afterResolution(rec, ctx, id, wait);
-  await api.view(id, token);
+  await afterResolution(api, rec, ctx, id, token, wait);
   return ctx;
 }
 
-async function afterResolution(rec: Recorder, ctx: RunContext, id: string, wait: (ms: number) => number): Promise<void> {
-  await rec.until((e) => timelineOf(e, id, "postmortem_written"), wait(WAIT_MS.postmortem));
-  await rec.until((e) => timelineOf(e, id, "lessons_kept"), wait(WAIT_MS.lessons));
+/** Wait for the Resolve beats in §6 order, then reload the incident so a missed postmortem or lessons event still counts. */
+async function afterResolution(api: DoorApi, rec: Recorder, ctx: RunContext, id: string, token: string, wait: (ms: number) => number): Promise<void> {
+  await rec.until((e) => postmortemOf(e, id) ?? glassGoneOf(e, id), wait(WAIT_MS.postmortem));
+  await rec.until((e) => lessonsOf(e, id), wait(WAIT_MS.lessons));
   await rec.until((e) => glassGoneOf(e, id), wait(WAIT_MS.gone));
   const callers: Side[] = ctx.setup === "A" ? ["desk", "door"] : ["desk"];
   await rec.until((e) => (callers.every((c) => accessOf(e, id, c, "after")) ? true : null), wait(WAIT_MS.accessAfter));
+  await reload(api, rec, id, token);
 }
 
-/** The events an IncidentView already holds, so a checker that attaches mid-drill sees the beats it missed. */
+/**
+ * GET /api/incidents/:id and /api/computers, and backfill what the stream did not deliver. The view has no computer
+ * rows, so the glass's row (born_at, gone_at) comes from the computers panel.
+ */
+async function reload(api: DoorApi, rec: Recorder, id: string, token: string): Promise<Reply<IncidentView>> {
+  const view = await api.view(id, token);
+  if (!view.ok) return view;
+  const rows = await api.computers(token);
+  const at = Date.now();
+  const glass = (rows.body ?? []).filter((row) => row.incident_id === id).map((row) => ({ ev: { type: "computer", t: at, row } as UiEvent, rx: at }));
+  rec.backfill([...eventsFromView(view.body!, at), ...glass], at);
+  return view;
+}
+
+/** The events an IncidentView already holds, so a checker that attaches mid-drill (or reconnects) sees what it missed. */
 export function eventsFromView(v: IncidentView, t: number): Array<{ ev: UiEvent; rx: number }> {
   const id = v.incident_id;
-  const { pages, decisions, timeline, airlock, glass_status, proofs, access, answers, ...summary } = v;
+  const { pages, decisions, timeline, airlock, glass_status, proofs, access, answers, postmortem = null, lessons = null, ...summary } = v;
   const out: Array<{ ev: UiEvent; rx: number }> = [{ ev: { type: "incident", t, incident: summary }, rx: t }];
   for (const page of pages) out.push({ ev: { type: "page", t, page }, rx: Date.parse(page.sent_at) });
   for (const decision of decisions) out.push({ ev: { type: "decision", t, incident_id: id, decision }, rx: t });
@@ -896,6 +1154,8 @@ export function eventsFromView(v: IncidentView, t: number): Array<{ ev: UiEvent;
   for (const result of proofs) out.push({ ev: { type: "proof", t, result }, rx: Date.parse(result.at) });
   for (const row of access) out.push({ ev: { type: "access", t, row }, rx: Date.parse(row.at) });
   for (const a of answers) out.push({ ev: { type: "answer", t, incident_id: id, ...a }, rx: t });
+  if (postmortem) out.push({ ev: { type: "postmortem", t, incident_id: id, result: postmortem }, rx: t });
+  if (lessons) out.push({ ev: { type: "lessons", t, incident_id: id, stored: lessons }, rx: t });
   return out.sort((a, b) => a.rx - b.rx);
 }
 
@@ -903,15 +1163,15 @@ export function eventsFromView(v: IncidentView, t: number): Array<{ ev: UiEvent;
 export async function watchDrill(api: DoorApi, rec: Recorder, args: BeatArgs, ctx: RunContext, wait: (ms: number) => number): Promise<RunContext> {
   const id = tokenIncident(args.token ?? "");
   if (id === null) return { ...ctx, startError: "the token is not an incident or demo token" };
-  const view = await api.view(id, args.token!);
-  if (!view.ok) return { ...ctx, startError: `GET /api/incidents/:id → ${failure(view)}` };
-  const v = view.body as IncidentView;
+  const token = args.token!;
   ctx.incidentId = id;
-  ctx.t0 = Date.parse(v.opened_at);
-  for (const { ev, rx } of eventsFromView(v, Date.now())) rec.add(ev, rx, true);
+  ctx.token = token;
+  const view = await reload(api, rec, id, token);
+  if (!view.ok) return { ...ctx, incidentId: null, startError: `GET /api/incidents/:id → ${view.problem}` };
+  ctx.t0 = Date.parse(view.body!.opened_at);
   const resolve = await rec.until((e) => timelineOf(e, id, "resolve_requested"), wait(Infinity));
   ctx.resolveAt = resolve?.rx ?? null;
-  await afterResolution(rec, ctx, id, wait);
+  await afterResolution(api, rec, ctx, id, token, wait);
   return ctx;
 }
 
@@ -923,33 +1183,52 @@ export interface RunOutcome {
   table: string;
 }
 
-/** Injected for tests: the fetch to use, and a cap on every single wait (ms). */
+/** Injected for tests: the fetch to use, a cap on every single wait (ms), the stream's reopen delay and the backfill fence. */
 export interface CheckDeps {
   fetch?: typeof fetch;
   capMs?: number;
+  retryMs?: number;
+  fenceMs?: number;
 }
 
-/** One run against a live door: health, stream, drive or watch, evaluate. Throws if the door cannot be reached. */
+/** /health, as a Health that fits --setup, or why not. Throws DoorUnreachable when the door does not answer at all. */
+async function healthFor(api: DoorApi, args: BeatArgs): Promise<{ health: Health | null; startError: string | null }> {
+  const r = await api.health();
+  if (r.status === 0) throw new DoorUnreachable(`GET /health: ${r.problem}`);
+  if (!r.ok) return { health: null, startError: `GET /health → ${r.problem}` };
+  return { health: r.body!, startError: setupIssue(args.setup, r.body!.backends) };
+}
+
+/** One run against a live door: health, stream, drive or watch, evaluate. Throws DoorUnreachable if the door answers nothing. */
 export async function checkOnce(args: BeatArgs, run: number, deps: CheckDeps = {}): Promise<RunOutcome> {
   const fetchImpl = deps.fetch ?? fetch;
-  const rec = new Recorder();
+  const rec = new Recorder(deps.fenceMs);
   const api = doorApi(args.door, rec, fetchImpl);
-  const health = await api.health();
-  const h = health.ok ? (health.body as Health) : null;
-  const ctx = newContext(args, run, h?.backends ?? null);
+  const { health, startError } = await healthFor(api, args);
+  const ctx = newContext(args, run, health?.backends ?? null);
+  ctx.startError = startError;
   const deadline = Date.now() + args.timeoutS * 1000;
   const wait = (ms: number) => Math.min(ms, deps.capMs ?? Infinity, Math.max(0, deadline - Date.now()));
-  const stream = openStream(
-    `${args.door}/events${args.token ? `?token=${encodeURIComponent(args.token)}` : ""}`,
-    (m) => rec.onSse(m),
-    (why) => rec.issues.push(why),
-    fetchImpl,
-  );
-  await stream.ready;
-  const done = args.mode === "demo" ? await driveDemo(api, rec, args, ctx, wait) : await watchDrill(api, rec, args, ctx, wait);
-  stream.close();
-  const results = evaluateBeats(rec.events, done, rec.issues, rec.counts);
-  const timings = timingsOf(rec, done, results, { door: args.door, health: h, runs: args.runs, finishedAt: Date.now() });
+  let done = ctx;
+  if (startError === null) {
+    const hooks: StreamHooks = {
+      onDrop: (why) => rec.drop(why),
+      onReopen: () => {
+        rec.reopen();
+        if (ctx.incidentId !== null && ctx.token !== null) void reload(api, rec, ctx.incidentId, ctx.token);
+      },
+    };
+    const stream = openStream(`${args.door}/events${args.token ? `?token=${encodeURIComponent(args.token)}` : ""}`, (m) => rec.onSse(m), hooks, fetchImpl, deps.retryMs);
+    try {
+      await stream.ready;
+    } catch (e) {
+      throw new DoorUnreachable(`the event stream would not open: ${(e as Error).message}`);
+    }
+    done = args.mode === "demo" ? await driveDemo(api, rec, args, ctx, wait) : await watchDrill(api, rec, args, ctx, wait);
+    stream.close();
+  }
+  const results = evaluateBeats(rec.events, done, rec);
+  const timings = timingsOf(rec, done, results, { door: args.door, health, runs: args.runs, finishedAt: Date.now() });
   const header = `Beat checker · ${args.mode} · Setup ${args.setup} · run ${run}/${args.runs} · incident ${done.incidentId ?? "-"} · ${args.door}${timings.synthetic ? " · SYNTHETIC (fake door)" : ""}`;
   return { results, timings, table: formatTable(results, header) };
 }
@@ -972,7 +1251,7 @@ export async function main(argv: readonly string[]): Promise<number> {
     try {
       outcome = await checkOnce(args, run);
     } catch (e) {
-      console.error(`cannot reach the door at ${args.door}: ${(e as Error).message}`);
+      console.error(e instanceof DoorUnreachable ? `cannot reach the door at ${args.door}: ${e.message}` : `beat checker bug: ${(e as Error).message}`);
       return 2;
     }
     const out = args.out === null ? defaultOut(outcome.timings) : args.runs === 1 ? args.out : args.out.replace(/(\.json)?$/, `-run${run}.json`);

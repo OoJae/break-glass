@@ -1,26 +1,30 @@
 /**
- * The beat checker (scripts/beats.ts) against a minimal fake door that lives in this file until W4's fake door lands.
- * The fake door is contract-true: it serves only API_ROUTES routes, and the checker validates every event and response
- * it sends, so a fake that drifts from the contract fails the "contract" beat here. Its /health version starts with
- * "fake", so its timings are labeled synthetic.
+ * The beat checker (scripts/beats.ts) against a minimal fake door that lives in this file. The fake door is
+ * contract-true: it serves only API_ROUTES routes, every event it sends passes validateUiEvent, and the checker
+ * validates every event and response, so a fake that drifts from the contract fails the "contract" beat here. It
+ * re-rings the way the door's pager does (the same page delivered again while unacked). Its /health version starts
+ * with "fake", so its timings are labeled synthetic. Options break one thing at a time.
  */
 import { afterEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+  BACKFILL_FENCE_MS,
   BEAT_IDS,
   PLAN_EDIT_BUDGET_MS,
   Recorder,
   checkOnce,
   classifySse,
   createSseParser,
+  doorApi,
   eventsFromView,
   evaluateBeats,
   main,
   parseArgs,
   reRingOf,
   requiredBeats,
+  setupIssue,
   tokenIncident,
   type BeatArgs,
   type BeatResult,
@@ -30,6 +34,7 @@ import {
 } from "../scripts/beats.ts";
 import {
   DEV_PRESET,
+  PROD_PRESET,
   validateUiEvent,
   type AccessRow,
   type Backends,
@@ -39,7 +44,9 @@ import {
   type IncidentState,
   type IncidentSummary,
   type IncidentView,
+  type LessonsStored,
   type PageView,
+  type PostmortemReady,
   type RoleId,
   type TemplateId,
   type TimelineEvent,
@@ -47,6 +54,7 @@ import {
 } from "../src/shared/contracts.ts";
 
 const ID = "800001";
+const OTHER = "800002";
 const SIG = "A".repeat(43);
 const b64 = (o: unknown) => Buffer.from(JSON.stringify(o)).toString("base64url");
 const tokenFor = (a: "incident" | "demo") => `${b64({ i: ID, a, r: null, p: null, d: null, q: null, k: null, h: null, e: 9_999_999_999 })}.${SIG}`;
@@ -58,20 +66,40 @@ interface FakeOpts {
   backends?: Partial<Backends>;
   /** PIN → ER sheet as the door reports it. */
   erSheetMs?: number;
-  /** Re-send the #2 page (compressed from the real 60 s), as the pager does for an unacked drill page. */
-  reRing?: boolean;
+  /** "same": deliver child_a's unacked page again, as the pager does (default). "new": a new page with a later sent_at. */
+  reRing?: "same" | "new" | false;
   /** Setup A: the door's own probe is a Sprite's 403 (Setup B: the laptop's status 0). */
   doorIsSprite?: boolean;
   /** Emit one event that fails its schema. */
   badEvent?: boolean;
   /** Drill: nothing is driven by the checker; the test plays the people. */
   mode?: "demo" | "drill";
-  /** Answer the scripted edit with 409 busy. */
+  /** Answer the scripted edit with 409 busy (or, with badErrorBody, with a body that is not an ApiError). */
   refuseEdit?: boolean;
+  badErrorBody?: boolean;
   /** Page #3 only after the glass is born (an I-14 violation). */
   lateThirdPage?: boolean;
   /** Answer the first POST /api/demo with 429 rate_limited and this retry_after_s. */
   rateLimitS?: number;
+  /** POST /api/demo answers 200 with a token that is not a token. */
+  badDemoToken?: boolean;
+  /** POST /api/logistics answers 202 with a query id that fails LogisticsResponse. */
+  badLogisticsBody?: boolean;
+  /** /health: a 404 ApiError, or a 200 that is not a Health. */
+  health?: "404" | "bad";
+  /** Where the logistics answer comes from. */
+  logisticsSource?: "memory" | "live";
+  /** The local-model answer has no Box file id, even on the gateway Box. */
+  noBoxFileId?: boolean;
+  /** PostmortemReady.box_writes_outside_window. */
+  outsideWindow?: number;
+  /** Show the postmortem only in IncidentView.postmortem, never as a UI event. */
+  postmortemInViewOnly?: boolean;
+  /** LessonsStored.kept and .superseded. */
+  kept?: number;
+  superseded?: number;
+  /** Close every event stream this long after the scan (once), as a proxy might. */
+  dropStreamAtMs?: number;
 }
 
 function fakeDoor(opts: FakeOpts = {}) {
@@ -97,10 +125,12 @@ function fakeDoor(opts: FakeOpts = {}) {
     proofs: [],
     access: [],
     answers: [],
+    postmortem: null,
+    lessons: null,
   };
   let n = 0;
   let p = 0;
-  let bornAt: string | null = null;
+  let glassRow: ComputerRow | null = null;
   let limited = false;
   const later = (ms: number, f: () => void) => setTimeout(f, ms);
 
@@ -110,36 +140,34 @@ function fakeDoor(opts: FakeOpts = {}) {
     for (const c of clients) c.enqueue(frame);
   };
   const summary = (): IncidentSummary => {
-    const { pages, decisions, timeline, airlock, glass_status, proofs, access, answers, ...s } = view;
+    const { pages, decisions, timeline, airlock, glass_status, proofs, access, answers, postmortem, lessons, ...s } = view;
     return s;
   };
   const state = (s: IncidentState) => {
     view.state = s;
     send({ type: "incident", t: Date.now(), incident: summary() });
   };
-  const computer = (state: ComputerRow["state"]) =>
-    send({
-      type: "computer",
-      t: Date.now(),
-      row: {
-        name: glass,
-        role: "glass",
-        host: "sprite",
-        state,
-        incident_id: ID,
-        born_at: bornAt,
-        gone_at: state === "gone" ? iso() : null,
-        lived_s: state === "gone" ? 41 : null,
-        can_read: state === "gone" ? "nothing" : mode === "demo" ? "Demo Family" : "Family Binder",
-        box_status: state === "ready" ? 200 : null,
-        egress: "gateway_only",
-        cost_usd: null,
-      },
-    });
+  const computer = (state: ComputerRow["state"]) => {
+    glassRow = {
+      name: glass,
+      role: "glass",
+      host: "sprite",
+      state,
+      incident_id: ID,
+      born_at: glassRow?.born_at ?? iso(),
+      gone_at: state === "gone" ? iso() : null,
+      lived_s: state === "gone" ? 41 : null,
+      can_read: state === "gone" ? "nothing" : mode === "demo" ? "Demo Family" : "Family Binder",
+      box_status: state === "ready" ? 200 : null,
+      egress: "gateway_only",
+      cost_usd: null,
+    };
+    send({ type: "computer", t: Date.now(), row: glassRow });
+  };
   const page = (role: RoleId, template_id: TemplateId, sent_at = iso()): PageView => {
     const pv: PageView = { page_id: `p-${ID}-${String(++p).padStart(3, "0")}`, incident_id: ID, role, template_id, text: `DRILL · ${template_id}. Ack: [link]`, backend: "webphones", priority: 0, drill: true, sent_at, acked_at: null, escalated: false };
     view.pages.push(pv);
-    send({ type: "page", t: Date.now(), page: pv });
+    send({ type: "page", t: Date.now(), page: { ...pv } });
     return pv;
   };
   const timeline = (type: TimelineEvent["type"], fields: Partial<TimelineEvent> = {}) => {
@@ -192,6 +220,21 @@ function fakeDoor(opts: FakeOpts = {}) {
     timeline("plan_changed", { role: "child_a" });
     page("child_a", "on_call_changed");
   };
+  const reRing = () => {
+    const unacked = view.pages.find((x) => x.role === "child_a" && x.template_id === "incident_open" && x.acked_at === null);
+    if (opts.reRing === "new") page("child_a", "incident_open", iso(Date.now() + 60_000));
+    else if (unacked) send({ type: "page", t: Date.now(), page: { ...unacked } });
+  };
+  const ackPage = (pv: PageView, latency_s: number) => {
+    pv.acked_at = iso();
+    send({ type: "page", t: Date.now(), page: { ...pv } });
+    send({ type: "ack", t: Date.now(), incident_id: ID, page_id: pv.page_id, role: pv.role, latency_s });
+    timeline("page_acked", { role: pv.role, latency_s });
+  };
+  const dropStreams = () => {
+    for (const c of clients) c.close();
+    clients.clear();
+  };
 
   /** The scan: pages first (never waiting on the birth), the before probes, then the birth and the ER sheet. */
   const open = () => {
@@ -201,9 +244,9 @@ function fakeDoor(opts: FakeOpts = {}) {
       timeline("page_sent", { role: r });
     }
     probeBefore();
+    if (opts.dropStreamAtMs !== undefined) later(opts.dropStreamAtMs, dropStreams);
     later(20, () => {
       view.glass = glass;
-      bornAt = iso();
       state("birthing");
       computer("born");
       computer("locked");
@@ -225,14 +268,24 @@ function fakeDoor(opts: FakeOpts = {}) {
       timeline("ask_sent", { role: "child_b", step: "pet_care" });
     });
     if (backends.shelf !== "off") later(80, () => status("steady", "ready"));
-    if (opts.reRing !== false) later(120, () => page("child_a", "incident_open", iso(Date.now() + 60_000)));
+    if (opts.reRing !== false) later(120, reRing);
   };
 
   const resolve = () => {
     state("resolving");
     timeline("resolve_requested");
-    later(20, () => timeline("postmortem_written"));
-    later(40, () => timeline("lessons_kept", { count: 4 }));
+    later(20, () => {
+      timeline("postmortem_written");
+      const result: PostmortemReady = { ok: true, files: ["postmortem", "review"], box_writes_total: 14, box_writes_outside_window: opts.outsideWindow ?? 0, error: null };
+      view.postmortem = result;
+      if (!opts.postmortemInViewOnly) send({ type: "postmortem", t: Date.now(), incident_id: ID, result });
+    });
+    later(40, () => {
+      const stored: LessonsStored = { kept: opts.kept ?? 4, superseded: opts.superseded ?? 0, rejected: 0, namespace: mode === "demo" ? "demo" : "fam-family01", audit: { canaries: 30, max_similarity: 0.41, exact_hits: 0, positive_min: 0.83, baseline_max: 0.47 } };
+      timeline("lessons_kept", { count: stored.kept });
+      view.lessons = stored;
+      send({ type: "lessons", t: Date.now(), incident_id: ID, stored });
+    });
     later(60, () => {
       computer("dying");
       computer("gone");
@@ -250,14 +303,18 @@ function fakeDoor(opts: FakeOpts = {}) {
       const url = new URL(req.url);
       const body = req.method === "POST" ? ((await req.json()) as Record<string, string>) : {};
       const path = url.pathname;
-      if (path === "/health") return json({ ok: true, role: "door", mode: "dev", version: "fake-door (test)", uptime_s: 1, ledger_ok: true, backends });
+      if (path === "/health") {
+        if (opts.health === "404") return json({ error: "not_found" }, 404);
+        if (opts.health === "bad") return json({ ok: true });
+        return json({ ok: true, role: "door", mode: "dev", version: "fake-door (test)", uptime_s: 1, ledger_ok: true, backends });
+      }
       if (path === "/events") {
         let me: ReadableStreamDefaultController<Uint8Array>;
         const stream = new ReadableStream<Uint8Array>({
           start(c) {
             me = c;
             clients.add(c);
-            c.enqueue(enc.encode(`event: hello\ndata: {"totals":{}}\n\n`));
+            c.enqueue(enc.encode(`retry: 2000\nevent: hello\ndata: {"totals":{}}\n\n`));
           },
           cancel() {
             clients.delete(me);
@@ -271,15 +328,13 @@ function fakeDoor(opts: FakeOpts = {}) {
           return json({ error: "rate_limited", retry_after_s: opts.rateLimitS }, 429);
         }
         later(5, open);
-        return json({ incident_id: ID, token: tokenFor("demo"), queue_position: 0 });
+        return json({ incident_id: ID, token: opts.badDemoToken ? "not-a-token" : tokenFor("demo"), queue_position: 0 });
       }
+      if (path === "/api/computers") return json(glassRow ? [glassRow] : []);
       if (path === `/api/incidents/${ID}`) return json(view);
       if (path === `/api/incidents/${ID}/ack`) {
         const pv = view.pages.find((x) => x.page_id === body.page_id)!;
-        later(5, () => {
-          send({ type: "ack", t: Date.now(), incident_id: ID, page_id: pv.page_id, role: pv.role, latency_s: 3 });
-          timeline("page_acked", { role: pv.role, latency_s: 3 });
-        });
+        later(5, () => ackPage(pv, 3));
         return json({ ok: true }, 202);
       }
       if (path === `/api/incidents/${ID}/verdict`) {
@@ -290,12 +345,14 @@ function fakeDoor(opts: FakeOpts = {}) {
         return json({ ok: true }, 202);
       }
       if (path === `/api/incidents/${ID}/edit`) {
-        if (opts.refuseEdit) return json({ error: "busy" }, 409);
+        if (opts.refuseEdit) return opts.badErrorBody ? json({ error: "nope" }, 409) : json({ error: "busy" }, 409);
         later(30, adaEdits);
         return json({ ok: true }, 202);
       }
       if (path === "/api/logistics") {
+        if (opts.badLogisticsBody) return json({ query_id: "nope" }, 202);
         const query_id = `l-${ID}-001`;
+        const live = opts.logisticsSource === "live";
         later(10, () =>
           send({
             type: "logistics",
@@ -306,9 +363,9 @@ function fakeDoor(opts: FakeOpts = {}) {
               place: "hosp_02",
               kind: "places",
               candidates: [],
-              source: "memory",
-              latency_ms: 490,
-              cost_usd: 0,
+              source: live ? "live" : "memory",
+              latency_ms: live ? 10_100 : 490,
+              cost_usd: live ? 0.004 : 0,
               answer: { name: "CVS Pharmacy", address: null, open_now: true, hours_today: "Open 24 hours", distance_km: 0.6, source_url: "https://example.org/cvs", run_id: null, dataset_id: null, fetched_at: iso(), valid_to: null },
               actor: null,
               recipe: null,
@@ -319,7 +376,7 @@ function fakeDoor(opts: FakeOpts = {}) {
       }
       if (path === `/api/incidents/${ID}/ask`) {
         later(10, () => {
-          const a = { q_id: "q01", ok: true, ms: 41_400, version: 1, box_file_id: backends.box === "gateway" ? "1234567891" : null };
+          const a = { q_id: "q01", ok: true, ms: 41_400, version: 1, box_file_id: backends.box === "gateway" && !opts.noBoxFileId ? "1234567891" : null };
           view.answers.push(a);
           send({ type: "answer", t: Date.now(), incident_id: ID, ...a });
         });
@@ -332,7 +389,15 @@ function fakeDoor(opts: FakeOpts = {}) {
       return json({ error: "not_found" }, 404);
     },
   });
-  return { url: `http://localhost:${server.port}`, open, resolve, adaEdits, ackFirst: () => send({ type: "ack", t: Date.now(), incident_id: ID, page_id: view.pages[0]!.page_id, role: "child_b", latency_s: 9 }), stop: () => server.stop(true) };
+  return {
+    url: `http://localhost:${server.port}`,
+    open,
+    resolve,
+    adaEdits,
+    reRing,
+    ackFirst: () => ackPage(view.pages[0]!, 9),
+    stop: () => server.stop(true),
+  };
 }
 
 const doors: Array<{ stop(): void }> = [];
@@ -351,8 +416,11 @@ const argsFor = (door: string, extra: string[] = []): BeatArgs => {
 };
 const byId = (results: readonly BeatResult[]) => Object.fromEntries(results.map((r) => [r.id, r])) as Record<(typeof BEAT_IDS)[number], BeatResult>;
 const notPassing = (results: readonly BeatResult[]) => results.filter((r) => r.required && r.status !== "pass").map((r) => r.id);
+const SETUP_A: Partial<Backends> = { box: "gateway", shelf: "push", transport: "token", desk: "bgx-desk" };
+/** Short waits for a fake door; a 20 ms backfill fence, since the fake re-rings in milliseconds, not after 60 s. */
+const fast = { capMs: 3000, retryMs: 50, fenceMs: 20 };
 
-// ---- arguments, tokens, SSE ----------------------------------------------------------------------
+// ---- arguments, tokens, setups, SSE --------------------------------------------------------------
 
 describe("arguments", () => {
   test("defaults: a demo on Setup B, one run", () => {
@@ -382,6 +450,13 @@ describe("arguments", () => {
     expect(tokenIncident(`${b64({ i: ID })}.${SIG}`)).toBeNull();
     expect(tokenIncident("!!!.???")).toBeNull();
   });
+  test("--setup must match the door's backends: A is the token door with bgx-desk (or the relay), B the laptop door with hg-dev", () => {
+    expect(setupIssue("B", { ...DEV_PRESET })).toBeNull();
+    expect(setupIssue("A", { ...PROD_PRESET })).toBeNull();
+    expect(setupIssue("A", { ...PROD_PRESET, desk: "local:/home/sprite/bg-door/desk" })).toBeNull();
+    expect(setupIssue("A", { ...DEV_PRESET })).toContain("--setup A needs transport token and desk bgx-desk, but /health says transport cli and desk hg-dev");
+    expect(setupIssue("B", { ...PROD_PRESET })).toContain("--setup B needs transport cli and desk hg-dev");
+  });
 });
 
 describe("SSE", () => {
@@ -404,14 +479,22 @@ describe("SSE", () => {
     expect(classifySse({ event: "banner", data: "{" })).toMatchObject({ kind: "invalid" });
     expect(classifySse({ event: "banner", data: JSON.stringify({ ...banner, text: "<b>" }) })).toMatchObject({ kind: "invalid" });
     expect(classifySse({ event: "dump_binder", data: JSON.stringify({ type: "dump_binder", t: 1 }) })).toMatchObject({ kind: "invalid" });
+    const pm = { type: "postmortem", t: 1, incident_id: ID, result: { ok: true, files: ["postmortem"], box_writes_total: 3, box_writes_outside_window: 0, error: null } };
+    expect(classifySse({ event: "postmortem", data: JSON.stringify(pm) }).kind).toBe("ui");
+    expect(classifySse({ event: "postmortem", data: JSON.stringify({ ...pm, result: { ...pm.result, box_writes_outside_window: -1 } }) })).toMatchObject({ kind: "invalid" });
   });
-  test("a backfilled event that the stream repeats is kept once", () => {
+  test("a stream event that repeats a backfilled one is dropped once, unless the door sent it after the backfill", () => {
     const rec = new Recorder();
-    const ev: UiEvent = { type: "banner", t: 1, text: "x", level: "info" };
-    rec.add(ev, 1, true);
-    rec.add({ ...ev, t: 2 }, 2);
-    rec.add({ ...ev, t: 3 }, 3);
-    expect(rec.events.map((s) => s.rx)).toEqual([1, 3]);
+    const at = 10_000;
+    const pv = pageView("child_a", "incident_open", iso(1000), 2);
+    rec.backfill([{ ev: { type: "page", t: at, page: pv }, rx: 1000 }], at);
+    rec.add({ type: "page", t: at - 5, page: pv }, at + 1);
+    expect(rec.events).toHaveLength(1);
+    rec.backfill([{ ev: { type: "page", t: at, page: pv }, rx: 1000 }], at);
+    expect(rec.events).toHaveLength(1);
+    rec.add({ type: "page", t: at + BACKFILL_FENCE_MS + 60_000, page: pv }, at + 60_000);
+    expect(rec.events.map((s) => s.backfilled ?? false)).toEqual([true, false]);
+    expect(reRingOf(rec.events, ID)?.how).toContain("delivered again, still unacked");
   });
 });
 
@@ -420,93 +503,159 @@ describe("SSE", () => {
 const pageView = (role: RoleId, template_id: TemplateId, sent_at: string, n: number, extra: Partial<PageView> = {}): PageView => ({
   page_id: `p-${ID}-${String(n).padStart(3, "0")}`, incident_id: ID, role, template_id, text: "DRILL · x", backend: "webphones", priority: 0, drill: true, sent_at, acked_at: null, escalated: false, ...extra,
 });
-const pageEv = (role: RoleId, template_id: TemplateId, sent_at: string, rx: number, extra: Partial<PageView> = {}): Seen => ({
-  ev: { type: "page", t: rx, page: pageView(role, template_id, sent_at, rx, extra) },
+const pageEv = (role: RoleId, template_id: TemplateId, sent_at: string, rx: number, extra: Partial<PageView> = {}, n = rx): Seen => ({
+  ev: { type: "page", t: rx, page: pageView(role, template_id, sent_at, n, extra) },
   rx,
+});
+const ctxFor = (extra: Partial<RunContext> = {}): RunContext => ({
+  setup: "B", mode: "demo", run: 1, backends: { ...DEV_PRESET }, incidentId: ID, token: null, startError: null, t0: 0, editAt: null, verdictAt: null, logisticsAt: null, logisticsQueryId: null, askAt: null, askQid: null, resolveAt: null, refused: {}, ...extra,
+});
+const clean = { issues: [] as string[], counts: { events: 1, responses: 0, transport: 0 }, gaps: [] };
+const glassRow = (state: ComputerRow["state"], born: number, gone: number | null, incident_id = ID): ComputerRow => ({
+  name: `bgx-glass-d-${incident_id}`, role: "glass", host: "sprite", state, incident_id, born_at: iso(born), gone_at: gone === null ? null : iso(gone), lived_s: null, can_read: "Demo Family", box_status: null, egress: "gateway_only", cost_usd: null,
+});
+const accessEv = (caller: AccessRow["caller"], phase: AccessRow["phase"], status: number, at: number, incident_id = ID): Seen => ({
+  ev: { type: "access", t: at, row: { incident_id, caller, sprite: caller === "door" ? null : "x", phase, status, body: "words", at: iso(at) } },
+  rx: at,
 });
 
 describe("beat rules", () => {
-  test("a re-ring is the same role and ack template sent again later; an ack update is not", () => {
+  test("a re-ring is the pager delivering an unacked page again, or a later page to the same role; an ack update is not", () => {
     const t = Date.parse("2026-11-29T02:07:16Z");
-    const first = pageEv("child_a", "incident_open", iso(t), 1);
-    expect(reRingOf([first, pageEv("child_a", "incident_open", iso(t), 2, { acked_at: iso(t + 5000) })], ID)).toBeNull();
-    expect(reRingOf([first, pageEv("child_a", "ask_yes_no", iso(t + 60_000), 2)], ID)).toBeNull();
-    expect(reRingOf([first, pageEv("child_a", "incident_open", iso(t + 60_000), 2)], ID)?.how).toContain("re-rang child_a");
+    const first = pageEv("child_a", "incident_open", iso(t), 1, {}, 2);
+    const ackUpdate = pageEv("child_a", "incident_open", iso(t), 2, { acked_at: iso(t + 5000) }, 2);
+    expect(reRingOf([first, ackUpdate], ID)).toBeNull();
+    expect(reRingOf([first, pageEv("child_a", "ask_yes_no", iso(t + 60_000), 3)], ID)).toBeNull();
+    // The door's pager (W6): the same page_id and sent_at, delivered again with acked_at null and escalated false.
+    expect(reRingOf([first, ackUpdate, pageEv("spouse", "incident_open", iso(t), 3, {}, 3), pageEv("spouse", "incident_open", iso(t), 63, {}, 3)], ID)).toMatchObject({ rx: 63, how: expect.stringContaining("re-rang spouse: p-800001-003 (incident_open) delivered again") });
+    expect(reRingOf([first, pageEv("child_a", "incident_open", iso(t + 60_000), 2, {}, 5)], ID)?.how).toContain("re-rang child_a (incident_open), sent 60.0 s after");
     expect(reRingOf([first, pageEv("spouse", "escalation", iso(t + 180_000), 3)], ID)?.how).toContain("escalation page to spouse");
   });
   test("what is required depends on the backends and the run", () => {
-    expect(requiredBeats({ run: 1, backends: { ...DEV_PRESET } })).toMatchObject({ access_before: false, access_during: false, model_answer: false, lessons_superseded: false, er_sheet: true, outside_window: true });
+    expect(requiredBeats({ run: 1, backends: { ...DEV_PRESET } })).toMatchObject({ access_before: false, access_during: false, model_answer: false, lessons_superseded: false, er_sheet: true, outside_window: true, postmortem: true, lessons_kept: true });
     expect(requiredBeats({ run: 2, backends: { ...DEV_PRESET, box: "gateway", shelf: "push" } })).toMatchObject({ access_before: true, access_during: true, access_after: true, model_answer: true, lessons_superseded: true });
   });
   test("a plan edit that pages the new #1 too late, or the wrong role, fails", () => {
-    const ctx: RunContext = { setup: "B", mode: "demo", run: 1, backends: { ...DEV_PRESET }, incidentId: ID, startError: null, t0: 0, editAt: 1000, verdictAt: null, logisticsAt: null, logisticsQueryId: null, askAt: null, askQid: null, resolveAt: null, refused: {} };
-    const at = (rx: number, role: RoleId) => byId(evaluateBeats([pageEv(role, "on_call_changed", iso(rx), rx)], ctx, [], { events: 1, responses: 0, transport: 0 })).plan_edit;
+    const ctx = ctxFor({ editAt: 1000 });
+    const at = (rx: number, role: RoleId) => byId(evaluateBeats([pageEv(role, "on_call_changed", iso(rx), rx)], ctx, clean)).plan_edit;
     expect(at(1000 + PLAN_EDIT_BUDGET_MS, "child_a").status).toBe("pass");
     expect(at(1001 + PLAN_EDIT_BUDGET_MS, "child_a").status).toBe("fail");
     expect(at(2000, "child_b")).toMatchObject({ status: "fail", detail: expect.stringContaining("expected child_a") });
   });
   test("with no incident every beat fails with the reason", () => {
-    const ctx: RunContext = { setup: "B", mode: "demo", run: 1, backends: null, incidentId: null, startError: "POST /api/demo → 503 not_available", t0: 0, editAt: null, verdictAt: null, logisticsAt: null, logisticsQueryId: null, askAt: null, askQid: null, resolveAt: null, refused: {} };
-    const r = evaluateBeats([], ctx, [], { events: 0, responses: 0, transport: 0 });
+    const ctx = ctxFor({ backends: null, incidentId: null, startError: "POST /api/demo → 503 not_available" });
+    const r = evaluateBeats([], ctx, { ...clean, counts: { events: 0, responses: 0, transport: 0 } });
     expect(r.filter((x) => x.required).every((x) => x.status === "fail" && x.detail.includes("503 not_available"))).toBe(true);
   });
-  test("a view backfills one event per item, each a valid UiEvent", () => {
+  test("§6 order: an access probe outside its phase and a postmortem after the delete fail, even with the right statuses", () => {
+    const T = Date.parse("2026-11-29T02:07:16Z");
+    const ctx = ctxFor({ backends: { ...DEV_PRESET, box: "gateway" }, resolveAt: T + 40_000 });
+    const born: Seen = { ev: { type: "computer", t: T + 10_000, row: glassRow("born", T + 10_000, null) }, rx: T + 10_000 };
+    const gone: Seen = { ev: { type: "computer", t: T + 50_000, row: glassRow("gone", T + 10_000, T + 50_000) }, rx: T + 50_000 };
+    const pm = (t: number): Seen => ({ ev: { type: "postmortem", t, incident_id: ID, result: { ok: true, files: ["postmortem"], box_writes_total: 9, box_writes_outside_window: 0, error: null } }, rx: t });
+    const inOrder = [accessEv("desk", "before", 403, T), born, accessEv("glass", "during", 200, T + 20_000), pm(T + 45_000), gone, accessEv("desk", "after", 403, T + 51_000)];
+    const ok = byId(evaluateBeats(inOrder, ctx, clean));
+    for (const b of ["access_before", "access_during", "access_after", "postmortem", "outside_window"] as const) expect(ok[b].status).toBe("pass");
+    const late = byId(evaluateBeats([accessEv("desk", "before", 403, T + 11_000), born, accessEv("glass", "during", 200, T + 55_000), pm(T + 60_000), gone, accessEv("desk", "after", 403, T + 5_000)], ctx, clean));
+    expect(late.access_before).toMatchObject({ status: "fail", detail: expect.stringContaining("probed 1.0 s after the birth") });
+    expect(late.access_during).toMatchObject({ status: "fail", detail: expect.stringContaining("probed 5.0 s after the delete") });
+    expect(late.access_after).toMatchObject({ status: "fail", detail: expect.stringContaining("before the delete") });
+    expect(late.postmortem).toMatchObject({ status: "fail", detail: "written 10.0 s after the glass was deleted" });
+  });
+  test("another incident's events on the same stream count for nothing", () => {
+    const T = Date.parse("2026-11-29T02:07:16Z");
+    const other: Seen[] = [
+      { ev: { type: "ack", t: T, incident_id: OTHER, page_id: `p-${OTHER}-001`, role: "child_b", latency_s: 2 }, rx: T },
+      { ev: { type: "postmortem", t: T, incident_id: OTHER, result: { ok: true, files: ["postmortem"], box_writes_total: 1, box_writes_outside_window: 0, error: null } }, rx: T },
+      { ev: { type: "lessons", t: T, incident_id: OTHER, stored: { kept: 3, superseded: 1, rejected: 0, namespace: "demo", audit: null } }, rx: T },
+      { ev: { type: "computer", t: T, row: glassRow("gone", T - 9000, T, OTHER) }, rx: T },
+    ];
+    const r = byId(evaluateBeats(other, ctxFor({ run: 2 }), clean));
+    for (const b of ["ack", "postmortem", "lessons_kept", "lessons_superseded", "glass_gone", "outside_window"] as const) expect(r[b].status).toBe("fail");
+  });
+  test("a view backfills one event per item, each a valid UiEvent, including the postmortem and lessons", () => {
     const v: IncidentView = {
-      incident_id: ID, mode: "drill", situation: "er_visit", state: "live", opened_at: iso(0), resolved_at: null, glass: `bgx-glass-r-${ID}`, t_er_sheet_ms: 6400,
+      incident_id: ID, mode: "drill", situation: "er_visit", state: "resolved", opened_at: iso(0), resolved_at: iso(9000), glass: `bgx-glass-r-${ID}`, t_er_sheet_ms: 6400,
       pages: [pageView("child_b", "incident_open", iso(1000), 1)],
       decisions: [], timeline: [{ event: { n: 1, type: "incident_opened", at: iso(0) }, text: "02:07:16 · Drill opened from the fridge card." }],
       airlock: [], glass_status: null, proofs: [], access: [{ incident_id: ID, caller: "desk", sprite: "hg-dev", phase: "before", status: 403, body: "denied", at: iso(500) }], answers: [],
+      postmortem: { ok: true, files: ["postmortem", "review"], box_writes_total: 12, box_writes_outside_window: 0, error: null },
+      lessons: { kept: 2, superseded: 1, rejected: 0, namespace: "fam-family01", audit: null },
     };
     const evs = eventsFromView(v, 5000);
-    expect(evs.map((e) => e.ev.type)).toEqual(["timeline", "access", "page", "incident"]);
+    expect(evs.map((e) => e.ev.type)).toEqual(["timeline", "access", "page", "incident", "postmortem", "lessons"]);
     for (const e of evs) expect(validateUiEvent(e.ev).issues).toEqual([]);
+    expect(eventsFromView({ ...v, postmortem: null, lessons: undefined }, 5000).map((e) => e.ev.type)).not.toContain("postmortem");
   });
 });
 
 // ---- end to end against the fake door ------------------------------------------------------------
 
 describe("against a fake door", () => {
-  test("Setup B (fake Box, shelf off): every required beat fires except the two the contract cannot show yet", async () => {
+  test("Setup B (fake Box, shelf off): every required beat passes, from the postmortem and lessons events", async () => {
     const door = start();
-    const out = await checkOnce(argsFor(door.url), 1, { capMs: 3000 });
+    const out = await checkOnce(argsFor(door.url), 1, fast);
     const r = byId(out.results);
-    expect(notPassing(out.results)).toEqual(["outside_window"]);
-    expect(r.outside_window.status).toBe("blocked");
-    for (const id of ["pages_first", "er_sheet", "ack", "rering", "ask_answered", "plan_edit", "logistics_memory", "postmortem", "lessons_kept", "glass_gone", "contract"] as const) expect(r[id].status).toBe("pass");
+    expect(notPassing(out.results)).toEqual([]);
+    expect(r.outside_window).toMatchObject({ status: "pass", detail: "0 of 14 agent writes under Incidents/800001/ outside the window (fake Box)" });
+    const lessons = r.lessons_kept.detail;
+    expect(r.lessons_kept.status).toBe("pass");
+    expect(lessons).toContain("4 kept, 0 superseded, 0 rejected in demo");
+    expect(lessons).toContain("audit: 30 canaries, max similarity 0.41, 0 exact hits");
+    expect(r.postmortem.detail).toContain("files [postmortem, review]");
+    expect(r.rering.detail).toContain("re-rang child_a: p-800001-002 (incident_open) delivered again, still unacked");
     expect(r.er_sheet.detail).toContain("6.4 s after the PIN (door");
     expect(r.access_during).toMatchObject({ required: false, status: "skip", detail: expect.stringContaining("glass 404") });
     expect(r.access_before.detail).toContain('door 0 "laptop: not a Sprite"');
     expect(r.model_answer).toMatchObject({ required: false, status: "skip" });
     expect(r.lessons_superseded).toMatchObject({ required: false, status: "skip" });
-    expect(out.timings).toMatchObject({ synthetic: true, incident_id: ID, glass: `bgx-glass-d-${ID}`, pass: false, setup: "B", mode: "demo" });
+    expect(out.timings).toMatchObject({ synthetic: true, incident_id: ID, glass: `bgx-glass-d-${ID}`, pass: true, setup: "B", mode: "demo", postmortem: { box_writes_total: 14, box_writes_outside_window: 0 }, lessons: { kept: 4, superseded: 0, namespace: "demo" }, stream_gaps: [] });
     expect(out.timings.ms.er_sheet_door).toBe(6400);
-    for (const k of ["first_page", "first_ack", "edit_to_on_call_changed", "logistics_seen", "resolve_to_postmortem", "resolve_to_gone"]) expect(out.timings.ms[k]).toBeGreaterThanOrEqual(0);
+    for (const k of ["first_page", "first_ack", "edit_to_on_call_changed", "logistics_seen", "resolve_to_postmortem", "resolve_to_lessons", "resolve_to_gone"]) expect(out.timings.ms[k]).toBeGreaterThanOrEqual(0);
     expect(out.timings.access_window.seconds).not.toBeNull();
     expect(out.table).toContain("SYNTHETIC");
-    expect(out.table).toContain("FAIL: 11/12 required beats passed");
+    expect(out.table).toContain("PASS: 12/12 required beats passed");
   });
 
   test("Setup A (Box, shelf push): the door's own 403s, the 200 during, and the local-model answer in Box are required and pass", async () => {
-    const door = start({ backends: { box: "gateway", shelf: "push", transport: "token", desk: "bgx-desk" }, doorIsSprite: true });
-    const out = await checkOnce(argsFor(door.url, ["--setup", "A"]), 1, { capMs: 3000 });
+    const door = start({ backends: SETUP_A, doorIsSprite: true });
+    const out = await checkOnce(argsFor(door.url, ["--setup", "A"]), 1, fast);
     const r = byId(out.results);
-    expect(notPassing(out.results)).toEqual(["outside_window"]);
+    expect(notPassing(out.results)).toEqual([]);
     expect(r.access_before).toMatchObject({ required: true, status: "pass", detail: expect.stringContaining("door 403") });
     expect(r.access_during).toMatchObject({ required: true, status: "pass" });
     expect(r.access_after).toMatchObject({ required: true, status: "pass" });
     expect(r.model_answer).toMatchObject({ required: true, status: "pass", detail: expect.stringContaining("Box file 1234567891") });
     expect(r.plan_edit.detail).toContain("child_a edited plan.md");
+    expect(r.outside_window.detail).not.toContain("fake Box");
   });
 
-  test("a second run requires lessons superseded, which no UI event carries yet", async () => {
-    const door = start();
-    const out = await checkOnce(argsFor(door.url, ["--runs", "2"]), 2, { capMs: 3000 });
-    expect(notPassing(out.results)).toEqual(["lessons_superseded", "outside_window"]);
+  test("a second run requires lessons superseded, from the lessons event", async () => {
+    const none = await checkOnce(argsFor(start().url, ["--runs", "2"]), 2, fast);
+    expect(notPassing(none.results)).toEqual(["lessons_superseded"]);
+    const two = await checkOnce(argsFor(start({ superseded: 2 }).url, ["--runs", "2"]), 2, fast);
+    expect(byId(two.results).lessons_superseded).toMatchObject({ required: true, status: "pass", detail: expect.stringContaining("2 superseded") });
+  });
+
+  test("writes outside the window, no lessons kept, a live logistics answer and an answer with no Box file id each fail their beat", async () => {
+    const b = byId((await checkOnce(argsFor(start({ outsideWindow: 1, kept: 0, logisticsSource: "live" }).url), 1, fast)).results);
+    expect(b.outside_window).toMatchObject({ status: "fail", detail: expect.stringContaining("1 of 14") });
+    expect(b.lessons_kept).toMatchObject({ status: "fail", detail: expect.stringContaining("0 kept") });
+    expect(b.logistics_memory).toMatchObject({ status: "fail", detail: "answered from live, not memory" });
+    const a = byId((await checkOnce(argsFor(start({ backends: SETUP_A, doorIsSprite: true, noBoxFileId: true }).url, ["--setup", "A"]), 1, fast)).results);
+    expect(a.model_answer).toMatchObject({ status: "fail", detail: expect.stringContaining("no Box file id") });
+  });
+
+  test("a postmortem shown only in the incident view still counts once the checker reloads it", async () => {
+    const out = await checkOnce(argsFor(start({ postmortemInViewOnly: true }).url), 1, fast);
+    const r = byId(out.results);
+    expect(r.outside_window.status).toBe("pass");
+    expect(r.postmortem).toMatchObject({ status: "pass", detail: expect.stringContaining("files [postmortem, review]") });
   });
 
   test("a slow ER sheet, a page after the birth, a missing re-ring and an invalid event each fail their beat", async () => {
     const door = start({ erSheetMs: 16_000, reRing: false, badEvent: true, lateThirdPage: true });
-    const out = await checkOnce(argsFor(door.url), 1, { capMs: 800 });
+    const out = await checkOnce(argsFor(door.url), 1, { capMs: 800, retryMs: 50 });
     const r = byId(out.results);
     expect(r.er_sheet).toMatchObject({ status: "fail", detail: expect.stringContaining("16.0 s") });
     expect(r.pages_first).toMatchObject({ status: "fail", detail: "paged after the birth: spouse" });
@@ -514,56 +663,100 @@ describe("against a fake door", () => {
     expect(r.contract).toMatchObject({ status: "fail", detail: expect.stringContaining('event "banner"') });
   });
 
+  test("the re-ring shape of a door that sends a new page later still counts", async () => {
+    const out = await checkOnce(argsFor(start({ reRing: "new" }).url), 1, fast);
+    expect(byId(out.results).rering).toMatchObject({ status: "pass", detail: expect.stringMatching(/sent 60\.\d s after its first page/) });
+  });
+
   test("a 429 on POST /api/demo is waited out when its retry_after_s fits, and refused when it does not", async () => {
-    const ok = await checkOnce(argsFor(start({ rateLimitS: 1 }).url), 1, { capMs: 3000 });
+    const ok = await checkOnce(argsFor(start({ rateLimitS: 1 }).url), 1, fast);
     expect(byId(ok.results).er_sheet.status).toBe("pass");
-    const late = await checkOnce(argsFor(start({ rateLimitS: 120 }).url, ["--timeout-s", "30"]), 1, { capMs: 3000 });
+    const late = await checkOnce(argsFor(start({ rateLimitS: 120 }).url, ["--timeout-s", "30"]), 1, fast);
     expect(byId(late.results).er_sheet).toMatchObject({ status: "fail", detail: "no incident: POST /api/demo → 429 rate_limited" });
   });
 
   test("a refused request is named in the beat it drives, and a valid error body is not a contract issue", async () => {
-    const door = start({ refuseEdit: true });
-    const out = await checkOnce(argsFor(door.url), 1, { capMs: 3000 });
+    const out = await checkOnce(argsFor(start({ refuseEdit: true }).url), 1, fast);
     const r = byId(out.results);
     expect(r.plan_edit).toMatchObject({ status: "fail", detail: expect.stringContaining("(the door refused edit: 409 busy)") });
     expect(r.contract.status).toBe("pass");
   });
 
-  test("drill mode attaches mid-incident with the token, backfills what it missed, and waits for the people", async () => {
-    const door = start({ mode: "drill" });
+  test("responses are validated: a 2xx that fails its route's schema and an error body that is not an ApiError fail the contract beat", async () => {
+    const ok2xx = byId((await checkOnce(argsFor(start({ badLogisticsBody: true }).url), 1, fast)).results);
+    expect(ok2xx.contract).toMatchObject({ status: "fail", detail: expect.stringContaining("POST /api/logistics → 202: $.query_id") });
+    expect(ok2xx.logistics_memory.detail).toContain("(the door refused logistics: 202, but the body fails LogisticsResponse");
+    const err = byId((await checkOnce(argsFor(start({ refuseEdit: true, badErrorBody: true }).url), 1, fast)).results);
+    expect(err.contract).toMatchObject({ status: "fail", detail: expect.stringContaining("POST /api/incidents/:id/edit → 409: $.error") });
+    expect(err.plan_edit.detail).toContain("409, and the body fails ApiError");
+  });
+
+  test("a /health that is not a Health, or backends that contradict --setup, fail every beat before anything is driven", async () => {
+    const missing = await checkOnce(argsFor(start({ health: "404" }).url), 1, fast);
+    expect(byId(missing.results).er_sheet.detail).toBe("no incident: GET /health → 404 not_found");
+    expect(missing.results.filter((x) => x.id.startsWith("access_")).every((x) => x.required)).toBe(false);
+    const bad = await checkOnce(argsFor(start({ health: "bad" }).url), 1, fast);
+    expect(byId(bad.results).contract).toMatchObject({ status: "fail", detail: expect.stringContaining("GET /health → 200: $") });
+    const wrong = await checkOnce(argsFor(start().url, ["--setup", "A"]), 1, fast);
+    expect(byId(wrong.results).er_sheet.detail).toContain("no incident: --setup A needs transport token and desk bgx-desk");
+    expect(wrong.timings.incident_id).toBeNull();
+  });
+
+  test("a stream that drops mid-run is reopened and backfilled; the gap is noted, not failed", async () => {
+    const out = await checkOnce(argsFor(start({ dropStreamAtMs: 30 }).url), 1, fast);
+    const r = byId(out.results);
+    expect(notPassing(out.results)).toEqual([]);
+    expect(r.contract.detail).toContain("the event stream dropped 1 time(s) and was reopened and backfilled");
+    expect(out.timings.stream_gaps).toHaveLength(1);
+    expect(out.timings.stream_gaps[0]!.to).not.toBeNull();
+  });
+
+  test("drill mode attaches mid-incident with the token, backfills what it missed (the glass row too), and waits for the people", async () => {
+    const door = start({ mode: "drill", reRing: false });
     door.open();
     await Bun.sleep(150);
-    const run = checkOnce(argsFor(door.url, ["--mode", "drill", "--token", tokenFor("incident")]), 1, { capMs: 3000 });
+    const run = checkOnce(argsFor(door.url, ["--mode", "drill", "--token", tokenFor("incident")]), 1, fast);
     await Bun.sleep(150);
     door.ackFirst();
     door.adaEdits();
+    door.reRing();
     await Bun.sleep(50);
     door.resolve();
     const out = await run;
     const r = byId(out.results);
-    expect(r.er_sheet.status).toBe("pass");
+    for (const b of ["pages_first", "er_sheet", "rering", "postmortem", "lessons_kept", "glass_gone", "outside_window", "contract"] as const) expect(r[b].status).toBe("pass");
     expect(r.ack.detail).toContain("child_b acked");
-    expect(r.rering.status).toBe("pass");
     expect(r.plan_edit).toMatchObject({ status: "pass", detail: expect.stringContaining("save time unknown") });
-    expect(r.postmortem.status).toBe("pass");
-    expect(r.glass_gone.status).toBe("pass");
-    expect(r.contract.status).toBe("pass");
+    expect(r.lessons_kept.detail).toContain("in fam-family01");
     expect(r.ask_answered.status).toBe("fail");
     expect(r.logistics_memory.status).toBe("fail");
   });
 });
 
 describe("the command", () => {
-  test("exit 1 while a required beat is blocked, and the timings JSON is written and labeled synthetic", async () => {
-    const door = start();
+  test("exit 0 when every required beat passes, and the timings JSON is written and labeled synthetic", async () => {
     const out = join(mkdtempSync(join(tmpdir(), "beats-")), "t.json");
-    expect(await main(["--door", door.url, "--out", out])).toBe(1);
+    expect(await main(["--door", start().url, "--out", out])).toBe(0);
     const t = JSON.parse(readFileSync(out, "utf8"));
-    expect(t).toMatchObject({ v: 1, tool: "scripts/beats.ts", synthetic: true, incident_id: ID, pass: false });
+    expect(t).toMatchObject({ v: 1, tool: "scripts/beats.ts", synthetic: true, incident_id: ID, pass: true });
     expect(t.beats).toHaveLength(BEAT_IDS.length);
   });
-  test("exit 2 on bad arguments or an unreachable door", async () => {
+  test("a door that breaks the contract in its DemoResponse gets a table, a timings JSON and exit 1, not 'cannot reach the door'", async () => {
+    const out = join(mkdtempSync(join(tmpdir(), "beats-")), "t.json");
+    expect(await main(["--door", start({ badDemoToken: true }).url, "--out", out])).toBe(1);
+    const t = JSON.parse(readFileSync(out, "utf8"));
+    const r = byId(t.beats);
+    expect(r.er_sheet.detail).toContain("no incident: POST /api/demo → 200, but the body fails DemoResponse: $.token");
+    expect(r.contract).toMatchObject({ status: "fail", detail: expect.stringContaining("POST /api/demo → 200: $.token") });
+  });
+  test("exit 2 on bad arguments or a door that answers nothing", async () => {
     expect(await main(["--door", "nope"])).toBe(2);
     expect(await main(["--door", "http://127.0.0.1:9", "--out", join(tmpdir(), "beats-unreachable.json")])).toBe(2);
+  });
+  test("a request body that fails its schema is a checker bug and throws before anything is sent", async () => {
+    let sent = 0;
+    const api = doorApi("http://door.invalid", new Recorder(), (async () => (sent++, new Response("{}"))) as unknown as typeof fetch);
+    await expect(api.ack(ID, "not-a-token", `p-${ID}-001`)).rejects.toThrow("beat checker bug: the POST /api/incidents/:id/ack body fails AckRequest");
+    expect(sent).toBe(0);
   });
 });
