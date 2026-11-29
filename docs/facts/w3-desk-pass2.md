@@ -72,6 +72,25 @@ run is the prep budget divided by the runs planned. Costs are Apify's figures re
 - These two latencies are one cold process each (n = 1 each). The spike's warm p50 of 486 ms is the number for a
   running desk.
 
+## M7, shrunk: three arms over ten needs (`main.ts prep --arms`, 10:43 UTC, keyless Store reads only, $0)
+
+Ten needs: 8 places (pharmacy, parking, hotel, urgent care, pet boarding, 24-hour grocery, 24-hour gas station,
+laundromat) and 2 page facts (visiting hours, cafeteria hours). Scored by code: an arm is right when its Actor is
+feasible at our $0.10 cap and its schema fits the kind of need (for the sommelier, also one it has an input recipe for).
+
+| Arm | Right | What it picked |
+|---|---|---|
+| sommelier (need phrase + tool query, feasibility gate) | **10/10** | scraperlink/google-maps-scraper for every place; apify/website-content-crawler for both page facts |
+| the Store's first result for the need phrase | 0/10 | e.g. a job-listings API (pharmacy), SpotHero rates (parking, expected $0.24 > cap), Agoda (hotel), Yelp (urgent care), apartments.com (pet boarding), a Japanese restaurant site (gas station), Healthgrades (visiting hours) |
+| the fixed Store favourite (compass/crawler-google-places) | 0/10 | refused every time: its minimum cap is $0.50 |
+
+The right-Actor score is computed, not human-labeled. The live runs above add the rest of M7: p50 11.6 s and p95
+19.9 s from start request to items (n = 7), 19 validated records for $0.0213 settled (about $0.0011 per record), and
+needs answered with at least one validated record: 4 of 7 runs.
+
+`metrics --root` over these reports (10:44 UTC) wrote 14 records that pass `V.metrics`. The two Jev records are
+`synthetic: true` ("no Jev calls yet"); every other record is a measurement.
+
 ## Tabletop nights (`main.ts tabletop --n 200`, Claude Haiku 5.5)
 
 - 10 calls, **131 distinct nights** kept, 14 refused by code (a role not on call in `on_call`, unknown roles or places,
