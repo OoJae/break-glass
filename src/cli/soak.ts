@@ -9,13 +9,16 @@
  *   - released while the door asks to wait (429: one demo per client per 5 minutes, or a demo already live), so the
  *     waits between births never hold the org's one slot;
  *   - released only once none of the incident's glasses is alive: the door's resolve and reaper get GONE_WAIT_MS, then
- *     soak destroys what is left and needs the 404. A glass that cannot be confirmed gone keeps the lock: soak names
- *     it and exits 1.
+ *     soak destroys what is left and needs the 404. A list that stalls is tried again within that wait, and a destroy
+ *     gets a second try. A glass that cannot be confirmed gone keeps the lock: soak names it and exits 1;
+ *   - a POST /api/demo that threw after it may have reached the door (anything but a refused connection) may still have
+ *     started a birth: a demo the door's public list shows opened in this hold, or a dev-range demo glass alive now
+ *     (none was when the hold was taken), is waited for and confirmed gone the same way before the lock goes back.
  * One hold is two phases of PHASE_TIMEOUT_MS, the wait for the glass to go and its destroy: under SLOT_HOLD_MAX_MS.
  */
 import { existsSync, mkdirSync, readFileSync, rmdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { ENV, GLASS_ANY_PREFIX, parseGlassName, type DemoResponse, type Fleet, type IncidentState } from "../shared/contracts.ts";
+import { ENV, GLASS_ANY_PREFIX, incidentIdKind, parseGlassName, type DemoResponse, type Fleet, type IncidentState, type IncidentSummary } from "../shared/contracts.ts";
 import { flagValue, intFlag, UsageError } from "./args.ts";
 import { DEMO_FAMILY_SOURCE, loadFamily } from "./devhome.ts";
 import { doorLedger } from "./door-ledger.ts";
@@ -38,8 +41,12 @@ export const SLOT_WAIT_MAX_MS = 15 * 60_000;
 const SLOT_RETRY_MS = 30_000;
 /** 429s in a row before a birth gives up. */
 const MAX_DEMO_TRIES = 10;
+/** The door and soak share the laptop's clock; this much slack covers rounding in opened_at. */
+const CLOCK_SLACK_MS = 5_000;
 
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
+/** fetch's refused connection (Bun 1.4.5: ECONNREFUSED; older: ConnectionRefused): the request never reached the door. */
+const refused = (e: unknown) => ["ECONNREFUSED", "ConnectionRefused"].includes(String((e as { code?: unknown } | null)?.code));
 
 export interface DoorHttp {
   post(path: string, body: unknown): Promise<{ status: number; json: unknown }>;
@@ -158,15 +165,18 @@ async function liveAndResolved(d: SoakDeps, demo: DemoResponse): Promise<BirthRe
 
 const retryAfterMs = (json: unknown) => Math.min(SLOT_HOLD_MAX_MS, Math.max(1_000, (Number((json as { retry_after_s?: unknown } | null)?.retry_after_s) || 5) * 1000));
 
-/** One demo inside its own hold of slot A, which is returned still held. A 429 waits out retry_after_s with the slot released. */
-export async function birthInSlot(d: SoakDeps, demoPin: string): Promise<{ hold: Hold; result: BirthResult }> {
+/**
+ * One demo inside its own hold of slot A, which is returned still held. A 429 waits out retry_after_s with the slot
+ * released. `uncertain`: the POST threw after it may have reached the door, so a birth may have started anyway.
+ */
+export async function birthInSlot(d: SoakDeps, demoPin: string): Promise<{ hold: Hold; result: BirthResult; uncertain: boolean }> {
   for (let tries = 1; ; tries++) {
     const hold = await holdSlot(d);
     let r: { status: number; json: unknown };
     try {
       r = await d.http.post("/api/demo", { demo_pin: demoPin });
     } catch (e) {
-      return { hold, result: { incident_id: null, ok: false, detail: `POST /api/demo: ${message(e)}` } };
+      return { hold, result: { incident_id: null, ok: false, detail: `POST /api/demo: ${message(e)}` }, uncertain: !refused(e) };
     }
     if (r.status === 429 && tries < MAX_DEMO_TRIES) {
       hold.release(); // no birth started: nothing of ours is alive
@@ -175,34 +185,76 @@ export async function birthInSlot(d: SoakDeps, demoPin: string): Promise<{ hold:
       await d.sleep(ms);
       continue;
     }
-    if (r.status !== 200) return { hold, result: { incident_id: null, ok: false, detail: `POST /api/demo → ${r.status} ${JSON.stringify(r.json).slice(0, 120)}` } };
-    return { hold, result: await liveAndResolved(d, r.json as DemoResponse) };
+    if (r.status !== 200) return { hold, result: { incident_id: null, ok: false, detail: `POST /api/demo → ${r.status} ${JSON.stringify(r.json).slice(0, 120)}` }, uncertain: false };
+    return { hold, result: await liveAndResolved(d, r.json as DemoResponse), uncertain: false };
   }
 }
 
 /**
+ * The incidents a POST /api/demo that threw may have opened: the demos the door's public list shows opened since the
+ * hold was taken, else (the door does not answer) the dev-range demo glasses alive now. Each is waited for while its
+ * birth may still be running (a demo is public: no token needed), so leftAlive() sees its glass. null: neither list read.
+ */
+export async function openedInHold(d: SoakDeps, takenAt: number): Promise<string[] | null> {
+  let ids: string[] | null = null;
+  try {
+    const r = await d.http.get("/api/incidents");
+    if (r.status === 200 && Array.isArray(r.json)) {
+      ids = (r.json as Array<Partial<IncidentSummary>>).filter((s) => s.mode === "demo" && typeof s.incident_id === "string" && Date.parse(s.opened_at ?? "") >= takenAt - CLOCK_SLACK_MS).map((s) => s.incident_id!);
+    }
+  } catch {
+    ids = null;
+  }
+  if (ids === null) {
+    try {
+      const demos = (await d.fleet.list(GLASS_ANY_PREFIX)).map((s) => parseGlassName(s.name)).filter((g) => g?.letter === "d" && incidentIdKind(g.incident_id) === "dev");
+      return [...new Set(demos.map((g) => g!.incident_id))];
+    } catch {
+      return null;
+    }
+  }
+  for (const id of ids) {
+    d.log(`  POST /api/demo threw, but the door opened incident ${id} in this hold: waiting for its birth to end`);
+    await waitFor(d, id, "", ["live", "resolved"]).catch(() => "timeout");
+  }
+  return ids;
+}
+
+/**
  * Before the lock goes back: wait up to GONE_WAIT_MS for the incident's glasses to go, then destroy what is left (the
- * cli actor may delete glasses) and keep only those whose 404 is not confirmed. A list that fails counts as not gone.
+ * cli actor may delete glasses; a destroy that is not confirmed gets a second try) and keep only those whose 404 is
+ * still not confirmed. A list that fails is tried again until the deadline; if none answers, the glass counts as alive.
  */
 export async function leftAlive(d: SoakDeps, incident: string): Promise<string[]> {
   const deadline = d.now().getTime() + GONE_WAIT_MS;
-  try {
-    let left = await glassesOf(d.fleet, [incident]);
-    while (left.length && d.now().getTime() < deadline) {
-      await d.sleep(GONE_POLL_MS);
+  // null until a list answers: one that stalls is tried again (MEASURED today: 24 laptop calls needed a retry in 6 min)
+  let left: string[] | null = null;
+  let failure = "";
+  for (;;) {
+    try {
       left = await glassesOf(d.fleet, [incident]);
+      if (left.length === 0) return [];
+    } catch (e) {
+      failure = message(e);
     }
-    const stuck: string[] = [];
-    for (const name of left) {
-      const r = await d.fleet.destroy(name).catch(() => null);
-      d.log(`  ${name}: still alive after ${GONE_WAIT_MS / 1000} s, destroyed by soak: ${r?.confirmed404 ? "404 confirmed" : "404 NOT confirmed"}`);
-      if (!r?.confirmed404) stuck.push(name);
-    }
-    return stuck;
-  } catch (e) {
-    d.log(`  incident ${incident}: its glasses could not be listed (${message(e)})`);
+    if (d.now().getTime() >= deadline) break;
+    await d.sleep(GONE_POLL_MS);
+  }
+  if (left === null) {
+    d.log(`  incident ${incident}: its glasses could not be listed for ${GONE_WAIT_MS / 1000} s (${failure})`);
     return [`bgx-glass-?-${incident} (not listed)`];
   }
+  const stuck: string[] = [];
+  for (const name of left) {
+    let r = await d.fleet.destroy(name).catch(() => null);
+    if (!r?.confirmed404) {
+      await d.sleep(GONE_POLL_MS);
+      r = await d.fleet.destroy(name).catch(() => null);
+    }
+    d.log(`  ${name}: still alive after ${GONE_WAIT_MS / 1000} s, destroyed by soak: ${r?.confirmed404 ? "404 confirmed" : "404 NOT confirmed"}`);
+    if (!r?.confirmed404) stuck.push(name);
+  }
+  return stuck;
 }
 
 export interface SoakRun {
@@ -219,18 +271,22 @@ export interface SoakRun {
 export async function runSoak(d: SoakDeps, demoPin: string, n: number): Promise<SoakRun> {
   const run: SoakRun = { ids: [], ok: 0, stuck: [], longestHoldMs: 0, stopped: null };
   for (let i = 1; i <= n; i++) {
-    let held: { hold: Hold; result: BirthResult };
+    let held: Awaited<ReturnType<typeof birthInSlot>>;
     try {
       held = await birthInSlot(d, demoPin);
     } catch (e) {
       run.stopped = message(e);
       return run;
     }
-    const { hold, result: b } = held;
+    const { hold, result: b, uncertain } = held;
     if (b.incident_id) run.ids.push(b.incident_id);
     if (b.ok) run.ok++;
     d.log(`birth ${i}/${n}: incident ${b.incident_id ?? "none"}: ${b.ok ? "ok" : "FAILED"} (${b.detail})`);
-    run.stuck = b.incident_id ? await leftAlive(d, b.incident_id) : [];
+    const ours = b.incident_id ? [b.incident_id] : uncertain ? await openedInHold(d, hold.takenAt) : [];
+    for (const id of ours ?? []) if (!run.ids.includes(id)) run.ids.push(id);
+    run.stuck = [];
+    if (ours === null) run.stuck.push("an incident the failed POST /api/demo may have opened (neither the door nor the fleet could be listed)");
+    for (const id of ours ?? []) run.stuck.push(...(await leftAlive(d, id)));
     run.longestHoldMs = Math.max(run.longestHoldMs, d.now().getTime() - hold.takenAt);
     if (run.stuck.length) {
       run.stopped = `${run.stuck.join(", ")} not confirmed gone: slot A stays taken (${d.lock})`;

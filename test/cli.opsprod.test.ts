@@ -117,28 +117,34 @@ function clock(lock: string) {
 /**
  * A laptop door over a fake fleet: one demo per client per 5 minutes (429 rate_limited, as src/door/api.ts), live after
  * `liveMs`, resolved after `resolvedMs`, its glass deleted at resolve unless `glassStays`; `failBirth` never goes live.
+ * `postThrows`: POST /api/demo throws, either refused before it reaches the door or timing out after the door opened
+ * the incident and started its glass.
  */
-function fakeDoor(fleet: FakeFleet, c: { t: number }, o: { liveMs?: number; resolvedMs?: number; glassStays?: boolean; failBirth?: boolean } = {}) {
+function fakeDoor(fleet: FakeFleet, c: { t: number }, o: { liveMs?: number; resolvedMs?: number; glassStays?: boolean; failBirth?: boolean; postThrows?: "refused" | "timeout" } = {}) {
   let last: number | null = null;
   let n = 0;
-  const incidents = new Map<string, { state: string; since: number }>();
+  const incidents = new Map<string, { state: string; since: number; opened: number }>();
   const calls: string[] = [];
   const http: DoorHttp = {
     async post(path, body) {
       calls.push(`POST ${path} ${JSON.stringify(body)}`);
       if (path === "/api/demo") {
+        if (o.postThrows === "refused") throw Object.assign(new TypeError("Unable to connect. Is the computer able to access the url?"), { code: "ECONNREFUSED" });
         if (last !== null && c.t - last < 300_000) return { status: 429, json: { error: "rate_limited", retry_after_s: Math.ceil((300_000 - (c.t - last)) / 1000) } };
         last = c.t;
         const id = String(800600 + ++n);
-        incidents.set(id, { state: "birthing", since: c.t });
+        incidents.set(id, { state: "birthing", since: c.t, opened: c.t });
         fleet.sprites.set(`bgx-glass-d-${id}`, sprite(`bgx-glass-d-${id}`));
+        if (o.postThrows === "timeout") throw Object.assign(new Error("The operation timed out."), { name: "TimeoutError", code: 23 });
         return { status: 200, json: { incident_id: id, token: "tok.sig", queue_position: 0 } };
       }
-      incidents.set(path.split("/")[3]!, { state: "resolving", since: c.t });
+      const id = path.split("/")[3]!;
+      incidents.set(id, { ...incidents.get(id)!, state: "resolving", since: c.t });
       return { status: 202, json: { ok: true } };
     },
     async get(path) {
       calls.push(`GET ${path}`);
+      if (path === "/api/incidents") return { status: 200, json: [...incidents].map(([id, inc]) => ({ incident_id: id, mode: "demo", state: inc.state, opened_at: new Date(inc.opened).toISOString() })) };
       const id = /\/api\/incidents\/(\d+)/.exec(path)![1]!;
       const inc = incidents.get(id)!;
       if (inc.state === "birthing" && c.t - inc.since >= (o.liveMs ?? 40_000)) inc.state = o.failBirth ? "failed" : "live";
@@ -226,6 +232,76 @@ describe("soak", () => {
     expect(run.stopped).toBe(`bgx-glass-d-800601 not confirmed gone: slot A stays taken (${lock})`);
     expect(existsSync(lock)).toBe(true);
     expect(run.longestHoldMs).toBeLessThan(SLOT_HOLD_MAX_MS);
+  });
+
+  test("a list that stalls while soak waits for the glass, and a destroy not confirmed once, are tried again; then the lock goes back", async () => {
+    const lock = join(tmp(), "A");
+    const fleet = fakeFleet({ sprites: [] });
+    const { c, sleep, now } = clock(lock);
+    const door = fakeDoor(fleet, c);
+    // lists 1-2 are the hold's and the resolve's; 3 and 4 (the first ones of the wait for the glass) stall
+    let lists = 0;
+    const flaky = {
+      ...fleet,
+      list: async (prefix?: string) => {
+        if (++lists === 3 || lists === 4) throw new Error("GET /v1/sprites: no answer within 3000 ms (2 attempts)");
+        return fleet.list(prefix);
+      },
+    };
+    const run = await runSoak({ http: door.http, fleet: flaky, sleep, now, log: () => {}, lock }, "4242", 1);
+    expect(run).toMatchObject({ ids: ["800601"], ok: 1, stuck: [], stopped: null });
+    expect(lists).toBe(5);
+    expect(existsSync(lock)).toBe(false);
+    // the glass stays after the resolve, and the first destroy cannot confirm its 404
+    const lock2 = join(tmp(), "A");
+    const fleet2 = fakeFleet({ sprites: [] });
+    const t2 = clock(lock2);
+    const door2 = fakeDoor(fleet2, t2.c, { glassStays: true });
+    let destroys = 0;
+    const once = { ...fleet2, destroy: async (name: string) => (++destroys === 1 ? { status: 0, confirmed404: false, ms: 3000 } : fleet2.destroy(name)) };
+    const run2 = await runSoak({ http: door2.http, fleet: once, sleep: t2.sleep, now: t2.now, log: () => {}, lock: lock2 }, "4242", 1);
+    expect(run2.stuck).toEqual([]);
+    expect(destroys).toBe(2);
+    expect(fleet2.sprites.size).toBe(0);
+    expect(existsSync(lock2)).toBe(false);
+  });
+
+  test("a POST /api/demo that times out after the door opened the incident: its birth is waited for and its glass confirmed gone before the lock goes back", async () => {
+    const lock = join(tmp(), "A");
+    const fleet = fakeFleet({ sprites: [] });
+    const { c, sleep, now } = clock(lock);
+    const door = fakeDoor(fleet, c, { postThrows: "timeout" });
+    const lockedAtDestroy: boolean[] = [];
+    const watched = { ...fleet, destroy: async (name: string) => (lockedAtDestroy.push(existsSync(lock)), fleet.destroy(name)) };
+    const lines: string[] = [];
+    const run = await runSoak({ http: door.http, fleet: watched, sleep, now, log: (l) => lines.push(l), lock }, "4242", 2);
+    expect(run).toMatchObject({ ids: ["800601"], ok: 0, stuck: [], stopped: "birth 1 failed" });
+    expect(lines).toContain("  POST /api/demo threw, but the door opened incident 800601 in this hold: waiting for its birth to end");
+    expect(door.calls).toContain("GET /api/incidents/800601?token=");
+    expect(lockedAtDestroy).toEqual([true]);
+    expect(fleet.sprites.size).toBe(0);
+    expect(existsSync(lock)).toBe(false);
+    expect(run.longestHoldMs).toBeLessThan(SLOT_HOLD_MAX_MS);
+    // a refused connection never reached the door: no list is read, and the lock goes back at once
+    const lock2 = join(tmp(), "A");
+    const fleet2 = fakeFleet({ sprites: [] });
+    const t2 = clock(lock2);
+    const refusedDoor = fakeDoor(fleet2, t2.c, { postThrows: "refused" });
+    const run2 = await runSoak({ http: refusedDoor.http, fleet: fleet2, sleep: t2.sleep, now: t2.now, log: () => {}, lock: lock2 }, "4242", 1);
+    expect(run2).toMatchObject({ ids: [], stuck: [], stopped: "birth 1 failed" });
+    expect(refusedDoor.calls.filter((l) => l.startsWith("GET"))).toEqual([]);
+    expect(existsSync(lock2)).toBe(false);
+    // neither the door's list nor the fleet's can be read: the lock stays taken
+    const lock3 = join(tmp(), "A");
+    const fleet3 = fakeFleet({ sprites: [] });
+    const t3 = clock(lock3);
+    const silent = fakeDoor(fleet3, t3.c, { postThrows: "timeout" });
+    let lists = 0;
+    const blind = { ...fleet3, list: async (prefix?: string) => (++lists > 1 ? Promise.reject(new Error("stalled")) : fleet3.list(prefix)) };
+    const http = { ...silent.http, get: async () => Promise.reject(new Error("The operation timed out.")) };
+    const run3 = await runSoak({ http, fleet: blind, sleep: t3.sleep, now: t3.now, log: () => {}, lock: lock3 }, "4242", 1);
+    expect(run3.stuck).toEqual(["an incident the failed POST /api/demo may have opened (neither the door nor the fleet could be listed)"]);
+    expect(existsSync(lock3)).toBe(true);
   });
 
   test("the longest hold, with every phase timing out, stays under 15 minutes", async () => {
