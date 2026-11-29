@@ -8,19 +8,23 @@ incident, named `bgx-glass-<r|d>-<id>`. The Box connector is granted only to nam
 during an incident. When the emergency is resolved, the glass is deleted, and no computer can open the binder again
 until the next incident.
 
-Status: in progress (Sunday 29 November, evening). Setup A, below, is the setup we film: the door on the Sprite
-`bg-door` and the desk on `bgx-desk`. Box is live on free Box plans, for the Demo Family (made-up people); TypeSafe
-answers the desk's Jev calls; Pushover reaches two phones from `bg-door`, though the rehearsals used on-page phones.
-Setup B, the laptop door, is for development. A claim that still waits for the filmed run says "pending" in its
-Measurement column.
+**Try it live:** https://bg-door-b642d.sprites.app/drill — type the demo PIN **4242**. The family is made up (the Demo
+Family); the real Box, TypeSafe's Jev and Pinecone answer, and a real Sprite is created for your demo and deleted when
+you tap Resolve (or after 10 minutes). One demo runs at a time, at most 12 an hour, so you may be asked to wait. The
+phones are on the page, so nobody's phone rings.
+
+Status: the filmed run is incident 2252 on Setup A (16 of 16 required checks, [`docs/facts/setup-a-rehearsal.md`](docs/facts/setup-a-rehearsal.md)):
+the door on the Sprite `bg-door` and the desk on `bgx-desk`. Box is live on free Box plans for the Demo Family (made-up
+people); TypeSafe answers the desk's Jev calls; Pushover reaches two phones from `bg-door`, though the film and the
+public demo use on-page phones. Setup B, the laptop door, is for development.
 
 ## The three computers
 
 | Computer | What it does | What it cannot do |
 |---|---|---|
-| **door** | Checks the PIN, pages the family, creates and deletes glasses, and carries typed records between glass and desk | It runs no model and never touches Box |
+| **door** | Checks the PIN, pages the family, creates and deletes glasses, and carries typed records between glass and desk | It runs no model, and Box refuses it (403) |
 | **glass** (one per incident) | Copies the binder into RAM, writes the ER sheet with code, and can answer questions with a local model | Its egress is `api.sprites.dev` only, set from outside and read back before the binder arrives |
-| **desk** | Knows the city and the family's lessons: logistics, the autonomy dial, memory in Pinecone | It never touches Box. The cloud connectors answer only Sprites labeled `bg-desk` |
+| **desk** | Knows the city and the family's lessons: logistics, the autonomy dial, memory in Pinecone | Box refuses it (403). The cloud connectors answer only Sprites labeled `bg-desk` |
 
 Only typed records cross between glass and desk: enums, bounded numbers and ids (`src/shared/contracts.ts`,
 `src/shared/airlock-io.ts`).
