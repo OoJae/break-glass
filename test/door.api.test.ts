@@ -18,7 +18,7 @@ import { openIncident, transition } from "../src/door/incidents.ts";
 import { openOps, type IncidentRow } from "../src/door/opslog.ts";
 import { createPager } from "../src/door/pager/index.ts";
 import { createTokens } from "../src/door/tokens.ts";
-import { createInbox, createOutbox, memFs } from "../src/shared/airlock-io.ts";
+import { createInbox, memFs } from "../src/shared/airlock-io.ts";
 import { validate } from "../src/core/schema.ts";
 import { API_ROUTES, API_SCHEMAS, DEV_PRESET, PATHS, validateReplay, type DecisionRecord, type JevState, type UiAudience } from "../src/shared/contracts.ts";
 import { TEST_CAPABILITY, TEST_PIN, demoFamily, testFamily } from "./fixtures/door/families.ts";

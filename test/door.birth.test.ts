@@ -12,7 +12,6 @@ import { ledger } from "../src/core/ledger.ts";
 import { birth, incidentTemplate, type BirthInput } from "../src/door/birth.ts";
 import { openIncident } from "../src/door/incidents.ts";
 import { openOps } from "../src/door/opslog.ts";
-import { createInbox } from "../src/shared/airlock-io.ts";
 import {
   FIXED_COMMANDS,
   GLASS_EGRESS,
@@ -23,7 +22,6 @@ import {
   validateLedgerData,
   type IncidentMode,
   type ShelfBackend,
-  type TimelineEvent,
 } from "../src/shared/contracts.ts";
 import { demoFamily, testFamily } from "./fixtures/door/families.ts";
 import { fakeFleet, type Call } from "./fixtures/door/fake-fleet.ts";
