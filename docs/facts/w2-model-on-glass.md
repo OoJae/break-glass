@@ -163,3 +163,31 @@ incident 800899: resolved; GET /v1/sprites/bgx-glass-d-800899 → 404
   `disabling mmap for llama-server load by default … reason=cpu`, so the runner reads the whole 2.5 GB blob. This is off
   every request path: the ER sheet was in Box 151 s before the model was ready.
 - So a live push of the real shelf has now passed its sha256 check and served a chat on the glass.
+
+## The same live push with the round's final code (0c7ade5), 15:33:27–15:35:35 UTC
+
+I ran the same command, on the same shelf and in the same way, with glass.js from `git archive 0c7ade5` (sha256
+`2b4078f2…1e6a`). Output, exit 0:
+
+```
+incident 800933: glass bgx-glass-d-800933, PIN → ER sheet 6241 ms
+incident 800933: model ready 110445 ms after the ER sheet (glass timings_ms.model_ready 114167)
+incident 800933: resolved; GET /v1/sprites/bgx-glass-d-800933 → 404
+```
+
+This was one door-token birth, my second today.
+
+| | 14:59 (83420e4) | 15:33 (0c7ade5) |
+|---|---|---|
+| Birth: create · egress set · read-back · push · service (ms) | 330 · 139 · 110 · 203 · 235 | 391 · 215 · 108 · 215 · 215 |
+| The glass's own timings since start (self_check · mount · er_sheet, ms) | 223 · 233 · 273 | 160 · 175 · 230 |
+| Service PUT → first status seen by the door | 1.3 s | 4.4 s (outside the glass: its own er_sheet came at 230 ms) |
+| Shelf push, service PUT → `shelf` row | about 102 s (25.6 MB/s) | 69.4 s (37.6 MB/s) |
+| verifying → loading (join, 53 sha256 checks, server up) | 21.5 s | 23.1 s |
+| loading → ready (the 1-token warm-up) | 31.5 s | 21.9 s |
+| `error` in every status | null | null |
+
+- In both runs `sprite api /v1/sprites/<name>` from the laptop afterwards gave `{"error":"sprite not found"}`, and
+  `sprite list` showed bg-door and hg-dev.
+- The ER sheet does not wait on users/me with the fake Box: mount to sheet took 55 ms. The 1 s cap added in 0c7ade5
+  applies only when users/me is slower than the mount.
