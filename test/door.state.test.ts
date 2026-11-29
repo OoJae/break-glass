@@ -96,6 +96,15 @@ describe("the glass slot (BG_MAX_GLASSES, I-20)", () => {
     expect(planSlot(ops, "demo", [glass(name)], 1)).toEqual({ kind: "busy", glasses: [name] });
   });
 
+  test("a real scan also preempts this door's drill glass; a drill never preempts a drill", () => {
+    const ops = opsAt();
+    const drill = openIncident(ops, { mode: "drill", familyId: "fam-test01", situation: "er_visit", kind: "dev", now: T0 });
+    const name = `bgx-glass-r-${drill.incident_id}`;
+    transition(ops, drill.incident_id, "paging", { glass: name });
+    expect(planSlot(ops, "real", [glass(name)], 1)).toEqual({ kind: "preempt", incident_id: drill.incident_id, glass: name });
+    expect(planSlot(ops, "drill", [glass(name)], 1).kind).toBe("busy");
+  });
+
   test("a glass this door did not make is never preempted (another door's, or a builder's test glass)", () => {
     const ops = opsAt();
     expect(planSlot(ops, "real", [glass("bgx-glass-d-920001")], 1)).toEqual({ kind: "busy", glasses: ["bgx-glass-d-920001"] });

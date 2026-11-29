@@ -6,7 +6,8 @@
  *   states  only INCIDENT_TRANSITIONS; anything else throws, so the UI never animates an invented change.
  *   slots   at most BG_MAX_GLASSES live glasses. Every bgx-glass- Sprite counts, including ones this door did not
  *           make (laptop builders and bg-door share the org's one slot). A real or drill scan preempts a demo glass
- *           of this door; a demo waits in a queue of at most DEMO_QUEUE_MAX.
+ *           of this door, and a real scan also preempts this door's drill glass (a drill is practice; with one slot
+ *           a real emergency would otherwise wait for it). A demo waits.
  */
 import {
   INCIDENT_TRANSITIONS,
@@ -22,7 +23,6 @@ import {
 } from "../shared/contracts.ts";
 import type { IncidentRow, Ops } from "./opslog.ts";
 
-export const DEMO_QUEUE_MAX = 5;
 const CLOSED: ReadonlySet<IncidentState> = new Set(["resolved", "failed"]);
 
 export class IncidentStateError extends Error {
@@ -84,17 +84,20 @@ export function liveIncidents(ops: Ops): IncidentRow[] {
 
 export type SlotPlan = { kind: "free" } | { kind: "preempt"; incident_id: string; glass: string } | { kind: "busy"; glasses: string[] };
 
+/** Which of this door's live modes an incident of `mode` may preempt: demos for a real or drill scan, drills for a real one. */
+const PREEMPTS: Readonly<Record<IncidentMode, readonly IncidentMode[]>> = { real: ["demo", "drill"], drill: ["demo"], demo: [] };
+
 /**
- * Can a `mode` incident have a glass now? `glasses` is fleet.list("bgx-glass-") (every door's). A real or drill scan
- * may preempt one of this door's live demo glasses; nothing else is ever preempted.
+ * Can a `mode` incident have a glass now? `glasses` is fleet.list("bgx-glass-") (every door's). Only this door's own
+ * live glasses of a mode in PREEMPTS[mode] may be preempted, demos first; nothing else ever is.
  */
 export function planSlot(ops: Ops, mode: IncidentMode, glasses: readonly SpriteInfo[], maxGlasses: number): SlotPlan {
   if (glasses.length < maxGlasses) return { kind: "free" };
-  if (mode !== "demo") {
+  for (const victim of PREEMPTS[mode]) {
     for (const g of glasses) {
       const name = parseGlassName(g.name);
       const row = name ? ops.incident(name.incident_id) : null;
-      if (row && row.mode === "demo" && isLive(row) && row.glass === g.name) return { kind: "preempt", incident_id: row.incident_id, glass: g.name };
+      if (row && row.mode === victim && isLive(row) && row.glass === g.name) return { kind: "preempt", incident_id: row.incident_id, glass: g.name };
     }
   }
   return { kind: "busy", glasses: glasses.map((g) => g.name) };

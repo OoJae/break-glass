@@ -2,7 +2,8 @@
  * The resolve flow (BUILD_SPEC §6 steps 15–16).
  *
  *   resolving       glass_in.resolve, then wait for the glass's postmortem_ready (at most POSTMORTEM_WAIT_MS).
- *                   A preempted demo or a failed incident does not wait: its glass only has to go.
+ *                   Only a resolve or an abort waits: a preempted incident's glass only has to go, and a glass at
+ *                   its max age has expired itself (I-31) or been reaped, so no postmortem is coming.
  *   cost            the fixed cpu_stat command before the delete: usage_usec × $0.0385 per CPU-hour, an estimate
  *                   (/v1/usage reads 0 tonight and 404 after a delete, D15).
  *   delete          DELETE, then GET until 404 (I-12). A delete that is not confirmed leaves the incident failed with a
@@ -55,7 +56,7 @@ export async function resolveIncident(incident: IncidentRow, reason: ResolveBody
   const resolving = incident.state === "failed" ? incident : transition(ops, id, "resolving");
   deps.emit("incident", { incident: summaryOf(resolving) }, audience);
   let postmortem = false;
-  if (resolving.glass && resolving.state === "resolving" && reason !== "preempted") {
+  if (resolving.glass && resolving.state === "resolving" && (reason === "resolved" || reason === "aborted")) {
     await deps.courier.writeGlass(id, "resolve", { by, reason }).catch(() => undefined);
     postmortem = await deps.postmortem(id, POSTMORTEM_WAIT_MS);
   }

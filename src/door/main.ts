@@ -283,7 +283,20 @@ export async function startDoor(opts: { env?: Record<string, string | undefined>
   const server = startServer({ port: opts.port ?? cfg.port, extraRoutes: [api.handle], viewer: api.viewer });
   const stopCourier = courier.start();
   const stopPager = pager.run();
-  const reaper = startReaper({ fleet, ops, idKind: cfg.idKind, now, onReap: (a) => emit("banner", { text: `reaped ${a.length} glass computer(s)`, level: "info" }, "public"), onError: (err) => console.error(`reaper: ${(err as Error).message}`) });
+  const reaper = startReaper({
+    fleet,
+    ops,
+    idKind: cfg.idKind,
+    now,
+    onReap: (actions) => {
+      emit("banner", { text: `reaped ${actions.length} glass computer(s)`, level: "info" }, "public");
+      for (const a of actions) {
+        const row = a.reason === "max_age" && a.incident_id ? ops.incident(a.incident_id) : null;
+        if (row) void runtime.resolve(row, "max_age", null).catch((err: unknown) => console.error(`resolve ${row.incident_id}: ${(err as Error).message}`));
+      }
+    },
+    onError: (err) => console.error(`reaper: ${(err as Error).message}`),
+  });
   const renew = lease.ok ? setInterval(() => void takeLease(desk.fs, `${desk.root}/in/.lease.json`, { door: cfg.doorId, epoch }, now()).catch(() => undefined), LEASE_RENEW_MS) : null;
   return {
     url: `http://localhost:${server.port}`,
