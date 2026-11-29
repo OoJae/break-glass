@@ -36,6 +36,7 @@ import { createDoorApi, createPageSender, type DoorContext } from "./api.ts";
 import { createPinGate, lockoutAlertPages } from "./auth.ts";
 import { birth, incidentTemplate, BIRTH_DEADLINE_MS } from "./birth.ts";
 import { doorConfigFromEnv, doorPaths, familyFor, loadFamilies, onCallOf, type DoorConfig, type Families } from "./config.ts";
+import { createPhoneRegistry } from "./computers.ts";
 import { createCourier, type CourierHandlers } from "./courier.ts";
 import { planSlot, summaryOf, transition } from "./incidents.ts";
 import { acquireDoorLock, takeLease, LEASE_RENEW_MS } from "./lock.ts";
@@ -229,9 +230,11 @@ export async function startDoor(opts: { env?: Record<string, string | undefined>
   const fleet = opts.fleet ?? createFleet(transportFromEnv(env), "door", { mode: cfg.mode });
   const emit: Emit = (type, payload, audience) => void emitUi(type, payload, audience);
   // Filled in below: the pager, courier and runtime each need part of the context.
-  const ctx = { cfg, ops, families, tokens, fleet, emit, now } as DoorContext;
+  const phones = createPhoneRegistry();
+  const ctx = { cfg, ops, families, tokens, fleet, emit, now, phones } as DoorContext;
   const pager = createPager(cfg.backends.pager, {
     emit,
+    phonesFor: phones.phonesFor,
     family: (mode: IncidentMode) => familyFor(families, mode)!,
     modeOf: (id) => ops.incident(id)?.mode ?? null,
     now,

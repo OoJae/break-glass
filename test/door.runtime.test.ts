@@ -10,6 +10,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fleetFs } from "../src/core/fleet.ts";
 import { createDoorApi, createPageSender, type DoorContext } from "../src/door/api.ts";
+import { createPhoneRegistry } from "../src/door/computers.ts";
 import { createPinGate } from "../src/door/auth.ts";
 import { familyFor, type DoorConfig } from "../src/door/config.ts";
 import { createCourier } from "../src/door/courier.ts";
@@ -62,7 +63,7 @@ function setup() {
   const emit = (type: string, payload: Record<string, unknown>, audience: UiAudience = "public") => void events.push({ type, payload, audience });
   const fake = fakeFleet({ now, exec: () => ({ stdout: "usage_usec 140927\nuser_usec 33394\n", stderr: "", exitCode: 0, ms: 1 }) });
   const deskFs = memFs(now);
-  const ctx = { cfg, ops, families, tokens: createTokens(new Uint8Array(32).fill(5), now), fleet: fake.fleet, emit, now } as DoorContext;
+  const ctx = { cfg, ops, families, tokens: createTokens(new Uint8Array(32).fill(5), now), fleet: fake.fleet, emit, now, phones: createPhoneRegistry() } as DoorContext;
   const pager = createPager("webphones", { emit, family: (m) => familyFor(families, m)!, modeOf: (id) => ops.incident(id)?.mode ?? null, now, escalationPage: (id, to, slots) => createPageSender(ctx).build(ops.incident(id)!, to, "escalation", slots) });
   const ref: { r?: Runtime } = {};
   const courier = createCourier({ ops, families, link: "off", glassFs: (s) => fleetFs(fake.fleet, s), deskFs, emit, now, handlers: { onGlass: (i, e) => ref.r!.handlers.onGlass(i, e), onDesk: (e, i, d) => ref.r!.handlers.onDesk(e, i, d) } });

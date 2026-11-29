@@ -10,6 +10,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fleetFs } from "../src/core/fleet.ts";
 import { createDoorApi, createPageSender, type DoorContext } from "../src/door/api.ts";
+import { createPhoneRegistry } from "../src/door/computers.ts";
 import { lockoutAlertPages, createPinGate } from "../src/door/auth.ts";
 import { familyFor, type DoorConfig } from "../src/door/config.ts";
 import { createCourier } from "../src/door/courier.ts";
@@ -55,7 +56,9 @@ function setup(opts: { mode?: "dev" | "prod"; family?: boolean } = {}) {
   const resolved: string[] = [];
   const ctx = {} as DoorContext;
   const sent: string[] = [];
+  const phones = createPhoneRegistry();
   const pager = createPager("webphones", {
+    phonesFor: phones.phonesFor,
     emit,
     onEvent: (e) => void (e.kind === "sent" && sent.push(e.page.page_id)),
     family: (mode) => familyFor(families, mode)!,
@@ -72,6 +75,7 @@ function setup(opts: { mode?: "dev" | "prod"; family?: boolean } = {}) {
     tokens,
     pins,
     pager,
+    phones,
     fleet: fake.fleet,
     courier,
     emit,
@@ -281,5 +285,29 @@ describe("computers (I-27)", () => {
     ]);
     const mine = (await s.call("GET", `/api/computers?token=${drill!.body.token}`))?.body as unknown as Array<{ name: string; state: string; can_read: string; box_status: number | null }>;
     expect(mine.at(-1)).toMatchObject({ name: glass, state: "locked", can_read: "nothing", box_status: null });
+  });
+});
+
+describe("phones", () => {
+  test("on-page phones ring; Join as Aunt gets a phone token for a live demo role and acks only its role's pages", async () => {
+    const s = setup();
+    const demo = await s.call("POST", "/api/demo", { demo_pin: "4242" });
+    const id = demo!.body.incident_id as string;
+    const rows = (await s.call("GET", "/api/phones"))?.body;
+    expect(validate(API_SCHEMAS.PhoneRows, rows)).toEqual([]);
+    expect((rows as unknown as Array<{ role: string; state: string }>).map((r) => [r.role, r.state])).toEqual([
+      ["child_b", "ringing"],
+      ["child_a", "ringing"],
+      ["spouse", "ringing"],
+      ["aunt", "idle"],
+    ]);
+    const join = await s.call("POST", "/api/phones/join", { role: "aunt", incident_id: id });
+    expect(validate(API_SCHEMAS.JoinPhoneResponse, join?.body)).toEqual([]);
+    expect(s.ctx.phones.phonesFor(id, "aunt")).toEqual([join!.body.phone_id as string]);
+    const bensPage = s.pager.views(id)[0]!;
+    expect((await s.call("POST", `/phone/${join!.body.token}/ack`, { page_id: bensPage.page_id }))?.status).toBe(404);
+    expect((await s.call("POST", "/api/phones/join", { role: "uncle", incident_id: id }))?.status).toBe(400);
+    const real = await s.call("POST", "/api/scan", scan());
+    expect((await s.call("POST", "/api/phones/join", { role: "aunt", incident_id: real!.body.incident_id }))?.status).toBe(409);
   });
 });

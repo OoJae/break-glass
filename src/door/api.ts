@@ -38,7 +38,7 @@ import {
 } from "../shared/contracts.ts";
 import type { DoorPager } from "./pager/index.ts";
 import { capabilityMatches, type PinGate } from "./auth.ts";
-import { computerRows } from "./computers.ts";
+import { computerRows, phoneRows, type PhoneRegistry } from "./computers.ts";
 import { familyFor, renderContextOf, type DoorConfig, type Families } from "./config.ts";
 import type { Courier } from "./courier.ts";
 import { isLive, liveIncidents, openIncident, summaryOf, transition } from "./incidents.ts";
@@ -73,6 +73,7 @@ export interface DoorContext {
   tokens: Tokens;
   pins: PinGate;
   pager: DoorPager;
+  phones: PhoneRegistry;
   fleet: Fleet;
   courier: Courier;
   emit: Emit;
@@ -310,6 +311,34 @@ export function createDoorApi(ctx: DoorContext) {
     const desk = ctx.cfg.backends.desk;
     const [glasses, deskInfo] = await Promise.all([ctx.fleet.list(GLASS_ANY_PREFIX), desk.startsWith("local:") ? null : ctx.fleet.get(desk).catch(() => null)]);
     return json(200, computerRows({ cfg: ctx.cfg, incidents: ctx.ops.incidents(), glasses, deskStatus: deskInfo?.status ?? null, viewer: viewerOf(url), now: ctx.now() }));
+  });
+
+  on("GET", /^\/api\/phones$/, async (_req, url) => {
+    const viewer = viewerOf(url);
+    const row = (viewer.incident_id ? ctx.ops.incident(viewer.incident_id) : null) ?? liveIncidents(ctx.ops).find((r) => r.mode === "demo") ?? null;
+    const family = row ? familyFor(ctx.families, row.mode)! : ctx.families.demo;
+    return json(200, row ? phoneRows(family, ctx.pager.views(row.incident_id), ctx.phones.joined(row.incident_id)) : phoneRows(family, [], []));
+  });
+
+  on("POST", /^\/api\/phones\/join$/, async (req) => {
+    const body = await bodyOf<{ role: RoleId; incident_id: string | null }>(req, "JoinPhoneRequest");
+    if (body instanceof Response) return body;
+    const row = body.incident_id ? ctx.ops.incident(body.incident_id) : (liveIncidents(ctx.ops).find((r) => r.mode === "demo") ?? null);
+    if (!row || row.mode !== "demo" || !isLive(row)) return fail(409, "busy");
+    if (!ctx.families.demo.roster.some((m) => m.role === body.role)) return fail(400, "bad_request", { issues: [`${body.role} is not a Demo Family role`] });
+    const phone = ctx.phones.join(body.role, row.incident_id);
+    const token = ctx.tokens.issue("phone", { i: row.incident_id, h: phone.phone_id, r: body.role });
+    return json(200, { phone_id: phone.phone_id, token, url: `${ctx.cfg.doorUrl}/phone/${token}` });
+  });
+
+  on("POST", /^\/phone\/([^/]+)\/ack$/, async (req, _url, [token]) => {
+    const p = tokenFor(token, ["phone"]);
+    if (p instanceof Response) return p;
+    const body = await bodyOf<{ page_id: string }>(req, "PhoneAckRequest");
+    if (body instanceof Response) return body;
+    const page = ctx.pager.views(p.i!).find((v) => v.page_id === body.page_id);
+    if (!page || page.role !== p.r) return fail(404, "not_found");
+    return (await ctx.pager.ack(body.page_id, ctx.now())) ? json(200, { ok: true }) : fail(404, "not_found");
   });
 
   on("GET", /^\/api\/incidents$/, async (_req, url) => {

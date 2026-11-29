@@ -1,12 +1,30 @@
 /**
- * The computers panel (GET /api/computers, BUILD_SPEC §3.7, §5 W4): the door, the desk and each incident's glass.
+ * The computers and phones panels (GET /api/computers, GET /api/phones, BUILD_SPEC §3.7, §5 W4).
+ *
+ * Computers: the door, the desk and each incident's glass.
  *
  * Glass states follow COMPUTER_TRANSITIONS from the incident and the fleet listing: born (created) → locked (birth
  * over: egress read back) → ready (ER sheet written) → dying (resolving) → gone (deleted; incident closed).
  * can_read and box_status come only from access probes (AccessRow), never from names; with no probe yet they are
  * "nothing" and null. Real and drill glasses are listed only for a viewer holding that incident's token (I-27).
+ *
+ * Phones: one on-page phone per family member (joined "drill_page"), plus phones joined by QR ("own_phone", demo
+ * roles only). A phone's state comes from the pager's views of its role's latest page.
  */
-import { MODE_RULES, type ComputerRow, type ComputerState, type EgressProfile, type SpriteInfo, type UiViewer } from "../shared/contracts.ts";
+import { randomBytes } from "node:crypto";
+import {
+  MODE_RULES,
+  type ComputerRow,
+  type ComputerState,
+  type EgressProfile,
+  type FamilyConfig,
+  type PageView,
+  type PhoneRow,
+  type PhoneState,
+  type RoleId,
+  type SpriteInfo,
+  type UiViewer,
+} from "../shared/contracts.ts";
 import type { DoorConfig } from "./config.ts";
 import type { IncidentRow } from "./opslog.ts";
 
@@ -79,4 +97,52 @@ export function computerRows(o: ComputersInput): ComputerRow[] {
     });
   }
   return rows.slice(0, 16);
+}
+
+export interface JoinedPhone {
+  phone_id: string;
+  role: RoleId;
+  incident_id: string;
+}
+
+/** Phones joined by QR (in RAM: a phone token lives one hour, LINK_TTL_S.phone). */
+export function createPhoneRegistry() {
+  const phones = new Map<string, JoinedPhone>();
+  return {
+    join(role: RoleId, incidentId: string): JoinedPhone {
+      const phone: JoinedPhone = { phone_id: `ph-${randomBytes(4).toString("hex")}`, role, incident_id: incidentId };
+      phones.set(phone.phone_id, phone);
+      return phone;
+    },
+    get: (phoneId: string) => phones.get(phoneId) ?? null,
+    /** The pager's phonesFor: the joined phones of a role in an incident. */
+    phonesFor: (incidentId: string | null, role: RoleId): string[] => [...phones.values()].filter((p) => p.incident_id === incidentId && p.role === role).map((p) => p.phone_id),
+    joined: (incidentId: string): JoinedPhone[] => [...phones.values()].filter((p) => p.incident_id === incidentId),
+  };
+}
+export type PhoneRegistry = ReturnType<typeof createPhoneRegistry>;
+
+function phoneState(page: PageView | undefined): PhoneState {
+  if (!page) return "idle";
+  if (page.acked_at) return "acked";
+  return page.escalated ? "escalated" : "ringing";
+}
+
+/** One row per family member (on-page phones) and per joined phone, from the latest page to each role. */
+export function phoneRows(family: FamilyConfig, views: readonly PageView[], joined: readonly JoinedPhone[]): PhoneRow[] {
+  const latest = (role: RoleId) => [...views].reverse().find((v) => v.role === role);
+  const row = (phone_id: string, role: RoleId, kind: PhoneRow["joined"]): PhoneRow => {
+    const page = latest(role);
+    return {
+      phone_id,
+      role,
+      display_name: family.roster.find((m) => m.role === role)?.display_name ?? role,
+      state: phoneState(page),
+      page_id: page?.page_id ?? null,
+      rang_at: page?.sent_at ?? null,
+      acked_at: page?.acked_at ?? null,
+      joined: kind,
+    };
+  };
+  return [...family.roster.map((m, i) => row(`ph-pg${String(i + 1).padStart(2, "0")}`, m.role, "drill_page")), ...joined.map((p) => row(p.phone_id, p.role, "own_phone"))].slice(0, 32);
 }
