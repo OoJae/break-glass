@@ -152,6 +152,24 @@ describe("access --dev", () => {
     expect(io.lines.every((l) => l.startsWith(CLEAR))).toBe(true);
   });
 
+  test("--every --incident follows the glass: before it is born, during its life, after it is gone (I-1)", async () => {
+    const fleet = fakeFleet({ sprites: [sprite("hg-dev")], exec: desk404 });
+    const lives = [false, true, true, false, false];
+    let frame = 0;
+    const io = memIo({}, {
+      fleet,
+      now: NOW,
+      sleep: async () => {
+        if (++frame === lives.length) throw new Error("stop");
+        if (lives[frame]) fleet.sprites.set("bgx-glass-d-800679", sprite("bgx-glass-d-800679"));
+        else fleet.sprites.delete("bgx-glass-d-800679");
+      },
+    });
+    expect(await main(["access", "--dev", "--incident", "800679", "--every", "1"], io)).toBe(1);
+    expect(io.lines.map((l) => /phase (\w+)/.exec(l)![1])).toEqual(["before", "during", "during", "after", "after"]);
+    expect(io.lines.at(-1)).toContain("glass  no bgx-glass-?-800679 Sprite (not born yet, or deleted)");
+  });
+
   test("bad flags are usage errors", async () => {
     expect(await main(["access"], memIo())).toBe(2);
     expect(await main(["access", "--dev", "--incident", "12"], memIo())).toBe(2);

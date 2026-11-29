@@ -4,7 +4,8 @@
  *   Setup B (--dev)   door: this laptop (status 0, "laptop: not a Sprite"); desk: hg-dev; glass: the incident's glass
  *   Setup A (--prod)  door: bg-door itself, the fixed box_access command run there, so the gateway sees bg-door;
  *                     desk: bgx-desk (once the card adds it); glass: the incident's glass
- * With --every the screen is redrawn in place, like watch.
+ * With --every the screen is redrawn in place, like watch, and the phase follows the glass: before it is born, during
+ * its life, after it is gone. A single frame without the glass reads "before" unless --phase says otherwise.
  */
 import { parseBoxAccess, probeAccess } from "../door/access.ts";
 import { displayText, DOOR_SPRITE, FIXED_COMMANDS, GLASS_ANY_PREFIX, parseBoxConnections, parseGlassName, RE, validateApi, type AccessRow, type Fleet } from "../shared/contracts.ts";
@@ -29,6 +30,8 @@ export interface AccessOpts {
   phase: AccessRow["phase"] | null;
   boxConnections: string | undefined;
   now: () => Date;
+  /** An earlier frame (--every) showed the incident's glass, so a frame without it is "after", not "before" (I-1). */
+  glassSeen?: boolean;
 }
 
 type Base = Pick<AccessRow, "incident_id" | "phase">;
@@ -59,7 +62,7 @@ export async function accessRows(fleet: Fleet, o: AccessOpts): Promise<AccessRow
   const conns = parseBoxConnections(o.boxConnections);
   const any = conns.binder ?? conns.demo;
   const glass = o.incident ? await findGlass(fleet, o.incident) : null;
-  const base: Base = { incident_id: o.incident, phase: o.phase ?? (glass ? "during" : "before") };
+  const base: Base = { incident_id: o.incident, phase: o.phase ?? (glass ? "during" : o.glassSeen ? "after" : "before") };
   const door = o.mode === "prod" ? doorRowOnSprite(fleet, base, any, o.now) : probeAccess(null, { ...base, caller: "door", sprite: null, boxConnection: any }, { now: o.now });
   const glassRow = glass ? [probeAccess(fleet, { ...base, caller: "glass", sprite: glass, boxConnection: parseGlassName(glass)!.letter === "r" ? conns.binder : conns.demo }, { now: o.now })] : [];
   return Promise.all([door, deskRow(fleet, o, base, any), ...glassRow]);
@@ -83,8 +86,10 @@ export const accessCommand: Command = {
     if (phase !== null && !(PHASES as readonly string[]).includes(phase)) throw new UsageError(`--phase must be ${PHASES.join(" | ")}`);
     const every = args.flags.has("every") ? intFlag(args, "every", 1, 3600) : 0;
     const opts: AccessOpts = { mode, incident, phase: phase as AccessOpts["phase"], boxConnections: io.env.BG_BOX_CONNECTIONS, now: () => io.now() };
-    for (;;) {
-      const lines = accessLines(await accessRows(io.fleet(), opts), incident);
+    for (let seen = false; ; ) {
+      const rows = await accessRows(io.fleet(), { ...opts, glassSeen: seen });
+      seen ||= rows.some((r) => r.caller === "glass");
+      const lines = accessLines(rows, incident);
       io.out(every ? `${CLEAR}${lines.join("\n")}` : lines.join("\n"));
       if (!every) return 0;
       await io.sleep(every * 1000);
