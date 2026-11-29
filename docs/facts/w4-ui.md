@@ -35,5 +35,7 @@ Chromium (Playwright), viewport 360 × 780, against `bun run src/ui/fake-door.ts
 
 `git archive HEAD` synced to `~/dev-w4` on hg-dev (Bun 1.4.4), then the W4 acceptance command:
 `bun install && bun test test/ui test/contracts test/airlock-io && bunx tsc --noEmit -p tsconfig/w4.json` →
-158 pass, 0 fail, tsc exit 0 (08:05 UTC). The run left hg-dev's `~/.agent/ledger.db` untouched: each test file uses a
-temporary `AGENT_HOME`.
+158 pass, 0 fail, tsc exit 0 at 08:05 UTC; 159 pass, 0 fail, tsc exit 0 at 08:09 UTC (commit b5bb7c1). The runs left
+hg-dev's `~/.agent/ledger.db` untouched: each test file uses a temporary `AGENT_HOME`.
+- SQLite's `json_type()` (used by `/api/totals` to skip `{family}` rows) works in bun:sqlite on both machines:
+  3.54.0 on the laptop, 3.53.4 on hg-dev.
