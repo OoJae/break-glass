@@ -161,8 +161,11 @@ describe("box-ids and box-family", () => {
     });
     expect([code, connections]).toEqual([0, ["conn-box-demo1"]]);
     expect(p.out).toContain(`plan.md v3: Ada Demo (${ADA}); the script: Ada`);
-    expect(p.out).toContain(`Mom (spouse): ${MOM} (Linda Demo)`);
-    expect(p.out.at(-1)).toBe(`ok. Next: bun run src/demo/seed.ts box-family Ben=${BEN} Mom=${MOM} Ada=${ADA} > <file outside the repo>`);
+    expect(p.out.filter((l) => / \((child_b|child_a|spouse)\): /.test(l))).toEqual([`Ben (child_b): ${BEN} (Ben Demo)`, `Ada (child_a): ${ADA} (Ada Demo)`, `Mom (spouse): ${MOM} (Linda Demo)`]);
+    expect(p.out.slice(-2)).toEqual([
+      `ok. Setup A: ./break-glass deploy door --prod --box gateway --box-users child_b=${BEN},child_a=${ADA},spouse=${MOM}`,
+      `Setup B: bun run src/demo/seed.ts box-family Ben=${BEN} Ada=${ADA} Mom=${MOM} > <file outside the repo>`,
+    ]);
     expect(await boxIdsCli([], { seed, family, boxFor: async () => createFakeBox({ seed }), print: () => undefined })).toBe(2);
     const down = lines();
     const unreachable = async () => {
@@ -194,7 +197,7 @@ describe("box-ids and box-family", () => {
 describe("demo/box-human-script.md", () => {
   test("after the uploads it has the team read the three Box user ids and start the door with them", () => {
     const script = readFileSync(join(DEMO_DIR, "box-human-script.md"), "utf8");
-    for (const s of ["box-ids --connection", "box-family Ben=", "check-family", "--box gateway", "BG_DEMO_FAMILY="]) expect({ s, found: script.includes(s) }).toEqual({ s, found: true });
+    for (const s of ["box-ids --connection", "--box-users child_b=", "box-family Ben=", "check-family", "--box gateway", "BG_DEMO_FAMILY="]) expect({ s, found: script.includes(s) }).toEqual({ s, found: true });
     expect(script.indexOf("box-ids --connection")).toBeGreaterThan(script.indexOf("| 10 | Mom |"));
     expect(script.indexOf("box-ids --connection")).toBeLessThan(script.indexOf("## On camera"));
   });

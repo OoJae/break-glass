@@ -88,9 +88,18 @@ anyone films:
    sprite exec --no-stdin -s <test glass> -- bash -lc 'cd ~/w6 && bun run src/demo/seed.ts box-ids --connection <Box connection id>'
    ```
 
-   It prints the account that made each version in the table above, then one id per person. It exits 0 only if every
-   version came from the account the table names, each person used one account, and nobody shared one.
-2. Write the Demo Family for real Box outside the repo, with the ids from the last line `box-ids` printed:
+   The connection id is the `demo=` one in `BG_BOX_CONNECTIONS`. It prints the account that made each version in the
+   table above, then one id per person. It exits 0 only if every
+   version came from the account the table names, each person used one account, and nobody shared one. Its last two
+   lines are the commands for steps 2 and 3, with the ids filled in.
+2. Setup A (bg-door): deploy the door with the ids. W5 writes them into bg-door's `secrets/family.demo.json`:
+
+   ```bash
+   ./break-glass deploy door --prod --box gateway --box-users child_b=<Ben's id>,child_a=<Ada's id>,spouse=<Mom's id>
+   ```
+
+3. Setup B (the laptop door): write the Demo Family for real Box outside the repo, check it, and start the door with
+   `BG_DEMO_FAMILY=~/bg-secrets/family.demo.box.json`:
 
    ```bash
    mkdir -p ~/bg-secrets
@@ -98,9 +107,7 @@ anyone films:
    bun run src/demo/seed.ts check-family ~/bg-secrets/family.demo.box.json --box gateway   # must end with "ok:"
    ```
 
-3. Start the door with `BG_DEMO_FAMILY=~/bg-secrets/family.demo.box.json`. W5's `deploy door --prod` copies it to
-   bg-door's `secrets/family.demo.json`; the laptop door (Setup B) reads it where it is. Leave `demo/family.demo.json`
-   as it is: the fake Box needs its ids.
+Leave `demo/family.demo.json` as it is: the fake Box needs its ids.
 
 ## The agent's files (not you)
 

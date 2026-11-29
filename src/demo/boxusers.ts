@@ -210,12 +210,15 @@ export async function boxIdsCli(args: readonly string[], deps: { seed: FakeBoxSe
   }
   const nameOf = new Map(deps.family.roster.map((m) => [m.role, m.display_name]));
   for (const v of r.versions) print(`${v.path} v${v.version}: ${v.by ? `${v.by.name} (${v.by.id})` : "unknown"}; the script: ${nameOf.get(v.role)}`);
-  for (const [role, u] of r.ids) print(`${nameOf.get(role)} (${role}): ${u.id} (${u.name})`);
+  // Roster order (Ben, Ada, Mom), whatever order the files named them in.
+  const found = deps.family.roster.flatMap((m) => (r.ids.has(m.role) ? [{ role: m.role, name: m.display_name, user: r.ids.get(m.role)! }] : []));
+  for (const f of found) print(`${f.name} (${f.role}): ${f.user.id} (${f.user.name})`);
   for (const p of r.problems) print(`problem: ${p}.`);
   if (r.problems.length) {
     print(`${r.problems.length} problem(s). Fix the uploads (demo/box-human-script.md) and run this again.`);
     return 1;
   }
-  print(`ok. Next: bun run src/demo/seed.ts box-family ${[...r.ids].map(([role, u]) => `${nameOf.get(role)}=${u.id}`).join(" ")} > <file outside the repo>`);
+  print(`ok. Setup A: ./break-glass deploy door --prod --box gateway --box-users ${found.map((f) => `${f.role}=${f.user.id}`).join(",")}`);
+  print(`Setup B: bun run src/demo/seed.ts box-family ${found.map((f) => `${f.name}=${f.user.id}`).join(" ")} > <file outside the repo>`);
   return 0;
 }
