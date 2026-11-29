@@ -105,6 +105,8 @@ interface FakeOpts {
   dropStreamAtMs?: number;
   /** The proof that comes back not ok. */
   failingProof?: string;
+  /** Answer the scripted edit only after this long (it still takes effect after 30 ms). */
+  slowEditMs?: number;
 }
 
 function fakeDoor(opts: FakeOpts = {}) {
@@ -353,6 +355,7 @@ function fakeDoor(opts: FakeOpts = {}) {
       if (path === `/api/incidents/${ID}/edit`) {
         if (opts.refuseEdit) return opts.badErrorBody ? json({ error: "nope" }, 409) : json({ error: "busy" }, 409);
         later(30, adaEdits);
+        if (opts.slowEditMs) await Bun.sleep(opts.slowEditMs);
         return json({ ok: true }, 202);
       }
       if (path === "/api/logistics") {
@@ -725,14 +728,19 @@ describe("against a fake door", () => {
   test("a refused request is named in the beat it drives, and a valid error body is not a contract issue", async () => {
     const out = await checkOnce(argsFor(start({ refuseEdit: true }).url), 1, fast);
     const r = byId(out.results);
-    expect(r.plan_edit).toMatchObject({ status: "fail", detail: expect.stringContaining("(the door refused edit: 409 busy)") });
+    expect(r.plan_edit).toMatchObject({ status: "fail", detail: expect.stringContaining("(the door did not accept edit: 409 busy)") });
     expect(r.contract.status).toBe("pass");
+  });
+
+  test("an edit the door does not answer in time is not a refusal: its page is still awaited and counted", async () => {
+    const out = await checkOnce(argsFor(start({ slowEditMs: 600 }).url), 1, { ...fast, requestTimeoutMs: 200 });
+    expect(byId(out.results).plan_edit).toMatchObject({ status: "pass", detail: expect.stringContaining("on_call_changed → child_a") });
   });
 
   test("responses are validated: a 2xx that fails its route's schema and an error body that is not an ApiError fail the contract beat", async () => {
     const ok2xx = byId((await checkOnce(argsFor(start({ badLogisticsBody: true }).url), 1, fast)).results);
     expect(ok2xx.contract).toMatchObject({ status: "fail", detail: expect.stringContaining("POST /api/logistics → 202: $.query_id") });
-    expect(ok2xx.logistics_memory.detail).toContain("(the door refused logistics: 202, but the body fails LogisticsResponse");
+    expect(ok2xx.logistics_memory.detail).toContain("(the door did not accept logistics: 202, but the body fails LogisticsResponse");
     const err = byId((await checkOnce(argsFor(start({ refuseEdit: true, badErrorBody: true }).url), 1, fast)).results);
     expect(err.contract).toMatchObject({ status: "fail", detail: expect.stringContaining("POST /api/incidents/:id/edit → 409: $.error") });
     expect(err.plan_edit.detail).toContain("409, and the body fails ApiError");

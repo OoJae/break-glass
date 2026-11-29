@@ -850,7 +850,7 @@ export function evaluateBeats(events: readonly Seen[], ctx: RunContext, rec: Pic
     const status: BeatStatus = c.ok ? "pass" : required[b] ? "fail" : "skip";
     const action = ACTION_FOR[b];
     const refused = action && !c.ok ? ctx.refused[action] : undefined;
-    const detail = refused ? `${c.detail} (the door refused ${action}: ${refused})` : c.detail;
+    const detail = refused ? `${c.detail} (the door did not accept ${action}: ${refused})` : c.detail;
     return { id: b, label: BEAT_LABELS[b], required: required[b], status, detail };
   });
 }
@@ -1127,7 +1127,9 @@ export async function driveDemo(api: DoorApi, rec: Recorder, args: BeatArgs, ctx
 
   if (ctx.backends?.box === "fake") {
     ctx.editAt = Date.now();
-    if (refuse(ctx, "edit", await api.edit(id, token))) await rec.until((e) => pageOf(e, id, "on_call_changed", ctx.editAt!), wait(WAIT_MS.edit));
+    const edit = await api.edit(id, token);
+    // No response (status 0) is not a refusal: the door may still apply the edit, so its page is still awaited.
+    if (refuse(ctx, "edit", edit) || edit.status === 0) await rec.until((e) => pageOf(e, id, "on_call_changed", ctx.editAt!), wait(WAIT_MS.edit));
   } else await rec.until((e) => pageOf(e, id, "on_call_changed"), wait(WAIT_MS.edit * 4));
 
   ctx.logisticsAt = Date.now();
@@ -1227,12 +1229,13 @@ export interface RunOutcome {
   table: string;
 }
 
-/** Injected for tests: the fetch to use, a cap on every single wait (ms), the stream's reopen delay and the backfill fence. */
+/** Injected for tests: the fetch, a cap on every wait (ms), the stream's reopen delay, the backfill fence and the request timeout. */
 export interface CheckDeps {
   fetch?: typeof fetch;
   capMs?: number;
   retryMs?: number;
   fenceMs?: number;
+  requestTimeoutMs?: number;
 }
 
 /** /health, as a Health that fits --setup, or why not. Throws DoorUnreachable when the door does not answer at all. */
@@ -1247,7 +1250,7 @@ async function healthFor(api: DoorApi, args: BeatArgs): Promise<{ health: Health
 export async function checkOnce(args: BeatArgs, run: number, deps: CheckDeps = {}): Promise<RunOutcome> {
   const fetchImpl = deps.fetch ?? fetch;
   const rec = new Recorder(deps.fenceMs);
-  const api = doorApi(args.door, rec, fetchImpl);
+  const api = doorApi(args.door, rec, fetchImpl, deps.requestTimeoutMs);
   const { health, startError } = await healthFor(api, args);
   const ctx = newContext(args, run, health?.backends ?? null);
   ctx.startError = startError;
