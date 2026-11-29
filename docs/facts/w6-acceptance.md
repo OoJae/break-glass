@@ -5,6 +5,8 @@ Measured by running W6's acceptance commands on hg-dev (Linux, Bun 1.4.4) in `~/
 - Pass 2 (between 10:13:43 and 10:15:20 UTC, the times of the two commits around it): `git archive HEAD`, so only committed files reach hg-dev. Other workstreams had uncommitted
   edits in the working tree at the time; this way they could not fail W6's run, and none of them was tested as W6's.
   The tree on hg-dev had no `.git`.
+- Fix round (11:00:25–11:01:20 UTC): `git archive HEAD` again, at `7e7dbb2`, which holds every W6 fix commit up to
+  `ff522dd` plus one later W5 commit.
 
 | When, at commit | Command | Result |
 |---|---|---|
@@ -17,6 +19,16 @@ Measured by running W6's acceptance commands on hg-dev (Linux, Bun 1.4.4) in `~/
 | ~10:15, `b883ad8` | `bun run src/demo/decks.ts check` | exit 0. deck-01 44,235 bytes (sha256 `ea993658be0063b5…`), deck-02 25,171 (`61810f944cf42b69…`), deck-03 25,347 (`13f49d75afe7e856…`), labels-synthetic 12,363 (`a1a39e22a5f4f8ff…`). Each deck grew by its two new header lines, `namespace` and `p_source` |
 | ~10:15, `b883ad8` | `bun run src/demo/seed.ts check-real demo/real-family-template` | exit 1, as intended: "5 problem(s)", one per file the glass reads, each the template's SYNTHETIC line. No parse issue |
 | 10:18:28–10:18:53, `377ea55` (final; one doc change since `b883ad8`) | the test and tsc command, then `seed.ts check` and `decks.ts check` | exit 0 each. 211 pass, 0 fail, 2515 `expect()` calls, 1.93 s; both seeds and all decks byte-identical |
+| 11:00:53–11:01:01, `7e7dbb2` (fix round) | `bun install && bun test test/demo test/pager test/contracts test/airlock-io && bunx tsc --noEmit -p tsconfig/w6.json` | exit 0. 229 pass, 0 fail, 2754 `expect()` calls, 10 files, 2.63 s |
+| 11:01:08, `7e7dbb2` | `bun run src/demo/seed.ts check` | exit 0. Both seeds byte-identical, the same sizes and hashes as at 08:11 |
+| 11:01:08, `7e7dbb2` | `bun run src/demo/decks.ts check` | exit 0. deck-01 unchanged (44,235 bytes, `ea993658be0063b5…`); deck-02 25,182 (`e7b86a0bbfece0e5…`), deck-03 25,448 (`515b6a952ca35652…`), labels-synthetic 12,359 (`81d6a42dd064843f…`), rebuilt so every calibration item leaves its step's need open |
+| 11:01:08, `7e7dbb2` | `bun run src/demo/seed.ts check-family demo/family.demo.json --box gateway`, then `--box fake` | exit 1 ("3 problem(s)": Ben, Ada and Mom carry the fake Box's u-* ids), then exit 0 |
+
+Calibration decks before and after the fix round (laptop, Bun 1.4.5): items whose step code decides `not_needed` under
+the §3.3 rule written out in `test/demo.decks.test.ts`. Before: deck-02 pet_care 7 of 20 and overnight_bag 10 of 20,
+deck-03 hotel_for_relative 15 of 20 and school_pickup 14 of 20 (46 in all); deck-01 0 of 70. After: 0 of 150. A
+scratch probe (not a test: tests may not import `src/desk`) ran W3's own `notNeeded` from `src/desk/facts.ts` on the
+rebuilt decks: "0 of 150 deck items not_needed".
 
 What this shows:
 - The seeds and decks rebuild byte for byte on Linux from a tree with no `.git`, the same as on the laptop (Bun 1.4.5, macOS).
