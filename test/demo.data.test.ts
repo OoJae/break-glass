@@ -230,3 +230,22 @@ describe("synthetic markings", () => {
     expect(readFileSync(join(DEMO_DIR, "binder.seed.json"), "utf8")).toContain("(312) 555-0147");
   });
 });
+
+describe("demo/box-human-script.md", () => {
+  test("its uploads are the history's human versions, in time order, from the right accounts and files", () => {
+    const script = readFileSync(join(DEMO_DIR, "box-human-script.md"), "utf8");
+    const staged = [...script.matchAll(/^stage \d{2}-(ben|ada|mom)-\S+ ("[^"]+"|\S+) (\S+)$/gm)].map((m) => [m[1], m[2]!.replace(/^"|"$/g, ""), m[3]]);
+    const h = JSON.parse(readFileSync(join(DEMO_DIR, "binder.history.json"), "utf8")) as {
+      agent: { id: string };
+      files: Array<{ path: string; versions: Array<{ by: string; at: string; from: string }> }>;
+    };
+    const who: Record<string, string> = { "u-ben": "ben", "u-ada": "ada", "u-mom": "mom" };
+    const human = h.files
+      .flatMap((f) => f.versions.map((v) => ({ ...v, name: f.path.split("/").at(-1)! })))
+      .filter((v) => v.by !== h.agent.id)
+      .sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0))
+      .map((v) => [who[v.by], v.from, v.name]);
+    expect(staged).toEqual(human);
+    expect(script).toContain("Tonight I'm first, I'm five minutes away. (Ada)");
+  });
+});

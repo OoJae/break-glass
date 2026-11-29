@@ -14,6 +14,7 @@ use 555-01xx. Medicare-style IDs start with `0`, which no real one does.
 | `binder.seed.json` | The fake Box's starting state (`V.fakeBoxSeed`), built from the history |
 | `fixtures/removed-line/` | A second binder for W2: Mom deleted the warfarin line that the verified record still lists |
 | `canaries.json` | 30 made-up facts with made-up drug names, planted in `medical/dad.md` and `medical/mom.md` |
+| `box-human-script.md` | The 20-minute script that makes the human versions in real Box, from people's own accounts |
 
 Rebuild or check the seeds (the check needs no git, so it runs on hg-dev):
 
