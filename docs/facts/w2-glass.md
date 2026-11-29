@@ -69,3 +69,23 @@ Created from the laptop with `sprite api POST /v1/sprites` (201 at 08:03:35; not
 | I-31 | opened_at 07:55:24Z + 600 s: `expired` written at 08:05:24.219Z, then `/dev/shm/bg` held only `out/`; exit 0 after 43.9 s wall |
 
 Not covered by this run: the hardened service (setpriv) path, the gateway Box (no connector yet), a door courier.
+
+## Fix round after the pass-2 review (11:20–11:50 UTC)
+
+Code at 3b239c0. Tests on hg-dev (`~/dev-w2`, synced 11:44 UTC, Bun 1.4.4): `bun test test/glass test/box test/ollama
+test/contracts test/airlock-io` → 275 pass, 0 fail (69.2 s); `bunx tsc --noEmit -p tsconfig/w2.json` → exit 0. The same
+275 pass on the laptop (Bun 1.4.5).
+
+`render --seed demo/binder.seed.json --incident test/fixtures/glass/incident.json`, two runs on hg-dev: `cmp` equal,
+2,305 bytes, sha256 `7c2a367f5e798a4cf8e79b1013b6b620ecaa459f1b5544c0bab41a7487bb02a7`. The laptop gives the same sha256,
+and so does the code before this round (22c5cca) on the same seed: the section-aware diff does not change the demo sheet.
+
+A gateway Box that stalls, with `GLASS_BOX_LIMITS` (5 s to the headers, 1 retry, 10 s for a body, 20 s per read in all).
+Laptop, Bun 1.4.5, fetch replaced by an emulator of the connector (no network), times from `startGlass`:
+
+| Stall | Before this round (verifier's probe) | Now |
+|---|---|---|
+| The body of `medical/dad.md` never ends | still `mounting` after 16 s, nothing in out/ | `failed/box_unreachable` at 10.0 s |
+| users/me never answers | after 16 s only `status:er_sheet` | er_sheet, needs, then roster at 10.7 s (agent id unknown) |
+| A download's headers never come | 4 attempts × 110 s | 2 attempts, 10.7 s (verifier's probe) |
+| One binder re-poll's listing never answers | the in/ loop froze: no event file, no resolve | the event file is written and resolve starts at once (the probe's count of writes outside the window then waits out its own 30 s deadline, because that probe stalls every listing) |
