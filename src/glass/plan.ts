@@ -7,6 +7,7 @@
  */
 import {
   PLAN_SECTIONS,
+  TEXT_PATTERNS,
   localTime,
   localWeekday,
   parsePlanMd,
@@ -66,13 +67,37 @@ export function planSections(text: string): Set<PlanSection> {
  */
 export function onCallTonight(incident: IncidentFile, plan: CompiledPlan | null): OnCallEntry[] {
   const names = new Map(incident.roster.map((m) => [m.role, m.display_name]));
-  const fromPlan = (plan?.parse.on_call ?? []).filter((e) => names.has(e.role)).slice(0, MAX_ROLES);
+  const fromPlan = structuredOnCall(incident, plan).slice(0, MAX_ROLES);
   if (fromPlan.length) return fromPlan.map((e, i) => ({ rank: i + 1, role: e.role, display_name: names.get(e.role)! }));
   return incident.roster
     .filter((m): m is typeof m & { rank: number } => m.rank !== null)
     .sort((a, b) => a.rank - b.rank)
     .slice(0, MAX_ROLES)
     .map((m, i) => ({ rank: i + 1, role: m.role, display_name: m.display_name }));
+}
+
+/** plan.md's "## On call" entries for roles in the family roster. Any at all: the structured order is tonight's (§3.6 step 1). */
+export function structuredOnCall(incident: IncidentFile, plan: CompiledPlan | null): PlanParse["on_call"] {
+  const roles = new Set(incident.roster.map((m) => m.role));
+  return (plan?.parse.on_call ?? []).filter((e) => roles.has(e.role));
+}
+
+/**
+ * The lines of plan.md that only a model can read (§3.6 step 2): everything but the structured headings and the entries
+ * under them, found as parsePlanMd() finds them ("1. …" under "## On call", "- …" under the others). A sentence written
+ * inside a structured section is prose too, since the parser skips it. Trailing spaces and blank lines are not prose.
+ */
+export function planProse(text: string): string {
+  const out: string[] = [];
+  let section: PlanSection | null = null;
+  for (const raw of text.replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n").split("\n")) {
+    const line = raw.trim();
+    const h = /^##\s+(.+)$/.exec(line);
+    if (h) section = PLAN_SECTIONS.find((name) => name.toLowerCase() === h[1]!.trim().toLowerCase()) ?? null;
+    const entry = section !== null && (h !== null || (section === "On call" ? /^[0-9]{1,2}\./ : /^[-*]\s+/).test(line));
+    if (line && !entry) out.push(raw.trimEnd());
+  }
+  return out.join("\n");
 }
 
 /** What the desk may know about tonight: plan.md's structured sections and the clock. */
@@ -113,6 +138,13 @@ export function compileRoster(
     source,
     edited_by: roleOfBoxUser(incident, by?.id ?? null),
   };
+}
+
+const BOX_USER_ID = new RegExp(TEXT_PATTERNS.boxUserId);
+
+/** A Box user id as Box gave it, or null when it is not one (empty, or not the contract's pattern): then nobody is known. */
+export function knownBoxUserId(id: string | null | undefined): string | null {
+  return typeof id === "string" && BOX_USER_ID.test(id) ? id : null;
 }
 
 /** The roster role whose Box user id is `boxUserId`, or null. */

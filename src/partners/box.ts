@@ -21,7 +21,7 @@
 import { createHash } from "node:crypto";
 import { call, callUrl, GATEWAY_ROOT, GatewayError, sleep, type CallOptions, type CallResult } from "../core/gateway.ts";
 import { ledger } from "../core/ledger.ts";
-import { BoxConflictError, BoxStaleWriteError } from "../shared/contracts.ts";
+import { BoxConflictError, BoxStaleWriteError, TEXT_PATTERNS } from "../shared/contracts.ts";
 
 const PROVIDER = "box";
 const DEFAULT_ACTOR = "agent";
@@ -129,6 +129,23 @@ export class BoxLimitError extends Error {
 }
 
 /**
+ * Bounds on each Box call, for a caller on a deadline (the glass; D10 does the same for Sprites calls). Without them a
+ * call has core's defaults: 110 s per attempt to the headers, 3 retries, and no bound on a download's body.
+ */
+export interface BoxLimits {
+  /** Time to the response headers, per attempt of a read (GET). */
+  readTimeoutMs: number;
+  /** Retries of a read after a timeout, a network error or a transient status. */
+  readRetries: number;
+  /** Time to the response headers, per attempt of a write. */
+  writeTimeoutMs: number;
+  /** Time for a download's body to arrive in full once its headers have; past it the body is cancelled. */
+  bodyTimeoutMs: number;
+}
+
+const BOX_USER_ID = new RegExp(TEXT_PATTERNS.boxUserId);
+
+/**
  * BoxConflictError (409: the name is taken by an item of another type, or by a same-named file) and BoxStaleWriteError
  * (412: `ifMatch` was given and the file changed since, most likely a human edit; nothing was written) are the shared
  * classes of contracts §11, so `instanceof` works whichever BoxPort backend threw them (BUILD_SPEC §4.3, D42).
@@ -195,8 +212,9 @@ export type BoxCall = <T>(path: string, opts: CallOptions) => Promise<CallResult
 /** Every Box operation, bound to one way of reaching the connector. */
 export type BoxClient = ReturnType<typeof boxClient>;
 
-/** A Box client over `callBox`. Each client keeps its own account and folder-id caches. */
-export function boxClient(callBox: BoxCall) {
+/** A Box client over `call`, within `limits` if given. Each client keeps its own account and folder-id caches. */
+export function boxClient(call: BoxCall, limits?: BoxLimits) {
+  const callBox: BoxCall = limits ? (path, opts) => call(path, withLimits(opts, limits)) : call;
   // Account and folders
 
   let meCache: Promise<BoxUser> | null = null;
@@ -208,7 +226,7 @@ export function boxClient(callBox: BoxCall) {
     meCache = null;
   }
 
-  /** The Box user the connector acts as. Cached for the process lifetime. */
+  /** The Box user the connector acts as. Cached for the process lifetime. An answer with no user id is an error. */
   function me(opts: { actor?: string } = {}): Promise<BoxUser> {
     meCache ??= callBox<RawUser>("/2.0/users/me", {
       query: { fields: "id,name,login,space_amount,space_used,max_upload_size" },
@@ -220,7 +238,7 @@ export function boxClient(callBox: BoxCall) {
       },
     })
       .then((r) => ({
-        id: String(r.data.id ?? ""),
+        id: userId(r.data.id),
         name: String(r.data.name ?? ""),
         login: String(r.data.login ?? ""),
         spaceUsed: Number(r.data.space_used ?? 0),
@@ -434,7 +452,7 @@ export function boxClient(callBox: BoxCall) {
       await res.body?.cancel();
       throw new BoxLimitError(`Box file ${fileId} is ${bytes(len)}; the connector caps a response at 64 MiB (use Range)`);
     }
-    return res.text();
+    return limits ? textWithin(res, limits.bodyTimeoutMs, `Box file ${fileId}`) : res.text();
   }
 
   /** The current version plus every previous one Box still keeps, newest first. */
@@ -627,10 +645,10 @@ const discovered = boxClient((path, opts) => call(PROVIDER, path, opts));
  * a Sprite outside the grant's prefix does not even see the connector in /v1/gateway/list (MEASURED), and the glass is
  * told its connection id in incident.json.
  */
-export function boxConnection(connectionId: string): BoxClient {
+export function boxConnection(connectionId: string, limits?: BoxLimits): BoxClient {
   if (!/^[A-Za-z0-9_-]{8,40}$/.test(connectionId)) throw new Error(`Not a connection id: "${connectionId}"`);
   const base = `${GATEWAY_ROOT}/box/${connectionId}`;
-  return boxClient((path, opts) => callUrl(PROVIDER, `${base}${path}`, opts));
+  return boxClient((path, opts) => callUrl(PROVIDER, `${base}${path}`, opts), limits);
 }
 
 export const { me, listFolder, ensureFolderPath, uploadText, getFile, downloadText, listVersions, moveFile, changedSince, writeMarkdown, readMarkdown, writeJson, readJson } = discovered;
@@ -675,6 +693,47 @@ export function parseMarkdown(markdown: string): ParsedMarkdown {
 // ---------------------------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------------------------
+
+/** A read gets the read timeout and retries, a write the write timeout; what the call itself sets wins. */
+function withLimits(opts: CallOptions, limits: BoxLimits): CallOptions {
+  if ((opts.method ?? "GET") === "GET") return { timeoutMs: limits.readTimeoutMs, retries: limits.readRetries, ...opts };
+  return { timeoutMs: limits.writeTimeoutMs, ...opts };
+}
+
+/** users/me's id, which must be a Box user id: with none, nothing could ever be told apart from the agent's own writes. */
+function userId(id: unknown): string {
+  if (typeof id !== "string" || !BOX_USER_ID.test(id)) throw new Error("Box users/me answered without a usable user id");
+  return id;
+}
+
+/** A response body as text, read within `ms`. Past it the body is cancelled and the read throws (a stalled body never ends). */
+async function textWithin(res: Response, ms: number, what: string): Promise<string> {
+  if (!res.body) return "";
+  const reader = res.body.getReader();
+  let late = false;
+  const timer = setTimeout(() => {
+    late = true;
+    reader.cancel().catch(() => {});
+  }, ms);
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (late) throw new GatewayError(`${what}: the download did not finish within ${ms / 1000} s`, 0, PROVIDER);
+      if (done) break;
+      size += value.byteLength;
+      if (size > DOWNLOAD_LIMIT_BYTES) {
+        await reader.cancel();
+        throw new BoxLimitError(`${what} is over 64 MiB; the connector caps a response there (use Range)`);
+      }
+      chunks.push(value);
+    }
+  } finally {
+    clearTimeout(timer);
+  }
+  return new TextDecoder().decode(Buffer.concat(chunks)); // as Response.text() decodes: UTF-8, a leading BOM dropped
+}
 
 function toItem(raw: RawItem): BoxItem {
   const type = raw.type === "folder" || raw.type === "web_link" ? raw.type : "file";

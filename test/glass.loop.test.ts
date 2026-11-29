@@ -15,6 +15,7 @@ import type { GlassModel } from "../src/glass/model.ts";
 import type { Shelf, ShelfOptions } from "../src/glass/shelf.ts";
 import { createOutbox, nodeFs } from "../src/shared/airlock-io.ts";
 import {
+  classifyBinderPath,
   parseEnvelope,
   renderEventText,
   type AnyEnvelope,
@@ -30,7 +31,7 @@ import {
 } from "../src/shared/contracts.ts";
 import { eventContext } from "../src/glass/timeline.ts";
 import { current, loadIncident, loadSeed, withVersion } from "./fixtures/glass/fixtures.ts";
-import { memoryBox } from "./fixtures/glass/memory-box.ts";
+import { memoryBox, type MemoryBox } from "./fixtures/glass/memory-box.ts";
 
 const OPENED = Date.parse(loadIncident().opened_at);
 const handles: GlassHandle[] = [];
@@ -74,7 +75,7 @@ interface Rig {
   /** Write a glass_in record the way the door does (airlock-io). */
   send<K extends KindOf<"glass_in">>(kind: K, body: BodiesByDirection["glass_in"][K]): Promise<void>;
 }
-async function rig(box: BoxPort, opts: { incident?: IncidentFile; model?: GlassModel | null; binderPollMs?: number; shelf?: (o: ShelfOptions) => Shelf } = {}): Promise<Rig> {
+async function rig(box: BoxPort, opts: { incident?: IncidentFile; model?: GlassModel | null; binderPollMs?: number; boxDeadlineMs?: number; shelf?: (o: ShelfOptions) => Shelf } = {}): Promise<Rig> {
   const shm = mkdtempSync(join(tmpdir(), "glass-loop-shm-"));
   mkdirSync(join(shm, "in"), { recursive: true });
   const incident = opts.incident ?? loadIncident();
@@ -90,6 +91,7 @@ async function rig(box: BoxPort, opts: { incident?: IncidentFile; model?: GlassM
     now: () => new Date(clock.ms),
     pollMs: 20,
     binderPollMs: opts.binderPollMs ?? 60_000,
+    ...(opts.boxDeadlineMs ? { boxDeadlineMs: opts.boxDeadlineMs } : {}),
     hold: () => ({ release: async () => void hold.released++ }),
     ledger: new Ledger(join(mkdtempSync(join(tmpdir(), "glass-loop-ledger-")), "ledger.db")),
     shelf: opts.shelf ?? stubShelf(opts.model ?? null),
@@ -131,13 +133,14 @@ async function until<T>(get: () => T | undefined | null | false, timeoutMs = 4_0
 }
 const ready = (shm: string) => until(() => rosters(shm).length >= 1);
 
-/** A model stub that records what it was asked. */
-function stubModel(answers: { order?: { weekday: string[]; weekend: string[] }; answer?: string; cites?: string[] } = {}) {
+/** A model stub that records what it was asked; a plan compile takes `compileMs` (a real one takes 66 s p50). */
+function stubModel(answers: { order?: { weekday: string[]; weekend: string[] }; answer?: string; cites?: string[]; compileMs?: number } = {}) {
   const asked: string[] = [];
   const model: GlassModel = {
     id: "qwen3:4b-instruct",
     compilePlan: async (_text, roster) => {
       asked.push(`plan:${roster.join(",")}`);
+      if (answers.compileMs) await Bun.sleep(answers.compileMs);
       return { notes: "worked it out", weekday: answers.order?.weekday ?? [], weekend: answers.order?.weekend ?? [] };
     },
     answer: async (question, files) => {
@@ -188,31 +191,95 @@ describe("the Ada beat: a structured plan.md edit → roster plan_edit within on
   });
 });
 
-describe("model_proposal: a prose-only change with the model ready", () => {
-  test("the model's order goes out as model_proposal, never plan_edit, and only when it differs", async () => {
-    const box = memoryBox(loadSeed(), () => new Date(OPENED + 5_000));
+describe("plan.md in §3.6 order: a structured list never goes to the model", () => {
+  const ON_CALL = "## On call\n1. Ben — child_b\n2. Ada — child_a\n3. Mom — spouse\n\n";
+  /** The fixture plan with no "## On call" list: tonight's order is only in its prose. */
+  const PROSE_PLAN = current(loadSeed(), "plan.md").replace(ON_CALL, "");
+  const proseSeed = () => withVersion(loadSeed(), "plan.md", PROSE_PLAN, "u-ben", "2026-11-28T18:00:00Z");
+  const sources = (shm: string) => rosters(shm).map((b) => `${b.source} v${b.plan_version}`);
+
+  test("prose only: the model's order goes out as model_proposal, never plan_edit, and only when it differs", async () => {
+    const box = memoryBox(proseSeed(), () => new Date(OPENED + 5_000));
     // Tonight (Sat 2026-11-28, Chicago) is a weekend: the weekend list is the one used.
     const { model, asked } = stubModel({ order: { weekday: ["Ben", "Ada", "Mom"], weekend: ["Ada", "Ben", "Mom"] } });
     const r = await rig(box, { model, binderPollMs: 200 });
     await ready(r.shm);
-    const prose = `${current(loadSeed(), "plan.md")}\nTonight Ada goes first, she is five minutes away. (Ada)\n`;
-    box.humanWrite("plan.md", prose, "u-ada");
+    expect(rosters(r.shm)[0]).toMatchObject({ source: "initial", on_call: ["child_b", "child_a", "spouse"], plan_version: 3 }); // the cached roster
+    box.humanWrite("plan.md", `${PROSE_PLAN}\nTonight Ada goes first, she is five minutes away. (Ada)\n`, "u-ada");
     const proposal = await until(() => rosters(r.shm).find((b) => b.source === "model_proposal"));
-    expect(proposal).toEqual({ on_call: ["child_a", "child_b", "spouse"], plan_version: 3, changed_by: "human", source: "model_proposal", edited_by: "child_a" });
-    expect(asked[0]).toBe("plan:Ben,Ada,Mom,Aunt Rosa");
+    expect(proposal).toEqual({ on_call: ["child_a", "child_b", "spouse"], plan_version: 4, changed_by: "human", source: "model_proposal", edited_by: "child_a" });
+    expect(asked).toEqual(["plan:Ben,Ada,Mom,Aunt Rosa"]);
     await Bun.sleep(500);
-    expect(rosters(r.shm).some((b) => b.source === "plan_edit")).toBe(false);
+    expect(sources(r.shm)).toEqual(["initial v3", "model_proposal v4"]);
   });
 
-  test("with the model off, a prose-only change sends nothing; a model that agrees with the adopted order sends nothing", async () => {
+  test("prose only: with the model off nothing goes out; a model that agrees with the adopted order sends nothing", async () => {
     for (const model of [null, stubModel({ order: { weekday: [], weekend: ["Ben", "Ada", "Mom"] } }).model]) {
-      const box = memoryBox(loadSeed(), () => new Date(OPENED + 5_000));
+      const box = memoryBox(proseSeed(), () => new Date(OPENED + 5_000));
       const r = await rig(box, { model, binderPollMs: 100 });
       await ready(r.shm);
-      box.humanWrite("plan.md", `${current(loadSeed(), "plan.md")}\nNothing changes tonight.\n`, "u-mom");
+      box.humanWrite("plan.md", `${PROSE_PLAN}\nNothing changes tonight.\n`, "u-mom");
       await Bun.sleep(600);
-      expect(rosters(r.shm).map((b) => b.source)).toEqual(["initial"]);
+      expect(sources(r.shm)).toEqual(["initial v3"]);
     }
+  });
+
+  test("a structured plan: a ## Needs edit and a prose edit, with the model ready, ask no model and send no roster", async () => {
+    const box = memoryBox(loadSeed(), () => new Date(OPENED + 5_000));
+    const { model, asked } = stubModel({ order: { weekday: ["Ada", "Ben", "Mom"], weekend: ["Ada", "Ben", "Mom"] } });
+    const r = await rig(box, { model, binderPollMs: 100 });
+    await ready(r.shm);
+    const needsEdit = current(loadSeed(), "plan.md").replace("- pet_care_by: 07:00", "- pet_care_by: 08:00");
+    box.humanWrite("plan.md", needsEdit, "u-mom");
+    const needs = await until(() => outbox(r.shm).flatMap((e) => (e.kind === "needs" ? [e.body] : []))[1]);
+    expect(needs).toMatchObject({ plan_version: 3, needs: { pet_care_by: "08:00" } });
+    box.humanWrite("plan.md", `${needsEdit}\nWeekdays Ada goes first: she works from home.\n`, "u-mom");
+    await Bun.sleep(700); // several 100 ms polls have seen v4
+    expect(asked).toEqual([]);
+    expect(sources(r.shm)).toEqual(["initial v2"]);
+  });
+
+  test("prose only: a ## Needs edit is not a prose change, so the model is not asked", async () => {
+    const box = memoryBox(proseSeed(), () => new Date(OPENED + 5_000));
+    const { model, asked } = stubModel({ order: { weekday: ["Ada", "Ben", "Mom"], weekend: ["Ada", "Ben", "Mom"] } });
+    const r = await rig(box, { model, binderPollMs: 100 });
+    await ready(r.shm);
+    box.humanWrite("plan.md", PROSE_PLAN.replace("- pet_care_by: 07:00", "- pet_care_by: 08:00"), "u-mom");
+    await until(() => outbox(r.shm).filter((e) => e.kind === "needs").length >= 2);
+    await Bun.sleep(300);
+    expect(asked).toEqual([]);
+    expect(sources(r.shm)).toEqual(["initial v3"]);
+  });
+
+  test("a compile still running when a structured list lands is dropped: nothing follows the plan_edit", async () => {
+    const box = memoryBox(proseSeed(), () => new Date(OPENED + 5_000));
+    const { model, asked } = stubModel({ order: { weekday: ["Ada", "Ben", "Mom"], weekend: ["Ada", "Ben", "Mom"] }, compileMs: 800 });
+    const r = await rig(box, { model, binderPollMs: 100 });
+    await ready(r.shm);
+    const v4 = `${PROSE_PLAN}\nTonight Ada goes first, she is close. (Ada)\n`;
+    box.humanWrite("plan.md", v4, "u-ada"); // prose: the compile starts
+    await until(() => asked.length === 1);
+    box.humanWrite("plan.md", v4.replace("## Places", "## On call\n1. Mom — spouse\n2. Ben — child_b\n3. Ada — child_a\n\n## Places"), "u-mom");
+    await until(() => rosters(r.shm).find((b) => b.source === "plan_edit"));
+    await Bun.sleep(1_200); // the v4 compile has ended
+    expect(sources(r.shm)).toEqual(["initial v3", "plan_edit v5"]);
+    expect(rosters(r.shm)[1]).toMatchObject({ on_call: ["spouse", "child_b", "child_a"], edited_by: "spouse" });
+    expect(asked.length).toBe(1); // the plan is structured now: no compile again
+  });
+
+  test("more prose while a compile runs: that result is dropped, and the newest plan is compiled", async () => {
+    const box = memoryBox(proseSeed(), () => new Date(OPENED + 5_000));
+    const { model, asked } = stubModel({ order: { weekday: ["Ada", "Ben", "Mom"], weekend: ["Ada", "Ben", "Mom"] }, compileMs: 500 });
+    const r = await rig(box, { model, binderPollMs: 100 });
+    await ready(r.shm);
+    box.humanWrite("plan.md", `${PROSE_PLAN}\nTonight Ada goes first. (Ada)\n`, "u-ada");
+    await until(() => asked.length === 1);
+    box.humanWrite("plan.md", `${PROSE_PLAN}\nTonight Ada goes first. (Ada)\nBiscuit's food is in the pantry. (Mom)\n`, "u-mom");
+    await until(() => rosters(r.shm).find((b) => b.source === "model_proposal"), 4_000);
+    await Bun.sleep(700);
+    expect(asked.length).toBe(2);
+    expect(sources(r.shm)).toEqual(["initial v3", "model_proposal v5"]);
+    expect(rosters(r.shm)[1]).toMatchObject({ edited_by: "spouse", on_call: ["child_a", "child_b", "spouse"] });
   });
 });
 
@@ -333,4 +400,102 @@ describe("resolve → postmortem (+ review) → postmortem_ready", () => {
     const ready_ = outbox(r.shm).find((e) => e.kind === "postmortem_ready");
     expect(ready_?.kind === "postmortem_ready" && ready_.body).toMatchObject({ ok: true, files: ["postmortem"], box_writes_outside_window: 1 });
   }, 15_000);
+});
+
+describe("resolve when Box's clock or users/me cannot be trusted (M2)", () => {
+  const stale = () => withVersion(loadSeed(), "Incidents/920001/000-stale.md", "planted by this test", "u-agent", "2026-11-29T03:00:00Z");
+  const resolveOn = async (box: MemoryBox) => {
+    const r = await rig(box);
+    await ready(r.shm);
+    await r.send("event", { n: 1, type: "incident_opened", at: "2026-11-29T04:07:00Z" });
+    await r.send("resolve", { by: "child_b", reason: "resolved" });
+    await r.glass.done;
+    const pm = outbox(r.shm).find((e) => e.kind === "postmortem_ready");
+    return pm?.kind === "postmortem_ready" ? pm.body : null;
+  };
+
+  test("with Box's clock 2 h behind, the glass's own files are not counted; the planted one is", async () => {
+    // The glass writes the sheet, an event, the postmortem and the review, all dated 02:07Z by this Box (opened_at 04:07Z).
+    expect(await resolveOn(memoryBox(stale(), () => new Date(OPENED - 2 * 3_600_000)))).toMatchObject({ ok: true, box_writes_total: 4, box_writes_outside_window: 1, error: null });
+  }, 15_000);
+
+  test("whoami failed: no count is claimed (ok false, box_unreachable), though both files were written", async () => {
+    const box = memoryBox(stale(), () => new Date(OPENED + 5_000));
+    box.failNext("whoami", new Error("users/me timed out"));
+    expect(await resolveOn(box)).toEqual({ ok: false, files: ["postmortem", "review"], box_writes_total: 4, box_writes_outside_window: 0, error: "box_unreachable" });
+  }, 15_000);
+});
+
+describe("the binder poll is its own task: a stalled Box call holds nothing else", () => {
+  test("a poll whose download never ends holds neither an event nor resolve", async () => {
+    const inner = memoryBox(loadSeed(), () => new Date(OPENED + 5_000));
+    let stall = false;
+    const box: BoxPort = { ...inner, backend: inner.backend, readText: (id) => (stall ? new Promise<string>(() => {}) : inner.readText(id)) };
+    const r = await rig(box, { binderPollMs: 100 });
+    await ready(r.shm);
+    stall = true;
+    inner.humanWrite("medical/dad.md", `${current(loadSeed(), "medical/dad.md")}- He skipped lunch today. (Mom)\n`, "u-mom"); // the next poll's download of it never ends
+    await Bun.sleep(300);
+    const t0 = performance.now();
+    await r.send("event", { n: 1, type: "incident_opened", at: "2026-11-29T04:07:00Z" });
+    await r.send("resolve", { by: "child_b", reason: "resolved" });
+    const pm = await until(() => outbox(r.shm).find((e) => e.kind === "postmortem_ready"), 6_000);
+    expect(performance.now() - t0).toBeLessThan(3_000);
+    expect(pm.kind === "postmortem_ready" && pm.body).toMatchObject({ ok: true, files: ["postmortem", "review"] });
+    expect(inner.paths()).toContain("Incidents/920001/001-incident-opened.md");
+  }, 15_000);
+
+  test("a poll past its deadline is dropped, and the next poll still sees the plan edit", async () => {
+    const inner = memoryBox(loadSeed(), () => new Date(OPENED + 5_000));
+    let hangs = 0;
+    const box: BoxPort = {
+      ...inner,
+      backend: inner.backend,
+      readText: (id) => {
+        if (hangs === 0) return inner.readText(id);
+        hangs--;
+        return new Promise<string>(() => {});
+      },
+    };
+    const r = await rig(box, { binderPollMs: 100, boxDeadlineMs: 300 });
+    await ready(r.shm);
+    hangs = 1; // the first download of the new plan.md never ends
+    inner.humanWrite("plan.md", current(loadSeed(), "plan.md").replace("1. Ben — child_b\n2. Ada — child_a", "1. Ada — child_a\n2. Ben — child_b"), "u-ada");
+    const edit = await until(() => rosters(r.shm).find((b) => b.source === "plan_edit"), 4_000);
+    expect(edit).toMatchObject({ on_call: ["child_a", "child_b", "spouse"], plan_version: 3, edited_by: "child_a" });
+    expect(hangs).toBe(0);
+  }, 10_000);
+});
+
+describe("I-17 over a whole drill: human files keep their versions", () => {
+  test("a drill on the family binder (event, question, model-drafted proposal, resolve) writes only agent files", async () => {
+    const seed: FakeBoxSeed = { ...demoSeed(), root: "Family Binder" };
+    const base = loadIncident();
+    const drill: IncidentFile = { ...base, mode: "drill", sprite: "bgx-glass-r-920001", box: { ...base.box, root: "Family Binder" }, fake_edits: [], limits: { ...base.limits, max_age_s: 3600 } };
+    const box = memoryBox(seed, () => new Date(OPENED + 5_000));
+    const { model } = stubModel({ answer: "Apixaban 5 mg twice a day (synthetic).", cites: ["medical/dad.md"] });
+    model.draft = async <T>() => ({ allergies: [], conditions: [], doctors: [], insurance_member_ids: [], medications: [{ name: "Lisinopril", strength: "10 mg" }] }) as T;
+    const r = await rig(box, { incident: drill, model, binderPollMs: 100 });
+    await ready(r.shm);
+    const medical = current(seed, "medical/dad.md");
+    box.humanWrite("medical/dad.md", `${medical}- Started lisinopril 10 mg daily. (Mom, synthetic)\n`, "u-mom"); // the one human edit: the model drafts from it
+    await r.send("event", { n: 1, type: "incident_opened", at: "2026-11-29T04:07:00Z" });
+    await r.send("question", { q_id: "q01", text: "Is he on a blood thinner? (synthetic)", asked_by: "child_b" });
+    const drafted = await until(() => box.paths().find((p) => p.startsWith("Proposals/") && !seed.files.some((f) => f.path === p)), 6_000);
+    await until(() => outbox(r.shm).some((e) => e.kind === "answer_ready"));
+    await r.send("resolve", { by: "child_b", reason: "resolved" });
+    await r.glass.done;
+    const pm = outbox(r.shm).find((e) => e.kind === "postmortem_ready");
+    expect(pm?.kind === "postmortem_ready" && pm.body).toMatchObject({ ok: true, files: ["postmortem", "review"], box_writes_outside_window: 0 });
+    const added = box.paths().filter((p) => !seed.files.some((f) => f.path === p)).sort();
+    expect(added).toEqual(["Drills/920001/review.md", "Incidents/920001/001-incident-opened.md", "Incidents/920001/answers/q01.md", "Incidents/920001/er-sheet.md", "Incidents/920001/postmortem.md", drafted].sort());
+    for (const p of added) expect(classifyBinderPath(p).owner).toBe("agent");
+    for (const f of seed.files.filter((x) => classifyBinderPath(x.path).owner === "human")) {
+      const before = f.versions.map((v) => ({ content: v.content, by: v.by }));
+      const now = box.versionsOf(f.path);
+      expect(now.slice(0, before.length)).toEqual(before);
+      expect(now.length).toBe(f.path === "medical/dad.md" ? before.length + 1 : before.length); // only Mom's own edit
+      expect(now.every((v) => v.by !== seed.agent.id)).toBe(true);
+    }
+  }, 20_000);
 });

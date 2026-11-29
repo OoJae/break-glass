@@ -78,16 +78,28 @@ export function renderReview(input: PostmortemInput): string {
   ].join("\n");
 }
 
-/** Agent files under Incidents/<id>/ (answers/ included) modified before the incident opened. */
-export async function boxWritesOutsideWindow(box: BoxPort, rootId: string, incident: IncidentFile, agentId: string | null): Promise<number> {
-  const opened = Date.parse(incident.opened_at);
+/** How far Box's clock may run behind the door's before an agent file it dates before opened_at is counted. */
+export const CLOCK_SKEW_MS = 60_000;
+
+/**
+ * M2 (BUILD_SPEC §3.6): agent files under Incidents/<id>/ (answers/ included) modified before the incident opened.
+ * The files this glass wrote (`own`, Box file ids) are left out whatever Box's clock says: this glass was born after
+ * opened_at. The rest are compared with opened_at less CLOCK_SKEW_MS.
+ */
+export async function boxWritesOutsideWindow(
+  box: BoxPort,
+  rootId: string,
+  incident: IncidentFile,
+  by: { agentId: string; own: ReadonlySet<string> },
+): Promise<number> {
+  const cutoff = Date.parse(incident.opened_at) - CLOCK_SKEW_MS;
   const folder = await childNamed(box, rootId, ["Incidents", incident.incident_id]);
   if (!folder) return 0;
   let n = 0;
   const walk = async (id: string): Promise<void> => {
     for (const e of await box.list(id)) {
       if (e.type === "folder") await walk(e.id);
-      else if (e.modified_by !== null && e.modified_by.id === agentId && e.modified_at !== null && Date.parse(e.modified_at) < opened) n++;
+      else if (!by.own.has(e.id) && e.modified_by?.id === by.agentId && e.modified_at !== null && Date.parse(e.modified_at) < cutoff) n++;
     }
   };
   await walk(folder.id);

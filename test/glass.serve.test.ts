@@ -175,7 +175,7 @@ describe("I-3 in registry-phase (demo only): pull first, then the gate waits for
     await until(() => statuses(r.shm).length >= 2, 6_000);
     expect(statuses(r.shm)[1]).toMatchObject({ phase: "er_sheet", egress_ok: true });
     expect(statuses(r.shm)[1]!.timings_ms.self_check!).toBeGreaterThanOrEqual(1_000);
-    expect(r.box.calls[0]).toBe("findRoot");
+    expect(r.box.calls.slice(0, 2)).toEqual(["whoami", "findRoot"]); // users/me runs beside the mount
   }, 10_000);
 
   test("awaitEgressLock gives up after waitMs and reports what still resolves", async () => {

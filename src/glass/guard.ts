@@ -63,11 +63,14 @@ export interface GuardedWriter {
   write(rel: string, content: string): Promise<BoxEntry>;
   /** Binder-relative paths written so far, in order. */
   readonly written: readonly string[];
+  /** Box ids of the files written so far (a new version keeps its file's id). */
+  readonly writtenIds: ReadonlySet<string>;
 }
 
 export function guardedWriter(box: BoxPort, opts: { rootId: string; incidentId: string }): GuardedWriter {
   const folders = new Map<string, Promise<string>>();
   const written: string[] = [];
+  const writtenIds = new Set<string>();
   const folderId = (dir: string): Promise<string> => {
     let id = folders.get(dir);
     if (!id) {
@@ -79,6 +82,7 @@ export function guardedWriter(box: BoxPort, opts: { rootId: string; incidentId: 
   };
   return {
     written,
+    writtenIds,
     async write(rel, content) {
       const why = writeRefusal(rel, opts.incidentId);
       if (why) throw new WriteRefusedError(rel, why);
@@ -86,6 +90,7 @@ export function guardedWriter(box: BoxPort, opts: { rootId: string; incidentId: 
       const parent = cut < 0 ? opts.rootId : await folderId(rel.slice(0, cut));
       const { entry } = await box.writeText(parent, rel.slice(cut + 1), content);
       written.push(rel);
+      writtenIds.add(entry.id);
       return entry;
     },
   };

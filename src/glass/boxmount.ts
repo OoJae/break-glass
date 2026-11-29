@@ -52,7 +52,7 @@ export interface MountOptions {
   budgetBytes: number;
   /** Paths that must be mounted if they exist (they are mounted first). */
   essential: readonly string[];
-  /** Aborted when the glass expires: no mirror file is written after that. */
+  /** Aborted when the glass expires (or a re-poll is past its deadline): no mirror file is written or removed after that. */
   signal?: AbortSignal;
 }
 
@@ -70,6 +70,7 @@ export async function mountBinder(box: BoxPort, opts: MountOptions): Promise<Mou
 /** A re-poll of a mounted binder: what is there now, and the paths whose content changed (added, edited or gone). */
 export async function remountBinder(box: BoxPort, previous: MountedBinder, opts: MountOptions): Promise<{ binder: MountedBinder; changed: string[] }> {
   const { binder, reused } = await mountFrom(box, previous.rootId, opts, previous);
+  opts.signal?.throwIfAborted();
   for (const path of previous.files.keys()) if (!binder.files.has(path)) await rm(join(opts.dir, path), { force: true });
   const changed = [...new Set([...binder.files.keys(), ...previous.files.keys()])].filter((p) => !reused.has(p)).sort();
   return { binder, changed };

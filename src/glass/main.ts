@@ -47,11 +47,11 @@ import { expiryDeadlineMs, startExpiry, type Expiry } from "./expiry.ts";
 import { guardedWriter, meteredBox, type BoxMeter } from "./guard.ts";
 import { spriteHold, type Hold } from "./hold.ts";
 import { parseIncident, readIncident } from "./inbox.ts";
-import { runLoop } from "./loop.ts";
+import { BOX_DEADLINE_MS, runLoop } from "./loop.ts";
 import { createGlassOutbox, OUT_DIR, type GlassOutbox } from "./outbox.ts";
 import { createShelf, type Shelf, type ShelfOptions } from "./shelf.ts";
 import { proofBoxDelete } from "./proof.ts";
-import { compileNeeds, compilePlan, compileRoster } from "./plan.ts";
+import { compileNeeds, compilePlan, compileRoster, knownBoxUserId } from "./plan.ts";
 import { awaitEgressLock, REGISTRY_LOCK_WAIT_MS, REGISTRY_RECHECK_MS, selfCheck, systemResolver, type Resolver } from "./selfcheck.ts";
 
 export { createGatewayBox } from "./box-gateway.ts";
@@ -79,6 +79,8 @@ export interface GlassOptions {
   shelf?: (opts: ShelfOptions) => Shelf;
   /** Binder re-poll interval (ms). Default: incident.limits.poll_ms (5 s). */
   binderPollMs?: number;
+  /** How long a binder re-poll, or the count of writes outside the window, may take before it is dropped (ms). */
+  boxDeadlineMs?: number;
 }
 
 export interface GlassHandle {
@@ -213,6 +215,8 @@ export async function startGlass(opts: GlassOptions = {}): Promise<GlassHandle> 
     } catch (err) {
       return fail("box_unreachable", (err as Error).message);
     }
+    // users/me runs while the binder mounts. An id that is not a Box user id is no id: then nothing counts as the agent's.
+    const agentIdOf = box.whoami().then((u) => knownBoxUserId(u.id), () => null);
     const budgetBytes = Math.min(incident.limits.shm_budget_bytes, SHM_BUDGET_BYTES); // /dev/shm is 64 MiB in all
     const essential = essentialPaths(incident.subject.person);
     state.phase = "mounting";
@@ -243,12 +247,12 @@ export async function startGlass(opts: GlassOptions = {}): Promise<GlassHandle> 
     state.timings.er_sheet = sinceStart();
     report("er_sheet");
 
-    const agentId = await box.whoami().then((u) => u.id, () => null);
     const planFile = binder.files.get("plan.md");
     const plan = compilePlan(planFile ? { text: planFile.text, version: planFile.entry.version_number, modifiedBy: planFile.entry.modified_by } : null);
     // The sheet is already in Box: a needs or roster record that fails its schema is logged, and the glass stays up.
-    const roster = compileRoster(incident, plan, agentId, "initial");
     await outbox.send("needs", compileNeeds(incident, plan, now().toISOString())).catch(logError);
+    const agentId = await agentIdOf; // the roster says whether the agent or a person made plan.md
+    const roster = compileRoster(incident, plan, agentId, "initial");
     await outbox.send("roster", roster).catch(logError);
     if (abort.signal.aborted) return;
     report("steady");
@@ -270,6 +274,7 @@ export async function startGlass(opts: GlassOptions = {}): Promise<GlassHandle> 
       now,
       pollMs,
       binderPollMs: opts.binderPollMs ?? incident.limits.poll_ms,
+      boxDeadlineMs: opts.boxDeadlineMs ?? BOX_DEADLINE_MS,
       signal: abort.signal,
       report,
       boxWrites: () => meter?.writes ?? 0,

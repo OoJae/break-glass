@@ -8,13 +8,13 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFil
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { GATEWAY_ROOT } from "../src/core/gateway.ts";
-import { createGatewayBox } from "../src/glass/box-gateway.ts";
+import { createGatewayBox, GLASS_BOX_LIMITS, type GatewayBoxLimits } from "../src/glass/box-gateway.ts";
 import { binderFromSeed } from "../src/glass/boxmount.ts";
 import { erSheetInputFrom, renderErSheet } from "../src/glass/ersheet.ts";
 import { startGlass } from "../src/glass/main.ts";
 import { proofBoxDelete } from "../src/glass/proof.ts";
 import { BoxNotFoundError, parseEnvelope, type BoxEntry } from "../src/shared/contracts.ts";
-import { loadIncident, loadSeed } from "./fixtures/glass/fixtures.ts";
+import { loadIncident, loadSeed, withVersion } from "./fixtures/glass/fixtures.ts";
 import { memoryBox, type MemoryBox } from "./fixtures/glass/memory-box.ts";
 
 process.env.AGENT_HOME ??= mkdtempSync(join(tmpdir(), "glass-gateway-agent-"));
@@ -25,6 +25,19 @@ const urls: string[] = [];
 let store: MemoryBox;
 /** What the emulated connector answers to a DELETE (403 is its refusal). */
 let deleteStatus = 403;
+/** users/me's body, when a test replaces it. */
+let meBody: unknown = null;
+/** A file download that never answers ("headers"), or whose body never ends ("body"); "list" stalls a folder listing's JSON body. */
+let stall: "none" | "headers" | "body" | "list" = "none";
+let downloads = 0;
+/** A body that sends a few bytes and then nothing, until the request is aborted. */
+const endless = (signal: AbortSignal | null | undefined) =>
+  new ReadableStream<Uint8Array>({
+    start(c) {
+      c.enqueue(new TextEncoder().encode("SYNTHETIC "));
+      signal?.addEventListener("abort", () => c.error(new DOMException("The operation was aborted.", "AbortError")));
+    },
+  });
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 const raw = (e: BoxEntry, parent?: string) => ({
@@ -40,12 +53,18 @@ const raw = (e: BoxEntry, parent?: string) => ({
   ...(parent ? { parent: { id: parent } } : {}),
 });
 /** Box API v2 as the connector forwards it, over the in-test store. DELETE is refused like the connector does. */
-async function emulate(req: Request): Promise<Response> {
+async function emulate(req: Request, signal?: AbortSignal | null): Promise<Response> {
   const u = new URL(req.url);
   if (!u.href.startsWith(`${BASE}/`)) return json({ error: `unexpected URL ${u.href}` }, 418);
   const path = u.pathname.slice(new URL(BASE).pathname.length);
   let m: RegExpExecArray | null;
-  if (path === "/2.0/users/me") return json({ ...(await store.whoami()), login: "agent@example.com", space_amount: 1, space_used: 0, max_upload_size: 1 });
+  if (path === "/2.0/users/me") return json(meBody ?? { ...(await store.whoami()), login: "agent@example.com", space_amount: 1, space_used: 0, max_upload_size: 1 });
+  if (stall === "list" && /^\/2\.0\/folders\/\d+\/items$/.test(path)) return new Response(endless(signal), { status: 200, headers: { "content-type": "application/json" } });
+  if (/^\/2\.0\/files\/\d+\/content$/.test(path) && stall !== "none" && stall !== "list") {
+    downloads++;
+    if (stall === "body") return new Response(endless(signal), { status: 200 });
+    return new Promise<Response>((_, reject) => signal?.addEventListener("abort", () => reject(new DOMException("The operation was aborted.", "AbortError"))));
+  }
   if ((m = /^\/2\.0\/folders\/(\d+)\/items$/.exec(path))) {
     const id = m[1] === "0" ? "0" : m[1]!;
     const entries = id === "0" ? [raw((await store.findRoot("Demo Family"))!)] : (await store.list(id)).map((e) => raw(e));
@@ -74,7 +93,7 @@ beforeAll(() => {
   globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
     const req = new Request(input, init);
     urls.push(`${req.method} ${req.url}`);
-    return emulate(req).catch((err: { status?: number; message: string }) => json({ type: "error", status: err.status ?? 500, message: err.message }, err.status ?? 500));
+    return emulate(req, init?.signal).catch((err: { status?: number; message: string }) => json({ type: "error", status: err.status ?? 500, message: err.message }, err.status ?? 500));
   }) as typeof fetch;
 });
 afterAll(() => {
@@ -83,6 +102,9 @@ afterAll(() => {
 beforeEach(() => {
   urls.length = 0;
   deleteStatus = 403;
+  meBody = null;
+  stall = "none";
+  downloads = 0;
   store = memoryBox(loadSeed());
 });
 
@@ -142,7 +164,68 @@ describe("createGatewayBox", () => {
   });
 });
 
+describe("createGatewayBox: users/me and the bounds on every call", () => {
+  /** GLASS_BOX_LIMITS scaled down so a test can wait them out. */
+  const SMALL: GatewayBoxLimits = { call: { readTimeoutMs: 150, readRetries: 1, writeTimeoutMs: 300, bodyTimeoutMs: 200 }, readDeadlineMs: 1_500, writeDeadlineMs: 2_000 };
+
+  test("users/me answering 200 with no usable id is an error, never an empty id", async () => {
+    for (const body of [{ type: "user" }, { type: "user", id: "" }, { type: "user", id: 42 }, { type: "user", id: "not an id!" }]) {
+      meBody = body;
+      await expect(createGatewayBox({ connectionId: CONN }).whoami()).rejects.toThrow("Box users/me answered without a usable user id");
+    }
+  });
+
+  test("a download whose body never ends is cancelled at the body deadline", async () => {
+    stall = "body";
+    const t0 = performance.now();
+    await expect(createGatewayBox({ connectionId: CONN, limits: SMALL }).readText(store.idOf("medical/dad.md")!)).rejects.toThrow("the download did not finish within 0.2 s");
+    expect(performance.now() - t0).toBeLessThan(1_000);
+  });
+
+  test("a read whose headers never come is tried twice, then fails inside its deadline", async () => {
+    stall = "headers";
+    const t0 = performance.now();
+    await expect(createGatewayBox({ connectionId: CONN, limits: SMALL }).readText(store.idOf("medical/dad.md")!)).rejects.toThrow();
+    expect(downloads).toBe(2);
+    expect(performance.now() - t0).toBeLessThan(SMALL.readDeadlineMs);
+  });
+
+  test("a listing whose JSON body never ends is abandoned at the read deadline (core reads JSON bodies with no timer)", async () => {
+    stall = "list";
+    const t0 = performance.now();
+    await expect(createGatewayBox({ connectionId: CONN, limits: SMALL }).list("7000")).rejects.toThrow("Box folder 7000: no answer from Box within 1.5 s");
+    expect(performance.now() - t0).toBeLessThan(2_500);
+  });
+
+  test("the glass's bounds give up on a read well inside the 30 s mount alert", () => {
+    const { call, readDeadlineMs } = GLASS_BOX_LIMITS;
+    expect((call.readRetries + 1) * call.readTimeoutMs + call.bodyTimeoutMs).toBeLessThanOrEqual(readDeadlineMs);
+    expect(readDeadlineMs).toBeLessThan(30_000);
+  });
+});
+
 describe("a glass over the gateway adapter", () => {
+  test("I-32: with users/me giving no id, an agent-ticked proposal is not applied (nothing counts as a person's tick)", async () => {
+    meBody = { type: "user" };
+    const ticked =
+      "# Proposal P-0009 · dad\n\nBreak Glass drafted this from `medical/dad.md` v2 (Mom, 2026-11-28).\n\n" +
+      "## Add to Medications\n- lisinopril | dose: 10 mg | schedule: once daily | for: blood pressure\n\n## Approve\n- [x] Approve\n";
+    store = memoryBox(withVersion(loadSeed(), "Proposals/P-0009-dad.md", ticked, "u-agent", "2026-11-29T01:30:00Z"));
+    const shm = mkdtempSync(join(tmpdir(), "glass-shm-"));
+    mkdirSync(join(shm, "in"));
+    const incident = { ...loadIncident(), box: { backend: "gateway" as const, root: "Demo Family" as const, connection_id: CONN }, fake_edits: [] };
+    writeFileSync(join(shm, "in", "incident.json"), JSON.stringify(incident));
+    const glass = await startGlass({ shm, resolves: async () => false, now: () => new Date(Date.parse(incident.opened_at) + 3_000), pollMs: 20, binderPollMs: 100, hold: () => ({ release: async () => {} }) });
+    const roster = () => (existsSync(join(shm, "out")) ? readdirSync(join(shm, "out")).find((n) => n.includes("roster")) : undefined);
+    const t0 = performance.now();
+    while (!roster() && performance.now() - t0 < 4_000) await Bun.sleep(10);
+    await Bun.sleep(500); // a few binder polls
+    await glass.stop();
+    expect(roster()).toBeDefined();
+    expect(store.versionsOf("records/dad.record.md").length).toBe(1);
+  });
+
+
   test("reaches er_sheet, and its sheet equals `render` on the same binder (versions and authors carried through)", async () => {
     const shm = mkdtempSync(join(tmpdir(), "glass-shm-"));
     mkdirSync(join(shm, "in"));

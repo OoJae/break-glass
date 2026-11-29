@@ -16,6 +16,7 @@
 import { createHash } from "node:crypto";
 import { RECORD_SECTIONS, parseRecordMd, type BoxEntry, type IncidentFile, type JsonSchema, type RecordSection, type VerifiedRecord } from "../shared/contracts.ts";
 import { rosterNames } from "./ersheet.ts";
+import { knownBoxUserId } from "./plan.ts";
 import { localDate } from "./unverified.ts";
 
 /** The medical-draft prompt the bench measured (scripts/bench-models.ts MEDICAL_SYSTEM). */
@@ -76,10 +77,14 @@ export function candidateSchema(text: string): JsonSchema {
   };
 }
 
-/** I-32: the current version is ticked, and a person (not the agent) made that version. */
+/**
+ * I-32: the current version is ticked, and a person (not the agent) made that version. Fails closed: with no usable
+ * Box user id for the agent or for the version's author, nothing is approved.
+ */
 export function proposalApproved(entry: BoxEntry, text: string, agentId: string | null): boolean {
-  const by = entry.modified_by?.id ?? null;
-  return /^\s*-\s*\[[xX]\]\s*Approve\s*$/m.test(text) && by !== null && agentId !== null && by !== agentId;
+  const by = knownBoxUserId(entry.modified_by?.id);
+  const agent = knownBoxUserId(agentId);
+  return /^\s*-\s*\[[xX]\]\s*Approve\s*$/m.test(text) && by !== null && agent !== null && by !== agent;
 }
 
 export interface ParsedProposal {
