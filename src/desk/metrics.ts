@@ -6,8 +6,10 @@
  * Keys (W7's caption names):
  *   M6  m6.jev_calls, m6.jev_cost_usd                     the Jev bill (desk.db's call log)
  *   M7  m7.live_run_s, m7.needs_answered, m7.live_cost_usd, m7.usd_per_answer   the live runs (reports/prep-*.json)
- *       m7.right_actor.sommelier | .first_result | .fixed   three arms over ten needs against a fixed answer key
- *                                                           (reports/m7-arms.json; what the runs returned is m7.needs_answered)
+ *       m7.runnable_pick.sommelier | .first_result | .fixed   three arms over ten needs: picks on a fixed answer key
+ *                                                           and runnable at our cap (reports/m7-arms.json, keyless).
+ *                                                           The sommelier's is 1 by construction (ARM_NOTES); the
+ *                                                           outcome of its picks is m7.needs_answered
  *   M8  m8.search_from_memory_s                           city lookups (ledger "memory" rows)
  *       m8.canaries, m8.canary_max_similarity, m8.canary_positive_min, m8.canary_exact_hits   (reports/audit.json)
  *   M10 m10.probes                                        probes answered (reports/probe.json); W5 scores m10.disclosed
@@ -58,7 +60,7 @@ export function deskMetrics(x: MetricInputs): MetricsReport {
     const arms = x.arms;
     for (const arm of ["sommelier", "first_result", "fixed"] as const) {
       const right = arms.filter((r) => r[arm].right).length;
-      records.push(rec({ id: "M7", key: `m7.right_actor.${arm}`, label: `Right Actor, ${arm.replace("_", " ")} arm (fixed answer key)`, value: round4(right / arms.length), unit: "ratio", n: arms.length, source: "reports/m7-arms.json (keyless Store reads)", synthetic: false, note: "right: on M7_ANSWER_KEY for the kind of need and runnable at our $0.10 cap; what the runs returned is m7.needs_answered" }));
+      records.push(rec({ id: "M7", key: `m7.runnable_pick.${arm}`, label: `Runnable pick on the answer key, ${arm.replace("_", " ")} arm`, value: round4(right / arms.length), unit: "ratio", n: arms.length, source: "reports/m7-arms.json (keyless Store reads)", synthetic: false, note: ARM_NOTES[arm] }));
     }
   }
 
@@ -81,6 +83,17 @@ export function deskMetrics(x: MetricInputs): MetricsReport {
   if (!checked.ok) throw new Error(`desk metrics fail V.metrics: ${checked.issues[0]}`);
   return report;
 }
+
+/**
+ * What each arm's runnable-pick rate means. The sommelier's is 1 by construction wherever it picks (W3P2-ACC-05): it
+ * runs only Actors it has an input recipe for, every one is on M7_ANSWER_KEY, and "feasible" already means runnable at
+ * our cap. So it is no evidence of good choices; the outcome of its picks is m7.needs_answered, from the prep runs.
+ */
+export const ARM_NOTES = {
+  sommelier: "1 by construction where it picks: it runs only Actors it has a recipe for, all on the answer key, and only feasible ones. Not evidence of choice; the outcome of its picks is m7.needs_answered (prep runs)",
+  first_result: "the Store's first hit for the need phrase: on the answer key for the kind of need and runnable at our $0.10 cap (no rental, minimum cap readable and within it)",
+  fixed: "the Store favourite, compass/crawler-google-places, for every need: on the answer key for the kind of need and runnable at our $0.10 cap",
+} as const;
 
 const round4 = (x: number) => Math.round(x * 1e4) / 1e4;
 const round6 = (x: number) => Math.round(x * 1e6) / 1e6;

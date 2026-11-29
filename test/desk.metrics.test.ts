@@ -1,8 +1,9 @@
 /** The desk's metric records (SYNTHETIC inputs): fixture-backed numbers are marked synthetic, and the report passes V.metrics. */
 import { describe, expect, test } from "bun:test";
 import type { AuditReport } from "../src/desk/audit.ts";
-import { deskMetrics, type MetricInputs } from "../src/desk/metrics.ts";
+import { ARM_NOTES, deskMetrics, type MetricInputs } from "../src/desk/metrics.ts";
 import type { PrepReport } from "../src/desk/prep.ts";
+import { M7_ANSWER_KEY, RECIPES } from "../src/desk/sommelier.ts";
 import { V } from "../src/shared/contracts.ts";
 
 const NOW = new Date("2026-11-29T11:00:00Z");
@@ -27,14 +28,26 @@ describe("desk metrics", () => {
     expect(by["m7.usd_per_answer"]).toMatchObject({ value: 0.001192, n: 13 });
   });
 
-  test("M7's arms are reported as right-Actor rates", () => {
+  test("M7's arms are reported as runnable-pick rates; the sommelier's says it is 1 by construction, next to the outcome", () => {
     const pick = (right: boolean) => ({ actor: "x/y", right, reason: null });
     const rows = [
       { need: "pharmacy_24h", cls: "places" as const, sommelier: pick(true), first_result: pick(false), fixed: pick(false) },
       { need: "visiting_hours", cls: "page_facts" as const, sommelier: pick(true), first_result: pick(true), fixed: pick(false) },
     ];
-    const by = Object.fromEntries(deskMetrics(inputs({ arms: rows })).records.map((x) => [x.key, x.value]));
-    expect([by["m7.right_actor.sommelier"], by["m7.right_actor.first_result"], by["m7.right_actor.fixed"]]).toEqual([1, 0.5, 0]);
+    const records = deskMetrics(inputs({ arms: rows })).records;
+    const by = Object.fromEntries(records.map((x) => [x.key, x]));
+    expect([by["m7.runnable_pick.sommelier"]!.value, by["m7.runnable_pick.first_result"]!.value, by["m7.runnable_pick.fixed"]!.value]).toEqual([1, 0.5, 0]);
+    expect(records.some((r) => r.key.startsWith("m7.right_actor"))).toBe(false);
+    expect(by["m7.runnable_pick.sommelier"]!.note).toStartWith("1 by construction");
+    expect(by["m7.runnable_pick.sommelier"]!.note).toContain("m7.needs_answered");
+    // The outcome of the sommelier's picks is published beside it, from the prep runs.
+    expect(by["m7.needs_answered"]).toMatchObject({ value: 0.5, synthetic: false });
+  });
+
+  test("the construction the sommelier note states still holds: every recipe Actor is on the answer key for its class", () => {
+    // If a recipe is ever added off the key, the sommelier arm could be wrong, and ARM_NOTES.sommelier must change.
+    expect(Object.entries(RECIPES).filter(([actor, r]) => !M7_ANSWER_KEY[r.cls].includes(actor))).toEqual([]);
+    expect(ARM_NOTES.sommelier.length).toBeLessThanOrEqual(300);
   });
 
   test("no Jev calls is not a measurement either; a live-only bill is", () => {

@@ -273,6 +273,10 @@ export const FIXED_ACTOR = "compass/crawler-google-places";
  * carries what the need requires. Places: Google Maps place records (name, coordinates, category, opening hours) from
  * a search around coordinates, the shape places.ts validates (docs/facts/spike-city.md §2-3). Page facts: the text of
  * the pages it is given (the hospital's own). An Actor not listed is wrong even if it would run.
+ *
+ * Every RECIPES Actor is on this key, and the sommelier picks only feasible recipe Actors, so its arm grades right
+ * whenever it picks: that is by construction (W3P2-ACC-05), and metrics.ts publishes it as m7.runnable_pick with a note
+ * saying so. The key grades the two naive arms; the sommelier's picks are graded by outcome (m7.needs_answered).
  */
 export const M7_ANSWER_KEY: Readonly<Record<NeedClass, readonly string[]>> = {
   places: ["scraperlink/google-maps-scraper", "compass/google-maps-extractor", "compass/crawler-google-places", "microworlds/crawler-google-places"],

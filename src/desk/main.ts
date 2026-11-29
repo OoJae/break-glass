@@ -205,7 +205,7 @@ async function audit(root: string, v: Values): Promise<number> {
 async function prep(root: string, v: Values): Promise<number> {
   if (v.arms) {
     const rows = await evaluateArms(apifyStore("desk-prep"));
-    const report = { v: 1, generated_at: new Date().toISOString(), scored_by: "code: on M7_ANSWER_KEY for the kind of need, no rental, minimum cap within $0.10", answer_key: M7_ANSWER_KEY, rows };
+    const report = { v: 1, generated_at: new Date().toISOString(), scored_by: "code: a pick is runnable when it is on M7_ANSWER_KEY for the kind of need, not a rental, and its minimum cap is readable and within $0.10. The sommelier's is 1 by construction where it picks (it runs only recipe Actors, all on the key); its outcome is m7.needs_answered", answer_key: M7_ANSWER_KEY, rows };
     mkdirSync(join(root, "reports"), { recursive: true });
     writeFileSync(join(root, "reports", "m7-arms.json"), `${JSON.stringify(report, null, 2)}\n`);
     process.stdout.write(`${JSON.stringify(report)}\n`);
