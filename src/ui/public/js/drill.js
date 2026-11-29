@@ -189,12 +189,15 @@ function dropToken(why) {
 }
 
 async function boot() {
+  // Only the token the page was opened with is checked here: a demo started while boot runs brings its own.
+  const opened = ui.token;
+  const still = () => opened !== null && ui.token === opened;
   const stream = follow();
   const [hello] = await Promise.all([stream.hello, loadDoor()]);
-  if (ui.token && !ui.claims) dropToken("This link is not valid, so this is the public page.");
-  if (ui.token && hello && hello.incident_id !== ui.claims.i) dropToken("This link has expired or is not valid, so this is the public page.");
+  if (still() && !ui.claims) dropToken("This link is not valid, so this is the public page.");
+  if (still() && hello && hello.incident_id !== ui.claims.i) dropToken("This link has expired or is not valid, so this is the public page.");
   await loadAll();
-  if (ui.token && !state.incidents.has(ui.claims.i)) dropToken("This link has expired or is not valid, so this is the public page.");
+  if (still() && !state.incidents.has(ui.claims.i)) dropToken("This link has expired or is not valid, so this is the public page.");
   stream.flush();
   setInterval(() => {
     const live = [...state.computers.values()].some((c) => c.role === "glass" && c.incident_id === ui.focus && c.state !== "gone");
