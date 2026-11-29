@@ -1,29 +1,54 @@
 /**
  * One door per BG_DOOR_HOME and one door per desk (I-34).
  *
- *   door.lock   $BG_DOOR_HOME/state/door.lock = {pid, started_at}, created exclusively. A lock whose process is gone is
- *               stale and is replaced; a live one stops the second door at startup.
+ *   door.lock   $BG_DOOR_HOME/state/door.lock = {pid, started_at, boot_id, proc_start}, created exclusively. A lock
+ *               whose process is gone is stale and is replaced; a live one stops the second door at startup. On Linux
+ *               the holder is also matched by its kernel boot id and process start time (/proc), so after an unclean
+ *               stop (SIGKILL, an environment restart) a reused PID, even this door's own, is not taken for the old
+ *               door. Elsewhere (the laptop) a live PID is a holder.
  *   desk lease  PATHS.desk.lease on the desk = {door, epoch, until}, renewed every LEASE_RENEW_MS and valid for
  *               LEASE_VALID_MS. A door that finds another door's live lease does not start its courier (it shows a
  *               banner instead). The same door restarting may take over its own lease: door.lock already makes it the
  *               only process of that door.
  */
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import type { SpriteFs } from "../shared/contracts.ts";
 
 export const LEASE_RENEW_MS = 30_000;
 export const LEASE_VALID_MS = 90_000;
 
-interface Holder {
+/** A process as Linux knows it: the kernel's boot id and the start time (clock ticks since boot) of its PID. */
+export interface ProcIdentity {
+  boot_id: string;
+  proc_start: string;
+}
+
+interface Holder extends Partial<ProcIdentity> {
   pid: number;
   started_at: string;
+}
+
+const HAS_PROC = existsSync("/proc/self/stat");
+
+/** /proc/sys/kernel/random/boot_id and field 22 of /proc/<pid>/stat; null without /proc or once the process is gone. */
+export function procIdentity(pid: number): ProcIdentity | null {
+  try {
+    const boot_id = readFileSync("/proc/sys/kernel/random/boot_id", "utf8").trim();
+    const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
+    // Field 2 (comm) is in parentheses and may hold spaces: the fields after it start at field 3.
+    const proc_start = stat.slice(stat.lastIndexOf(")") + 2).split(" ")[19];
+    return proc_start ? { boot_id, proc_start } : null;
+  } catch {
+    return null;
+  }
 }
 
 function readHolder(path: string): Holder | null {
   try {
     const h = JSON.parse(readFileSync(path, "utf8")) as Partial<Holder>;
-    return typeof h.pid === "number" && typeof h.started_at === "string" ? { pid: h.pid, started_at: h.started_at } : null;
+    if (typeof h.pid !== "number" || typeof h.started_at !== "string") return null;
+    return { pid: h.pid, started_at: h.started_at, ...(typeof h.boot_id === "string" && typeof h.proc_start === "string" ? { boot_id: h.boot_id, proc_start: h.proc_start } : {}) };
   } catch {
     return null;
   }
@@ -38,6 +63,19 @@ function pidAlive(pid: number): boolean {
   }
 }
 
+/**
+ * Is the door that wrote this lock still running? A live PID holds, unless the lock carries an identity and /proc
+ * shows that PID is now another process (a reboot, or a reused PID). A lock without identity (an older door, or one
+ * that could not read /proc) and a PID whose identity cannot be read both count as held: two doors on one home are
+ * worse than a door that waits for its lock file to be removed (I-34).
+ */
+function holderAlive(h: Holder): boolean {
+  if (!pidAlive(h.pid)) return false;
+  if (!HAS_PROC || h.boot_id === undefined || h.proc_start === undefined) return true;
+  const now = procIdentity(h.pid);
+  return now === null || (now.boot_id === h.boot_id && now.proc_start === h.proc_start);
+}
+
 export interface DoorLock {
   release(): void;
 }
@@ -45,7 +83,7 @@ export interface DoorLock {
 /** Take door.lock or throw if another live door holds it. */
 export function acquireDoorLock(path: string, now: Date = new Date()): DoorLock {
   mkdirSync(dirname(path), { recursive: true });
-  const mine: Holder = { pid: process.pid, started_at: now.toISOString() };
+  const mine: Holder = { pid: process.pid, started_at: now.toISOString(), ...procIdentity(process.pid) };
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
       writeFileSync(path, JSON.stringify(mine), { flag: "wx", mode: 0o600 });
@@ -57,7 +95,7 @@ export function acquireDoorLock(path: string, now: Date = new Date()): DoorLock 
     } catch (err) {
       if ((err as { code?: string }).code !== "EEXIST") throw err;
       const holder = readHolder(path);
-      if (holder && pidAlive(holder.pid)) throw new Error(`another door (pid ${holder.pid}, since ${holder.started_at}) holds ${path}`);
+      if (holder && holderAlive(holder)) throw new Error(`another door (pid ${holder.pid}, since ${holder.started_at}) holds ${path}`);
       rmSync(path, { force: true });
     }
   }

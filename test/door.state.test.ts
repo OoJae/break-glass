@@ -3,17 +3,18 @@
  * machine, the glass slot (a real scan preempts a demo, I-20), door.lock and the desk lease (I-34).
  */
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { IncidentStateError, liveIncidents, openIncident, planSlot, transition } from "../src/door/incidents.ts";
-import { LEASE_VALID_MS, acquireDoorLock, takeLease } from "../src/door/lock.ts";
+import { LEASE_VALID_MS, acquireDoorLock, procIdentity, takeLease } from "../src/door/lock.ts";
 import { openOps } from "../src/door/opslog.ts";
 import { memFs } from "../src/shared/airlock-io.ts";
 import { DEV_INCIDENT_RE, PATHS, PATTERNS, TEST_INCIDENT_RE, type DecisionRecord, type SpriteInfo } from "../src/shared/contracts.ts";
 
 const T0 = new Date("2026-11-29T08:07:16Z");
-const opsAt = () => openOps(join(mkdtempSync(join(tmpdir(), "bg-door-ops-")), "ops.db"));
+const HAS_PROC = existsSync("/proc/self/stat");
+const opsAt =() => openOps(join(mkdtempSync(join(tmpdir(), "bg-door-ops-")), "ops.db"));
 const glass = (name: string): SpriteInfo => ({ name, status: "running", created_at: T0.toISOString(), url: null });
 
 describe("ops.db", () => {
@@ -122,6 +123,28 @@ describe("one door per home and per desk (I-34)", () => {
     expect(() => acquireDoorLock(path, T0)).toThrow(/another door/);
     writeFileSync(path, JSON.stringify({ pid: 2 ** 22 + 12345, started_at: T0.toISOString() }));
     acquireDoorLock(path, T0).release();
+  });
+
+  // Linux only (/proc): the lock names its process by boot id and start time, so a reused PID is not the old door.
+  test.skipIf(!HAS_PROC)("door.lock on Linux: a reused PID or another boot is stale; the holder's own identity, or none, holds", () => {
+    const path = join(mkdtempSync(join(tmpdir(), "bg-door-lock-")), "door.lock");
+    const parent = procIdentity(process.ppid)!;
+    expect(parent.boot_id).toMatch(/^[0-9a-f-]{36}$/);
+    const write = (h: Record<string, unknown>) => writeFileSync(path, JSON.stringify({ started_at: T0.toISOString(), ...h }));
+    write({ pid: process.ppid, ...parent });
+    expect(() => acquireDoorLock(path, T0)).toThrow(/another door/);
+    write({ pid: process.ppid });
+    expect(() => acquireDoorLock(path, T0)).toThrow(/another door/);
+    write({ pid: process.ppid, ...parent, proc_start: String(Number(parent.proc_start) + 1) });
+    acquireDoorLock(path, T0).release();
+    write({ pid: process.ppid, ...parent, boot_id: "00000000-0000-0000-0000-000000000000" });
+    acquireDoorLock(path, T0).release();
+    // This door's own PID left by an earlier process (an unclean stop, then PID reuse): replaced, not refused.
+    write({ pid: process.pid, ...procIdentity(process.pid)!, proc_start: "1" });
+    const lock = acquireDoorLock(path, T0);
+    expect(JSON.parse(readFileSync(path, "utf8"))).toMatchObject({ pid: process.pid, ...procIdentity(process.pid)! });
+    expect(() => acquireDoorLock(path, T0)).toThrow(/another door/);
+    lock.release();
   });
 
   test("desk lease: a second door refuses a live lease, takes an expired one, and a restarted door takes over its own", async () => {
