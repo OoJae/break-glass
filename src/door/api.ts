@@ -156,7 +156,9 @@ interface Route {
   handler: Handler;
 }
 
-const json = (status: number, body: unknown, headers: Record<string, string> = {}) => Response.json(body, { status, headers });
+/** Every door answer is state of the moment, a family's with its token (I-27): never kept in a browser's HTTP cache (SEC-24). */
+const NO_STORE = { "cache-control": "no-store", "x-content-type-options": "nosniff" } as const;
+const json = (status: number, body: unknown, headers: Record<string, string> = {}) => Response.json(body, { status, headers: { ...NO_STORE, ...headers } });
 const fail = (status: number, error: ApiErrorCode, extra: Record<string, unknown> = {}, headers: Record<string, string> = {}) => json(status, { error, ...extra }, headers);
 const TOKEN_STATUS = 403;
 
@@ -371,15 +373,17 @@ export function createDoorApi(ctx: DoorContext) {
     }
     return ledgerOk.ok;
   };
+  /** The backends /health shows: a local desk without its directory (a host path, SEC-22). */
+  const publicBackends = { ...ctx.cfg.backends, desk: ctx.cfg.backends.desk.startsWith("local:") ? "local:" : ctx.cfg.backends.desk };
   on("GET", /^\/health$/, async () =>
-    json(200, { ok: true, role: "door", mode: ctx.cfg.mode, version: CONTRACTS_VERSION, uptime_s: Math.floor((ctx.now().getTime() - started) / 1000), ledger_ok: ledgerOkNow(), backends: ctx.cfg.backends }),
+    json(200, { ok: true, role: "door", mode: ctx.cfg.mode, version: CONTRACTS_VERSION, uptime_s: Math.floor((ctx.now().getTime() - started) / 1000), ledger_ok: ledgerOkNow(), backends: publicBackends }),
   );
 
   on("OPTIONS", /^\/api\/scan$/, async (req) => new Response(null, { status: 204, headers: corsFor(req) }));
   on("POST", /^\/api\/scan$/, async (req) => {
     const cors = corsFor(req);
     const body = await bodyOf<{ cap: string; pin: string; situation?: IncidentRow["situation"]; drill?: boolean }>(req, "ScanRequest");
-    if (body instanceof Response) return new Response(body.body, { status: body.status, headers: { ...cors, "content-type": "application/json" } });
+    if (body instanceof Response) return new Response(body.body, { status: body.status, headers: { ...NO_STORE, ...cors, "content-type": "application/json" } });
     const family = ctx.families.real;
     if (!family) return fail(503, "not_available", {}, cors);
     if (!capabilityMatches(body.cap, family.auth.capability_sha256)) return fail(401, "bad_capability", {}, cors);

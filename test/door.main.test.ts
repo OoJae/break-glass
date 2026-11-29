@@ -61,7 +61,9 @@ describe("startDoor", () => {
       expect(pagers).toEqual(["built"]);
       const health = await (await fetch(`${door.url}/health`)).json();
       expect(validate(API_SCHEMAS.Health, health)).toEqual([]);
-      expect(health).toMatchObject({ ok: true, mode: "dev", version: "2.1.0", backends: { transport: "cli", desk: `local:${join(dir, "desk")}` } });
+      // A local desk is named without its directory (SEC-22), and the door's JSON is never cached (SEC-24).
+      expect(health).toMatchObject({ ok: true, mode: "dev", version: "2.1.0", backends: { transport: "cli", desk: "local:" } });
+      expect((await fetch(`${door.url}/health`)).headers.get("cache-control")).toBe("no-store");
       const demo = (await (await fetch(`${door.url}/api/demo`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ demo_pin: "4242" }) })).json()) as { incident_id: string };
       const glass = `bgx-glass-d-${demo.incident_id}`;
       await until("the glass service", 5_000, () => fake.sprites.get(glass)?.services.has("glass") ?? false);

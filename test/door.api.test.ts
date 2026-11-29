@@ -121,6 +121,31 @@ describe("the scan (I-14)", () => {
     expect(validate(API_SCHEMAS.Health, r?.body)).toEqual([]);
   });
 
+  test("SEC-22: health names a local desk without its directory (no host path on a public route)", async () => {
+    const local = await setup({ backends: { desk: "local:/Users/someone/.bg/desk" } }).call("GET", "/health");
+    expect(validate(API_SCHEMAS.Health, local?.body)).toEqual([]);
+    expect((local?.body.backends as { desk: string }).desk).toBe("local:");
+    expect(JSON.stringify(local?.body)).not.toContain("/Users/");
+    expect((await setup().call("GET", "/health"))?.body.backends).toEqual({ ...DEV_PRESET });
+  });
+
+  test("SEC-24: every JSON answer, a family's incident view and errors included, is no-store and nosniff", async () => {
+    const s = setup();
+    const drill = await s.call("POST", "/api/scan", scan(TEST_PIN, { drill: true }));
+    const id = drill!.body.incident_id as string;
+    const view = await s.call("GET", `/api/incidents/${id}?token=${drill!.body.token as string}`);
+    expect(view?.status).toBe(200);
+    const refused = await s.call("GET", `/api/info/${s.tokens.issue("incident", { i: id })}`);
+    expect(refused?.status).toBe(403);
+    const url = new URL("/api/scan", BASE);
+    const plain = (await s.api.handle(new Request(url, { method: "POST", headers: { "content-type": "text/plain" }, body: "{}" }), url))!;
+    expect(plain.status).toBe(415);
+    for (const h of [drill!.headers, view!.headers, refused!.headers, plain.headers]) {
+      expect(h.get("cache-control")).toBe("no-store");
+      expect(h.get("x-content-type-options")).toBe("nosniff");
+    }
+  });
+
   test("a bad capability is 401; 4 bad PINs count down; the 5th is 423 and pages lockout_alert (p-sys-NNN)", async () => {
     const s = setup();
     expect((await s.call("POST", "/api/scan", { cap: "x".repeat(22), pin: TEST_PIN }))?.body).toEqual({ error: "bad_capability" });
