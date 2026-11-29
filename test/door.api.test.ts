@@ -20,7 +20,7 @@ import { createPager } from "../src/door/pager/index.ts";
 import { createTokens } from "../src/door/tokens.ts";
 import { createInbox, createOutbox, memFs } from "../src/shared/airlock-io.ts";
 import { validate } from "../src/core/schema.ts";
-import { API_SCHEMAS, DEV_PRESET, PATHS, type DecisionRecord, type JevState, type UiAudience } from "../src/shared/contracts.ts";
+import { API_ROUTES, API_SCHEMAS, DEV_PRESET, PATHS, type DecisionRecord, type JevState, type UiAudience } from "../src/shared/contracts.ts";
 import { TEST_CAPABILITY, TEST_PIN, demoFamily, testFamily } from "./fixtures/door/families.ts";
 import { fakeFleet } from "./fixtures/door/fake-fleet.ts";
 
@@ -373,5 +373,17 @@ describe("logistics, info cards and blind label decks", () => {
     expect((await s.call("POST", "/api/labels", { token, deck_id: "deck-01", labels: [{ item_id: "i-01-001", label: "yes" }] }))?.status).toBe(200);
     const { items } = await createInbox({ fs: s.deskFs, dir: PATHS.desk.in, direction: "desk_in" }).poll();
     expect(items.map((i) => [i.kind, i.result.ok ? i.result.value.body : null])).toEqual([["labels", { deck_id: "deck-01", by: "child_a", labels: [{ item_id: "i-01-001", label: "yes" }] }]]);
+  });
+});
+
+describe("route coverage", () => {
+  /** Built in later milestones (M3: the bill; M4: the demo replay export). Every other W1 route must have a handler. */
+  const LATER = new Set(["GET /api/bill", "GET /api/incidents/:id/replay"]);
+  test("every W1 route in API_ROUTES has a handler, and GETs of /a and /q are left to W4's confirm pages", () => {
+    const s = setup();
+    const sample = (path: string) => path.replace(":token", "abc.def").replace(":id", "800123").replace("/api/decks/800123", "/api/decks/deck-01");
+    const missing = API_ROUTES.filter((r) => r.owner === "W1" && !LATER.has(`${r.method} ${r.path}`)).filter((r) => !s.api.routes.some((h) => h.method === r.method && h.re.test(sample(r.path))));
+    expect(missing.map((r) => `${r.method} ${r.path}`)).toEqual([]);
+    expect(s.api.routes.some((h) => h.method === "GET" && (h.re.test("/a/abc.def") || h.re.test("/q/abc.def")))).toBe(false);
   });
 });
