@@ -1,0 +1,75 @@
+# W1: Setup B live runs (laptop door, cli transport)
+
+MEASURED on Sun 29 Nov 2026, 10:24–10:28 UTC, from the laptop (Bun 1.4.5, `sprite api` transport, at most 4 spawns at
+once). Slot A was held 10:24:09–10:28:31 UTC with its owner file. Every glass was created through the laptop's
+`sprite api` (no door-token births), deleted by the door, and confirmed 404. `sprite list` afterwards: bg-door, hg-dev.
+Spend: Anthropic $0, Apify $0 (the desk's plan-fact queries are `live_ok: false`), Pinecone rerank 0 that I know of
+(the desk's searches are W3's to count), Ollama not used.
+
+## 1. The acceptance selftest (stub glass, local desk)
+
+`BG_MODE=dev bun run src/door/main.ts selftest --stub-glass`, 10:24:15–10:24:50 UTC, exit 0:
+
+```
+incident 800624: glass bgx-glass-d-800624, PIN → ER sheet 9342 ms
+incident 800624: resolved; GET /v1/sprites/bgx-glass-d-800624 → 404
+```
+
+- The stub glass (`test/fixtures/door/stub-glass.ts`, SYNTHETIC: no binder, no ER sheet) answers with one `er_sheet`
+  status and, on `resolve`, a `postmortem_ready`. It checks the door's path: birth, courier, resolve, delete, 404.
+- Total 35 s, of which the resolve was most: the `resolve` file waits behind the timeline events in the glass_in outbox.
+- Afterwards, from the laptop: `sprite api /v1/sprites/bgx-glass-d-800624` → `status=404`.
+
+## 2. W2's glass and hg-dev's desk (`bun run scripts/w1-setup-b.ts`)
+
+The script bundles `src/glass/main.ts` (W2, 207,395 B), starts a door with its own temporary home and `BG_DESK=hg-dev`,
+opens one demo (Demo Family, fake Box), waits for the ER sheet and the desk's first decision page, then resolves.
+
+| | Run 1 (10:25:41) | Run 2 (10:27:35) |
+|---|---|---|
+| incident · glass | 800625 · `bgx-glass-d-800625-2` | 800627 · `bgx-glass-d-800627` |
+| PIN → ER sheet | 25.0 s (one birth retry, below) | 12.6 s |
+| PIN → first desk page | 29.1 s | 19.8 s |
+| decisions from the desk | 9 (1 AUTO logistics_ready, 6 ASK, 2 skip) | 9 (1 AUTO, 5 ASK, 3 skip) |
+| desk pages | 7, all to child_b (#1) | 6, all to child_b |
+| resolve → 404 confirmed | 36.8 s | 28.7 s |
+| postmortem_ready | ok, 19 Box writes, 0 outside the window | ok, 19 Box writes, 0 outside the window |
+
+Birth steps of run 2 (ledger `birth` rows; ms of each step): create 1151, egress_set 684, egress_readback 682,
+push 2662 (glass.js, incident.json and the fake seed in parallel), service 997, then first_status and er_sheet 5738 ms
+after the service PUT. The glass's own timings were self_check 148, mount 159, er_sheet 197 ms, so most of those 5.7 s
+was the door's polling: the courier polled the glass and the desk one after the other, and each `sprite api` call is
+0.6–0.9 s. The courier now polls each glass and the desk concurrently (commit after these runs); not re-measured.
+
+## 3. Stalls, and what the 3 s retry did
+
+The ledger keeps a `call` row for every state-changing call and for every read that failed or was retried. Run 2:
+58 rows, no timeout. Run 1: 70 rows; **6 calls timed out on their first 3 s attempt**:
+
+| Call | Attempt 1 | Attempt 2 (the retry) |
+|---|---|---|
+| fs_write on `bgx-glass-d-800625` (push, about 1 s after create) | timeout 3228 ms | timeout 3192 ms |
+| fs_write on `bgx-glass-d-800625` (push, the other file) | timeout 3956 ms | timeout 3919 ms |
+| destroy `bgx-glass-d-800625` | timeout 3082 ms | **204 in 712 ms** |
+| fs_write on `bgx-glass-d-800625-2` (a timeline event) | timeout 3080 ms | timeout 3094 ms |
+| fs_read on hg-dev (desk out/) | timeout 5092 ms | **200 in 4264 ms** |
+| get `bgx-glass-d-800625-2` (the 404 check) | timeout 3073 ms | **404 in 2935 ms** |
+
+- **The retry saved 3 of the 6** (destroy, a desk read, the 404 check). The 3 it did not save were fs/writes to a
+  glass, 2 of them within seconds of its create: a fresh-Sprite stall that outlasted both attempts (the laptop measured
+  stalls of 9–11.5 s, spike-fleet.md).
+- The push failure was recovered by the birth retry: destroy (404 confirmed), then attempt `-2`, whose push took
+  2512 ms. Cost: about 13 s on PIN → ER sheet (25.0 s against 12.6 s in run 2).
+- The lost event write left a gap in the glass's in/, which the glass skips after 10 s; the incident went on.
+- bg-door saw no stall in 288 door-side attempts (w1-token-ops.md §3), so these numbers are for the laptop only.
+
+## 4. Other observations
+
+- The access probe ran live: "before" desk on hg-dev (`box_access` exec) answered 404, the laptop door row is status 0
+  ("laptop: not a Sprite"), "during" on the glass answered 404 (Box is not connected yet).
+- After the resolve, writes of late events (logistics_found, postmortem_written) to the glass failed with 404 or
+  "open /dev/shm/bg/in: no such file or directory": the glass had wiped `/dev/shm/bg` or was already deleted. They are
+  logged and dropped; nothing else is affected.
+- The desk lease on hg-dev (`/home/sprite/bg-desk/in/.lease.json`) was free at the start of each run and the door
+  took it. A door now hands the lease back when it stops (`until` = now; tested offline in test/door.desk.test.ts).
+  This was not checked live: at 10:30 UTC the lease was held by another laptop door (the one at `~/.bg/door`).

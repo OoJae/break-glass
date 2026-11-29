@@ -5,7 +5,8 @@
  *   lease     PATHS.desk.lease on the desk, taken at startup and renewed every LEASE_RENEW_MS. A renewal that is
  *             refused (another door took the desk while this one slept) or fails turns the link off: no desk polling
  *             and no desk writes (they wait in the courier's queue), and a banner names the holder. The door keeps
- *             trying to take the lease back at the same pace.
+ *             trying to take the lease back at the same pace. A door that stops hands the lease back (until = now),
+ *             so the next door need not wait out the 90 s.
  *   session   desk_in.session, the first desk record of every incident: mode, situation, the namespace
  *             (MODE_RULES: "demo" for demos, the family's for real and drill) and the on-call order.
  */
@@ -20,7 +21,8 @@ export function sessionBody(incident: IncidentRow, family: FamilyConfig, onCall:
 export interface DeskLink {
   /** True while this door holds the lease. */
   active(): boolean;
-  stop(): void;
+  /** Stop renewing and hand the lease back if this door holds it. */
+  stop(): Promise<void>;
 }
 
 /**
@@ -47,9 +49,10 @@ export async function startDeskLink(o: {
   const timer = setInterval(() => void attempt(), o.renewMs ?? LEASE_RENEW_MS);
   return {
     active: () => active === true,
-    stop() {
+    async stop() {
       stopped = true;
       clearInterval(timer);
+      if (active) await o.fs.write(o.path, JSON.stringify({ door: o.me.door, epoch: o.me.epoch, until: o.now().toISOString() }), { mode: "0644" }).catch(() => undefined);
     },
   };
 }

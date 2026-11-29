@@ -109,8 +109,12 @@ export interface Courier {
   glassAttached(incidentId: string): boolean;
   writeGlass<K extends KindOf<"glass_in">>(incidentId: string, kind: K, body: BodiesByDirection["glass_in"][K]): Promise<void>;
   deskPolling(): boolean;
-  /** Poll every POLL_MS until stop(). */
-  start(): { stop(): void };
+  /**
+   * Poll every POLL_MS until stop(): each glass and the desk on their own, at most one poll of each in flight, so a
+   * slow desk listing never delays a glass's ER-sheet status (in Setup B every call is a `sprite api` spawn).
+   * stop() resolves once the polls in flight are done.
+   */
+  start(): { stop(): Promise<void> };
 }
 
 function domainsOf(families: readonly (FamilyConfig | null)[]): Partial<Record<Domain, ReadonlySet<string>>> {
@@ -335,19 +339,25 @@ export function createCourier(deps: CourierDeps): Courier {
     },
 
     start() {
-      let busy = false;
-      const tick = async () => {
-        if (busy) return;
-        busy = true;
-        try {
-          for (const incident of liveIncidents(ops)) await courier.pollGlass(incident).catch((err: unknown) => deps.onError?.(`glass ${incident.incident_id}`, err));
-          if (courier.deskPolling()) await courier.pollDesk().catch((err: unknown) => deps.onError?.("desk", err));
-        } finally {
-          busy = false;
-        }
+      const inFlight = new Map<string, Promise<void>>();
+      const run = (key: string, poll: () => Promise<void>) => {
+        if (inFlight.has(key)) return;
+        const p = poll()
+          .catch((err: unknown) => deps.onError?.(key, err))
+          .finally(() => inFlight.delete(key));
+        inFlight.set(key, p);
       };
-      const timer = setInterval(() => void tick(), POLL_MS);
-      return { stop: () => clearInterval(timer) };
+      const tick = () => {
+        for (const incident of liveIncidents(ops)) run(`glass ${incident.incident_id}`, () => courier.pollGlass(incident));
+        if (courier.deskPolling()) run("desk", () => courier.pollDesk());
+      };
+      const timer = setInterval(tick, POLL_MS);
+      return {
+        async stop() {
+          clearInterval(timer);
+          await Promise.allSettled([...inFlight.values()]);
+        },
+      };
     },
   };
   return courier;

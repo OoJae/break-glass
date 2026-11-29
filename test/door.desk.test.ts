@@ -31,7 +31,12 @@ describe("the desk lease (I-34)", () => {
     const back = await startDeskLink({ fs, path: PATH, me: { door: "laptop:a", epoch: "000000001aaa" }, now: () => new Date(nowMs), renewMs: 60_000_000, onChange: (on, h) => void changes.push([on, h?.door ?? null]) });
     expect(back.active()).toBe(true);
     expect(changes).toEqual([[true, null], [false, "bg-door"], [true, null]]);
-    for (const l of [link, again, back]) l.stop();
+    for (const l of [again, link]) await l.stop();
+    // Stopping hands the lease back: another door can take the desk at once.
+    await back.stop();
+    const next = await startDeskLink({ fs, path: PATH, me: { door: "laptop:b", epoch: "000000003ccc" }, now: () => new Date(nowMs), renewMs: 60_000_000, onChange: () => undefined });
+    expect(next.active()).toBe(true);
+    await next.stop();
   });
 
   test("renewal notices the loss on its next tick", async () => {
@@ -43,7 +48,7 @@ describe("the desk lease (I-34)", () => {
     await Bun.sleep(60);
     expect(link.active()).toBe(false);
     expect(changes).toEqual([true, false]);
-    link.stop();
+    await link.stop();
   });
 });
 

@@ -227,6 +227,21 @@ describe("glass_out", () => {
     expect(items.map((i) => i.kind)).toEqual(["needs", "roster"]);
   });
 
+  test("start(): a slow desk listing never holds up a glass's status; stop() waits for the polls in flight", async () => {
+    const desk = memFs(() => T0);
+    const slowDesk: SpriteFs = { ...desk, where: "slow-desk", list: async (d) => (await Bun.sleep(1_500), desk.list(d)) };
+    const s = setup("demo", { deskFs: slowDesk });
+    s.setNow(Date.now());
+    const out = await createOutbox({ fs: s.glassFs, dir: OUT, direction: "glass_out", epoch: newEpoch(Date.now(), () => 0.4) });
+    const loop = s.courier.start();
+    await Bun.sleep(600); // the first desk listing is now in flight
+    await out.write("status", s.row.incident_id, status());
+    const t0 = performance.now();
+    while (!s.seen.glass.length && performance.now() - t0 < 1_400) await Bun.sleep(20);
+    expect(s.seen.glass.map((e) => e.kind)).toEqual(["status"]);
+    await loop.stop();
+  });
+
   test("a status dated in the future is refused", async () => {
     const s = setup();
     const out = await s.glassOut();

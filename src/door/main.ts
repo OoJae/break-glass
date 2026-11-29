@@ -678,11 +678,11 @@ export async function startDoor(opts: StartDoorOptions = {}): Promise<DoorHandle
   return {
     url: `http://localhost:${server.port}`,
     async stop() {
-      link.stop();
       reaper.stop();
       stopPager();
-      stopCourier.stop();
+      await stopCourier.stop();
       await runtime.pending();
+      await link.stop();
       server.stop(true);
       ops.close();
       lock.release();
