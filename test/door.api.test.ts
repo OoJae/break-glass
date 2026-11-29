@@ -52,6 +52,7 @@ function setup(opts: { mode?: "dev" | "prod"; family?: boolean } = {}) {
   const fake = fakeFleet({ now });
   const deskFs = memFs(now);
   const births: string[] = [];
+  const resolved: string[] = [];
   const ctx = {} as DoorContext;
   const sent: string[] = [];
   const pager = createPager("webphones", {
@@ -77,6 +78,7 @@ function setup(opts: { mode?: "dev" | "prod"; family?: boolean } = {}) {
     now,
     startBirth: (row: IncidentRow) => void births.push(`${row.incident_id}:${pager.views(row.incident_id).length} pages`),
     rosterDeps: (row: IncidentRow) => ({ ops, family: familyFor(families, row.mode)!, pages: createPageSender(ctx), writeDesk: (id: string, body: never) => courier.writeDesk("roster", id, body), timeline: async () => undefined }),
+    resolve: async (row: IncidentRow, reason: string) => void resolved.push(`${row.incident_id}:${reason}`),
   } satisfies DoorContext);
   const api = createDoorApi(ctx);
   const call = async (method: string, path: string, body?: unknown, headers: Record<string, string> = {}) => {
@@ -84,7 +86,7 @@ function setup(opts: { mode?: "dev" | "prod"; family?: boolean } = {}) {
     const res = await api.handle(new Request(url, { method, headers: { "content-type": "application/json", ...headers }, body: body === undefined ? undefined : JSON.stringify(body) }), url);
     return res ? { status: res.status, body: (await res.json().catch(() => null)) as Record<string, unknown>, headers: res.headers } : null;
   };
-  return { ops, families, tokens, pager, fake, deskFs, courier, events, births, api, call, ctx, sent };
+  return { ops, families, tokens, pager, fake, deskFs, courier, events, births, resolved, api, call, ctx, sent };
 }
 
 const scan = (pin = TEST_PIN, extra: Record<string, unknown> = {}) => ({ cap: TEST_CAPABILITY, pin, ...extra });
@@ -216,5 +218,49 @@ describe("the question is never persisted on the door (I-8)", () => {
     expect(files.some((f) => f.endsWith("ops.db"))).toBe(true);
     expect(files.filter((f) => readFileSync(f).includes(needle))).toEqual([]);
     expect((await s.call("POST", `/api/incidents/${id}/ask`, { token: s.tokens.issue("incident", { i: "1234" }), question }))?.status).toBe(403);
+  });
+});
+
+describe("demos and session routes", () => {
+  test("POST /api/demo: a wrong demo PIN is 401; one demo at a time (429 queue_full); one per client per 5 min (429 rate_limited)", async () => {
+    const s = setup();
+    expect((await s.call("POST", "/api/demo", { demo_pin: "0000" }))?.status).toBe(401);
+    const ok = await s.call("POST", "/api/demo", { demo_pin: "4242" }, { "x-forwarded-for": "203.0.113.9, 198.51.100.7" });
+    expect(ok?.status).toBe(200);
+    expect(validate(API_SCHEMAS.DemoResponse, ok?.body)).toEqual([]);
+    const id = ok!.body.incident_id as string;
+    expect(s.pager.views(id).map((p) => [p.template_id, p.priority, p.drill])).toEqual([
+      ["incident_open", 0, true],
+      ["incident_open", 0, true],
+      ["incident_open", 0, true],
+    ]);
+    expect(s.births).toEqual([`${id}:3 pages`]);
+    const second = await s.call("POST", "/api/demo", { demo_pin: "4242" }, { "x-forwarded-for": "198.51.100.8" });
+    expect(second?.status).toBe(429);
+    expect(second?.body).toMatchObject({ error: "queue_full", retry_after_s: 600 });
+    const again = await s.call("POST", "/api/demo", { demo_pin: "4242" }, { "x-forwarded-for": "10.0.0.1, 198.51.100.7" });
+    expect(again?.body).toMatchObject({ error: "rate_limited" });
+  });
+
+  test("resolve needs that incident's token (202), on-page acks need the demo token, edits need a demo on the fake Box", async () => {
+    const s = setup();
+    const demo = await s.call("POST", "/api/demo", { demo_pin: "4242" });
+    const id = demo!.body.incident_id as string;
+    const token = demo!.body.token as string;
+    const other = s.tokens.issue("demo", { i: "800999" });
+    expect((await s.call("POST", `/api/incidents/${id}/resolve`, { token: other }))?.status).toBe(403);
+    expect((await s.call("POST", `/api/incidents/${id}/resolve`, { token }))?.status).toBe(202);
+    expect(s.resolved).toEqual([`${id}:resolved`]);
+    const page = s.pager.views(id)[0]!;
+    expect((await s.call("POST", `/api/incidents/${id}/ack`, { token, page_id: page.page_id }))?.status).toBe(200);
+    expect(s.pager.views(id)[0]!.acked_at).not.toBeNull();
+    const real = await s.call("POST", "/api/scan", scan());
+    expect((await s.call("POST", `/api/incidents/${real!.body.incident_id}/ack`, { token: real!.body.token, page_id: `p-${real!.body.incident_id}-001` }))?.status).toBe(403);
+    expect((await s.call("POST", `/api/incidents/${id}/edit`, { token, edit_id: "ada_first_tonight" }))?.status).toBe(503);
+    const glass = `bgx-glass-d-${id}`;
+    await s.fake.fleet.create(glass);
+    transition(s.ops, id, "birthing", { glass });
+    s.courier.attachGlass(id, await createOutbox({ fs: fleetFs(s.fake.fleet, glass), dir: PATHS.glass.in, direction: "glass_in", now: () => T0 }));
+    expect((await s.call("POST", `/api/incidents/${id}/edit`, { token, edit_id: "ada_first_tonight" }))?.status).toBe(200);
   });
 });

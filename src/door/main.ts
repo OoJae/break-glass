@@ -268,7 +268,7 @@ export async function startDoor(opts: { env?: Record<string, string | undefined>
     fakeSeed: () => new Uint8Array(readFileSync(cfg.mode === "prod" ? join(PATHS.door.app, "binder.seed.json") : "demo/binder.seed.json")),
   });
   runtimeRef.r = runtime;
-  Object.assign(ctx, { startBirth: runtime.startBirth, rosterDeps: runtime.rosterDeps });
+  Object.assign(ctx, { startBirth: runtime.startBirth, rosterDeps: runtime.rosterDeps, resolve: runtime.resolve });
   const api = createDoorApi(ctx);
   const server = startServer({ port: opts.port ?? cfg.port, extraRoutes: [api.handle], viewer: api.viewer });
   const stopCourier = courier.start();

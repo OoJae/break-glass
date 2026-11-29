@@ -10,6 +10,7 @@
  * The scan, in BUILD_SPEC §6 order: capability (constant time), PIN (argon2id, lockout), then the incident is opened
  * and every on-call role is paged BEFORE the birth starts (I-14); ctx.startBirth runs it in the background.
  */
+import { timingSafeEqual } from "node:crypto";
 import { ledger } from "../core/ledger.ts";
 import {
   MODE_RULES,
@@ -45,6 +46,23 @@ import type { Tokens } from "./tokens.ts";
 
 export const MAX_BODY_BYTES = 64 * 1024;
 export const MAX_QUESTIONS = 10;
+/** One demo per client per this long (BUILD_SPEC §3.7). */
+export const DEMO_PER_IP_MS = 5 * 60_000;
+
+/**
+ * The client a request came from, for the demo rate limit: the last X-Forwarded-For entry (the nearest proxy's,
+ * which a client cannot forge), else "direct" (the laptop door, where every client shares one bucket).
+ */
+export function clientOf(req: Request): string {
+  const xff = req.headers.get("x-forwarded-for");
+  return xff ? xff.split(",").at(-1)!.trim() || "direct" : "direct";
+}
+
+function sameText(a: string, b: string): boolean {
+  const x = Buffer.from(a);
+  const y = Buffer.from(b);
+  return x.length === y.length && timingSafeEqual(x, y);
+}
 
 export interface DoorContext {
   cfg: DoorConfig;
@@ -61,6 +79,8 @@ export interface DoorContext {
   startBirth(incident: IncidentRow): void;
   /** Roster rules' dependencies for an incident (the desk link and the timeline). */
   rosterDeps(incident: IncidentRow): RosterDeps;
+  /** The resolve flow (background; the route answers 202). */
+  resolve(incident: IncidentRow, reason: "resolved" | "aborted", by: RoleId | null): Promise<unknown>;
 }
 
 type Handler = (req: Request, url: URL, params: string[]) => Promise<Response>;
@@ -144,6 +164,45 @@ export function createDoorApi(ctx: DoorContext) {
   };
   /** Who may see an incident: anyone for a demo; its own token (incident or demo session) otherwise. */
   const canSee = (row: IncidentRow, viewer: UiViewer) => MODE_RULES[row.mode].audience === "public" || viewer.incident_id === row.incident_id;
+  const demoByClient = new Map<string, number>();
+  /** Open an incident, page every on-call role, then start the birth (I-14: pages never wait on the birth). */
+  const open = async (mode: IncidentRow["mode"], situation: IncidentRow["situation"]): Promise<IncidentRow> => {
+    const family = familyFor(ctx.families, mode)!;
+    const row = openIncident(ctx.ops, { mode, familyId: family.family_id, situation, kind: ctx.cfg.idKind, now: ctx.now(), demoMaxAgeS: ctx.cfg.demoMaxAgeS });
+    const paging = transition(ctx.ops, row.incident_id, "paging");
+    ledger().record({ kind: "incident", actor: "door", summary: `${mode} incident ${row.incident_id} opened`, data: ledgerData(ledgerScopeFor(mode), { incident_id: row.incident_id, mode, event: "opened", situation, t_ms: 0 }) });
+    ctx.emit("incident", { incident: summaryOf(paging) }, audienceFor(mode, row.incident_id));
+    const place = family.places.find((p) => p.kind === "hosp")?.id ?? family.places[0]!.id;
+    const local_time = localTime(paging.opened_at, family.tz);
+    const ranked = family.roster.filter((m) => m.rank !== null).sort((a, b) => a.rank! - b.rank!);
+    await Promise.allSettled(ranked.map((m) => pages.send(paging, m.role, "incident_open", { rank: m.rank!, place, local_time })));
+    ctx.startBirth(paging);
+    return paging;
+  };
+  /** An answer to an ASK (or a roster confirm): the first answer wins; yes sends the ASK's action page; the desk learns the verdict. */
+  const answer = async (incident: IncidentRow, decisionId: string, verdict: "yes" | "no", by: RoleId | null): Promise<Response> => {
+    const confirm = await onRosterConfirm(incident, decisionId, verdict, ctx.rosterDeps(incident));
+    if (confirm !== null) return json(200, { ok: true });
+    const ask = ctx.ops.ask(decisionId);
+    if (!ask || ask.incident_id !== incident.incident_id) return fail(404, "not_found");
+    if (!ctx.ops.answerAsk(decisionId, verdict)) return fail(409, "busy");
+    if (verdict === "yes" && ask.decision.on_yes) {
+      const y = ask.decision.on_yes;
+      await Promise.allSettled(y.to.map((role) => pages.send(incident, role, y.template_id, y.slots)));
+    }
+    const body: BodiesByDirection["desk_in"]["verdict"] = { decision_id: ask.decision_id, step: ask.step, verdict, by, latency_s: 0 };
+    await ctx.courier.writeDesk("verdict", incident.incident_id, body);
+    return json(200, { ok: true });
+  };
+  /** A live incident of the path for a session token (incident or demo) of that same incident. */
+  const sessionIncident = (token: unknown, id: string, actions: readonly LinkAction[] = ["incident", "demo"]): { row: IncidentRow; p: SignedLinkPayload } | Response => {
+    const p = tokenFor(token, actions, id);
+    if (p instanceof Response) return p;
+    const row = ctx.ops.incident(id);
+    if (!row || !isLive(row)) return fail(409, "busy");
+    return { row, p };
+  };
+
   const viewerOf = (url: URL): UiViewer => {
     const t = url.searchParams.get("token");
     if (!t) return {};
@@ -167,17 +226,29 @@ export function createDoorApi(ctx: DoorContext) {
     if (!pin.ok) return pin.error === "locked" ? fail(423, "locked", { retry_after_s: pin.retry_after_s }, cors) : fail(401, "bad_pin", { tries_left: pin.tries_left }, cors);
     const live = liveIncidents(ctx.ops).find((r) => r.mode === "real");
     if (live) return json(200, { incident_id: live.incident_id, state: live.state, token: ctx.tokens.issue("incident", { i: live.incident_id }) }, cors);
-    const mode = body.drill ? "drill" : "real";
-    const row = openIncident(ctx.ops, { mode, familyId: family.family_id, situation: body.situation ?? "unknown", kind: ctx.cfg.idKind, now: ctx.now() });
-    const paging = transition(ctx.ops, row.incident_id, "paging");
-    ledger().record({ kind: "incident", actor: "door", summary: `${mode} incident ${row.incident_id} opened`, data: ledgerData(ledgerScopeFor(mode), { incident_id: row.incident_id, mode, event: "opened", situation: paging.situation, t_ms: 0 }) });
-    ctx.emit("incident", { incident: summaryOf(paging) }, audienceFor(mode, row.incident_id));
-    const place = family.places.find((p) => p.kind === "hosp")?.id ?? family.places[0]!.id;
-    const local_time = localTime(paging.opened_at, family.tz);
-    const ranked = family.roster.filter((m) => m.rank !== null).sort((a, b) => a.rank! - b.rank!);
-    await Promise.allSettled(ranked.map((m) => pages.send(paging, m.role, "incident_open", { rank: m.rank!, place, local_time })));
-    ctx.startBirth(paging);
-    return json(200, { incident_id: row.incident_id, state: paging.state, token: ctx.tokens.issue("incident", { i: row.incident_id }) }, cors);
+    const paging = await open(body.drill ? "drill" : "real", body.situation ?? "unknown");
+    return json(200, { incident_id: paging.incident_id, state: paging.state, token: ctx.tokens.issue("incident", { i: paging.incident_id }) }, cors);
+  });
+
+  on("POST", /^\/api\/demo$/, async (req) => {
+    const body = await bodyOf<{ demo_pin: string }>(req, "DemoRequest");
+    if (body instanceof Response) return body;
+    const pin = ctx.families.demo.auth.demo_pin;
+    if (!pin || !sameText(body.demo_pin, pin)) return fail(401, "bad_pin");
+    const client = clientOf(req);
+    const t = ctx.now().getTime();
+    const last = demoByClient.get(client);
+    if (last !== undefined && t - last < DEMO_PER_IP_MS) return fail(429, "rate_limited", { retry_after_s: Math.ceil((DEMO_PER_IP_MS - (t - last)) / 1000) });
+    const live = liveIncidents(ctx.ops);
+    const demo = live.find((r) => r.mode === "demo");
+    if (demo) {
+      const left = Math.max(1, Math.ceil((Date.parse(demo.opened_at) + demo.max_age_s * 1000 - t) / 1000));
+      return fail(429, "queue_full", { retry_after_s: Math.min(left, 86_400) });
+    }
+    if (live.length >= ctx.cfg.maxGlasses) return fail(503, "not_available");
+    demoByClient.set(client, t);
+    const paging = await open("demo", "er_visit");
+    return json(200, { incident_id: paging.incident_id, token: ctx.tokens.issue("demo", { i: paging.incident_id }), queue_position: 0 });
   });
 
   on("POST", /^\/a\/([^/]+)$/, async (_req, _url, [token]) => {
@@ -194,17 +265,42 @@ export function createDoorApi(ctx: DoorContext) {
     if (body instanceof Response) return body;
     const incident = ctx.ops.incident(p.i!);
     if (!incident || !isLive(incident)) return fail(409, "busy");
-    const confirm = await onRosterConfirm(incident, p.d!, body.v, ctx.rosterDeps(incident));
-    if (confirm !== null) return json(200, { ok: true });
-    const ask = ctx.ops.ask(p.d!);
-    if (!ask) return fail(404, "not_found");
-    if (!ctx.ops.answerAsk(p.d!, body.v)) return fail(409, "busy");
-    if (body.v === "yes" && ask.decision.on_yes) {
-      const y = ask.decision.on_yes;
-      await Promise.allSettled(y.to.map((role) => pages.send(incident, role, y.template_id, y.slots)));
-    }
-    const verdict: BodiesByDirection["desk_in"]["verdict"] = { decision_id: ask.decision_id, step: ask.step, verdict: body.v, by: p.r, latency_s: 0 };
-    await ctx.courier.writeDesk("verdict", incident.incident_id, verdict);
+    return answer(incident, p.d!, body.v, p.r);
+  });
+
+  on("POST", /^\/api\/incidents\/([0-9]{4,6})\/resolve$/, async (req, _url, [id]) => {
+    const body = await bodyOf<{ token: string }>(req, "TokenRequest");
+    if (body instanceof Response) return body;
+    const s = sessionIncident(body.token, id!);
+    if (s instanceof Response) return s;
+    void ctx.resolve(s.row, "resolved", s.p.r).catch((err: unknown) => console.error(`resolve ${id}: ${(err as Error).message}`));
+    return json(202, { ok: true });
+  });
+
+  on("POST", /^\/api\/incidents\/([0-9]{4,6})\/ack$/, async (req, _url, [id]) => {
+    const body = await bodyOf<{ token: string; page_id: string }>(req, "AckRequest");
+    if (body instanceof Response) return body;
+    const s = sessionIncident(body.token, id!, ["demo"]);
+    if (s instanceof Response) return s;
+    if (!body.page_id.startsWith(`p-${id}-`)) return fail(404, "not_found");
+    return (await ctx.pager.ack(body.page_id, ctx.now())) ? json(200, { ok: true }) : fail(404, "not_found");
+  });
+
+  on("POST", /^\/api\/incidents\/([0-9]{4,6})\/verdict$/, async (req, _url, [id]) => {
+    const body = await bodyOf<{ token: string; decision_id: string; verdict: "yes" | "no" }>(req, "VerdictRequest");
+    if (body instanceof Response) return body;
+    const s = sessionIncident(body.token, id!, ["demo"]);
+    if (s instanceof Response) return s;
+    return answer(s.row, body.decision_id, body.verdict, null);
+  });
+
+  on("POST", /^\/api\/incidents\/([0-9]{4,6})\/edit$/, async (req, _url, [id]) => {
+    const body = await bodyOf<{ token: string; edit_id: BodiesByDirection["glass_in"]["fake_edit"]["edit_id"] }>(req, "EditRequest");
+    if (body instanceof Response) return body;
+    const s = sessionIncident(body.token, id!, ["demo"]);
+    if (s instanceof Response) return s;
+    if (!MODE_RULES[s.row.mode].fake_edits || ctx.cfg.backends.box !== "fake" || !s.row.glass) return fail(503, "not_available");
+    await ctx.courier.writeGlass(s.row.incident_id, "fake_edit", { edit_id: body.edit_id });
     return json(200, { ok: true });
   });
 

@@ -69,7 +69,7 @@ function setup() {
   Object.assign(ctx, { pins: createPinGate({ store: ops, onLockout: () => undefined }), pager, courier });
   const runtime = createRuntime(ctx, { cfg, families, bundle: () => new TextEncoder().encode("// glass"), fakeSeed: () => new TextEncoder().encode("{}") });
   ref.r = runtime;
-  Object.assign(ctx, { startBirth: runtime.startBirth, rosterDeps: runtime.rosterDeps });
+  Object.assign(ctx, { startBirth: runtime.startBirth, rosterDeps: runtime.rosterDeps, resolve: runtime.resolve });
   const api = createDoorApi(ctx);
   const post = async (path: string, body: unknown) => {
     const url = new URL(path, "http://door.test");
