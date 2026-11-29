@@ -7,8 +7,8 @@
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { METRIC_IDS, V, WAKE_CSV_HEADER, type BirthStep, type MetricId, type MetricRecord, type MetricsReport, type ProbeReport } from "../shared/contracts.ts";
-import { flagValue, UsageError } from "./args.ts";
+import { DEV_DESK_SPRITE, METRIC_IDS, PATHS, V, WAKE_CSV_HEADER, type BirthStep, type Fleet, type MetricId, type MetricRecord, type MetricsReport, type ProbeReport } from "../shared/contracts.ts";
+import { flagValue, hasFlag, UsageError } from "./args.ts";
 import { gitSha } from "./bundle.ts";
 import { doorHome, REPO_ROOT, userPath, type CliIo, type Command } from "./io.ts";
 import { ledgerFromJson, readLedger, rowsOf, type BgRow, type LedgerRead } from "./ledger-rows.ts";
@@ -258,6 +258,21 @@ export function renderReportMd(report: MetricsReport): string {
   return lines.join("\n");
 }
 
+/**
+ * The desk's own reports, read from its Sprite through the fleet into `dir` (the guard allows reads under the desk tree
+ * only). A report the desk has not written yet is left out.
+ */
+export async function pullDeskReports(fleet: Fleet, sprite: string, dir: string): Promise<{ deskMetrics?: string; probeReport?: string }> {
+  const out: { deskMetrics?: string; probeReport?: string } = {};
+  for (const [key, name] of [["deskMetrics", "metrics.json"], ["probeReport", "probe.json"]] as const) {
+    const bytes = await fleet.readFile(sprite, `${PATHS.desk.reports}/${name}`);
+    if (!bytes) continue;
+    out[key] = join(dir, `desk-${name}`);
+    writeFileSync(out[key]!, bytes);
+  }
+  return out;
+}
+
 /** The dev door's ledger: $BG_DOOR_HOME/agent/ledger.db (BG_DOOR_HOME defaults to ~/.bg/door, §2.5). */
 function defaultLedger(io: CliIo): string {
   return join(doorHome(io), "agent/ledger.db");
@@ -265,7 +280,7 @@ function defaultLedger(io: CliIo): string {
 
 export const reportCommand: Command = {
   summary: "metrics.json and REPORT.md from the ledger, wake probes and desk metrics",
-  usage: "report [--ledger <db> | --ledger-json <file>] [--wake <csv>] [--desk-metrics <json>] [--probe <json> [--canaries <json>]] [--out <dir>]",
+  usage: "report [--ledger <db> | --ledger-json <file>] [--wake <csv>] [--desk-metrics <json>] [--probe <json>] [--from-desk] [--canaries <json>] [--out <dir>]",
   async run(args, io) {
     const ledgerJson = flagValue(args, "ledger-json");
     const ledgerArg = flagValue(args, "ledger");
@@ -277,15 +292,20 @@ export const reportCommand: Command = {
     }
     const wake = flagValue(args, "wake");
     const desk = flagValue(args, "desk-metrics");
+    const fromDesk = hasFlag(args, "from-desk");
+    if (fromDesk && (desk || flagValue(args, "probe"))) throw new UsageError("--from-desk reads the desk's metrics and probe report itself");
+    const pulled = fromDesk ? await pullDeskReports(io.fleet(), DEV_DESK_SPRITE, mkdtempSync(join(tmpdir(), "bg-desk-reports-"))) : {};
+    if (fromDesk) io.out(`from ${DEV_DESK_SPRITE}:${PATHS.desk.reports}: ${Object.keys(pulled).length ? Object.values(pulled).map((p) => p.split("/").pop()).join(", ") : "no reports yet"}`);
     const probe = flagValue(args, "probe");
     const canaries = flagValue(args, "canaries");
-    if (canaries && !probe) throw new UsageError("--canaries scores a --probe report; pass both");
+    if (canaries && !probe && !pulled.probeReport) throw new UsageError("--canaries scores a --probe report; pass both");
     const read = readLedger(ledgerDb);
     for (const bad of read.invalid) io.err(`skipped ledger row ${bad.id} (${bad.kind}): ${bad.issues.join("; ")}`);
     const report = buildReport({
       ledgerDb,
       now: io.now(),
       ...(wake ? { probesCsv: userPath(io, wake) } : {}),
+      ...pulled,
       ...(desk ? { deskMetrics: userPath(io, desk) } : {}),
       ...(probe ? { probeReport: userPath(io, probe) } : {}),
       ...(canaries ? { canaries: userPath(io, canaries) } : {}),

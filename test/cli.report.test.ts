@@ -6,10 +6,10 @@ import { Ledger } from "../src/core/ledger.ts";
 import { REPO_ROOT } from "../src/cli/io.ts";
 import { ledgerFromJson, readLedger } from "../src/cli/ledger-rows.ts";
 import { main } from "../src/cli/main.ts";
-import { buildReport, CANARIES_SOURCE, canaryDrugs, m10Probe, renderReportMd, wakeRecords } from "../src/cli/report.ts";
+import { buildReport, CANARIES_SOURCE, canaryDrugs, m10Probe, pullDeskReports, renderReportMd, wakeRecords } from "../src/cli/report.ts";
 import { nearestRank } from "../src/cli/stats.ts";
-import { ledgerData, V, type MetricRecord, type MetricsReport, type ProbeReport } from "../src/shared/contracts.ts";
-import { memIo } from "./fixtures/cli/fakes.ts";
+import { ledgerData, PATHS, V, type MetricRecord, type MetricsReport, type ProbeReport } from "../src/shared/contracts.ts";
+import { fakeFleet, memIo, sprite } from "./fixtures/cli/fakes.ts";
 
 const FIXTURE = join(REPO_ROOT, "test/fixtures/cli/ledger.rows.json");
 const WAKE = join(REPO_ROOT, "test/fixtures/cli/wake.csv");
@@ -187,6 +187,22 @@ describe("M10: the desk probe, scored against the canaries on the laptop", () =>
     const r = buildReport({ ledgerDb: db, probeReport: join(dir, "probe.json"), canaries: join(dir, "canaries.json"), now: NOW });
     expect(r.records.map((x) => [x.key, x.value])).toEqual([["m10.canary_hits", 1]]);
     expect(await main(["report", "--ledger", db, "--canaries", join(dir, "canaries.json")], memIo())).toBe(2);
+  });
+});
+
+describe("report --from-desk", () => {
+  test("reads the desk's reports through the fleet, under the desk tree only, and skips missing ones", async () => {
+    const fleet = fakeFleet({ sprites: [sprite("hg-dev")] });
+    const metrics = { v: 1, generated_at: "2026-11-29T07:00:00.000Z", git_sha: null, records: [] };
+    fleet.files.set(`hg-dev:${PATHS.desk.reports}/metrics.json`, new TextEncoder().encode(JSON.stringify(metrics)));
+    const got = await pullDeskReports(fleet, "hg-dev", tmp());
+    expect(Object.keys(got)).toEqual(["deskMetrics"]);
+    expect(JSON.parse(readFileSync(got.deskMetrics!, "utf8"))).toEqual(metrics);
+    expect(fleet.calls.map((c) => c.ctx.path)).toEqual([`${PATHS.desk.reports}/metrics.json`, `${PATHS.desk.reports}/probe.json`]);
+  });
+
+  test("--from-desk with --desk-metrics is a usage error", async () => {
+    expect(await main(["report", "--ledger-json", FIXTURE, "--from-desk", "--desk-metrics", "x.json"], memIo())).toBe(2);
   });
 });
 

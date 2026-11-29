@@ -6,15 +6,17 @@ import { accessCommand } from "./access.ts";
 import { parseArgs, UsageError } from "./args.ts";
 import { bundleCommand } from "./bundle.ts";
 import { deployCommand } from "./deploy.ts";
+import { initCommand } from "./init.ts";
 import { cliAgentHome, processIo, type CliIo, type Command } from "./io.ts";
 import { reapCommand } from "./reap.ts";
 import { reportCommand } from "./report.ts";
 import { statusCommand } from "./status.ts";
 
 /** Flags that take no value. Every other --flag takes one. */
-const BOOLEAN_FLAGS: ReadonlySet<string> = new Set(["dev", "prod", "force", "json", "push", "help"]);
+const BOOLEAN_FLAGS: ReadonlySet<string> = new Set(["dev", "prod", "force", "push", "help", "from-desk"]);
 
 export const COMMANDS: Readonly<Record<string, Command>> = {
+  init: initCommand,
   deploy: deployCommand,
   bundle: bundleCommand,
   access: accessCommand,
