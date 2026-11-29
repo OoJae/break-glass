@@ -12,8 +12,8 @@ Measured through the connector gateway and local `ollama serve`, not taken from 
 | Haiku 5.5, one-sentence answer, default effort (medium) | 27 in / 254 out, **142 of them thinking**. 1.8 s, $0.00013. |
 | Haiku 5.5, same prompt, `effort: "low"` | 27 in / 92 out, no thinking tokens. 1.17 s, **$0.000049**. |
 | Haiku 5.5 `extract` (forced `tool_choice`) | Correct receipt (total 13 = 2 × 5.50 + 2.00 tip). 650 in / 116 out, no thinking. 1.0 s, **$0.000123**. The tool definition adds about 600 input tokens. |
-| Sonnet 5.5, `effort: "low"`, `max_tokens: 200` | Hit `max_tokens` on a one-sentence answer: 27 in / 200 out, 1.8 s, $0.002054. That is exactly $2 / $10 per MTok. |
-| Opus 5.5 `extract` (auto `tool_choice`, `effort: "low"`) | Tool called, correct total. 444 in / 118 out, 1.76 s, $0.004136, exactly $4 / $20 per MTok. |
+| Sonnet 5.5, `effort: "low"`, `max_tokens: 200` | Hit `max_tokens` on a one-sentence answer: 27 in / 200 out, 1.8 s, $0.002054 estimated. |
+| Opus 5.5 `extract` (auto `tool_choice`, `effort: "low"`) | Tool called, correct total. 444 in / 118 out, 1.76 s, $0.004136 estimated. |
 | Prompt caching, 1,673-token system prompt with `cache_control` | Call 1 wrote 1,673 tokens ($0.000213). Call 2 read 1,673 tokens ($0.0000205), 10x cheaper. Works through the gateway. |
 | `temperature: 0` on Haiku 5.5 | **HTTP 400**: "`temperature` is deprecated for this model." |
 | `fallbacks: "default"` + `anthropic-beta: server-side-fallback-2026-07-01` on Sonnet 5.5 | Accepted. The gateway passes `anthropic-beta` through. |
@@ -37,8 +37,10 @@ Gotchas
 - Never send `Authorization`/`x-api-key`: the gateway injects the key. Only `anthropic-version: 2023-06-01` (+ beta) is sent.
 - Non-streaming only: the gateway's 120 s limit is why `DEFAULT_MAX_TOKENS` is 4096 and not the 16K an SDK would use.
 
-Prices used by `priceOf` (USD per MTok; claude-api skill table cached 2026-11-03). The Sonnet and
-Opus live costs above match these exactly.
+Prices used by `priceOf` (USD per MTok; claude-api skill table cached 2026-11-03). The dollar
+figures above are `usage × this table`. They were not checked against a bill, because the
+connector usage endpoint needs an unrestricted token. The token counts are measured.
+Whole task: 11 Claude calls, about $0.0068 estimated.
 
 | Model | Input | Output | Cache read | Cache write 5m / 1h |
 |---|---|---|---|---|
