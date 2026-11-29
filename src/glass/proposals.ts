@@ -95,11 +95,17 @@ export interface ParsedProposal {
   add: Partial<Record<RecordSection, string[]>>;
 }
 
-/** Read a proposal file: its id and person (from the path), the medical version it was drafted from, and its additions. */
+/**
+ * Read a proposal file: its id and person (from the path), the medical version it was drafted from, and its additions.
+ * Its source is always the person's own file: a text that names another person's medical file is not a proposal, so a
+ * ticked P-0009-dad.md can never make medical/mom.md Dad's verified source copy.
+ */
 export function parseProposal(path: string, text: string): ParsedProposal | null {
   const m = /^Proposals\/(P-[0-9]{4})-([a-z][a-z0-9_]{1,15})\.md$/.exec(path);
-  const src = /`(medical\/[a-z][a-z0-9_]{1,15}\.md)` v([0-9]+)/.exec(text);
-  if (!m || !src) return null;
+  if (!m) return null;
+  const named = [...text.matchAll(/`(medical\/[a-z][a-z0-9_]{1,15}\.md)` v([0-9]+)/g)];
+  const src = named[0];
+  if (!src || named.some((n) => n[1] !== `medical/${m[2]}.md`)) return null;
   const add: Partial<Record<RecordSection, string[]>> = {};
   let section: RecordSection | null = null;
   for (const raw of text.replace(/\r\n?/g, "\n").split("\n")) {

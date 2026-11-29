@@ -71,6 +71,13 @@ describe("W6's demo proposal, parsed and applied", () => {
     expect(parseProposal("plan.md", "`medical/dad.md` v3")).toBeNull();
     expect(nextProposalId(["Proposals/P-0004-dad.md", "Proposals/P-0011-mom.md", "plan.md"])).toBe("P-0012");
   });
+
+  test("V2P2S-09: a proposal's source is its own person's medical file; naming another person's file makes it no proposal", () => {
+    const add = "\n\n## Add to Medications\n- lisinopril | dose: 10 mg\n\n## Approve\n- [x] Approve\n";
+    expect(parseProposal("Proposals/P-0009-dad.md", `from \`medical/mom.md\` v1 (Mom)${add}`)).toBeNull();
+    expect(parseProposal("Proposals/P-0009-dad.md", `from \`medical/dad.md\` v3, see also \`medical/mom.md\` v1${add}`)).toBeNull();
+    expect(parseProposal("Proposals/P-0009-dad.md", `from \`medical/dad.md\` v3 (Mom)${add}`)?.source).toEqual({ path: "medical/dad.md", version: 3 });
+  });
 });
 
 describe("renderProposal: only what the file says verbatim, and only what the record lacks", () => {
@@ -177,6 +184,21 @@ describe("proposals in the loop", () => {
     await box.writeText(folder, "P-0009-dad.md", `# Proposal P-0009 · dad\n\nfrom \`medical/dad.md\` v${medicalV} (Mom)\n\n## Add to Medications\n- lisinopril | dose: 10 mg\n\n## Approve\n- [x] Approve\n`);
     await Bun.sleep(500);
     expect(box.versionsOf("records/dad.record.md").length).toBe(before);
+    void g;
+  });
+
+  test("V2P2S-09: a person-ticked P-0009-dad.md whose source is medical/mom.md writes neither Dad's record nor his source copy", async () => {
+    const box = memoryBox(demoSeed(), () => new Date(OPENED + 5_000)); // W6's seed has medical/mom.md
+    const g = await glassOver(box, null, { ...loadIncident(), fake_edits: [] });
+    await until(() => box.paths().includes("Incidents/920001/er-sheet.md"));
+    const before = { record: box.versionsOf("records/dad.record.md").length, source: box.versionsOf("records/sources/dad.source.md").length };
+    const momV = box.versionsOf("medical/mom.md").length;
+    expect(momV).toBeGreaterThan(0);
+    const text = `# Proposal P-0009 · dad\n\nfrom \`medical/mom.md\` v${momV} (Mom)\n\n## Add to Medications\n- lisinopril | dose: 10 mg\n\n## Approve\n- [x] Approve\n`;
+    box.humanWrite("Proposals/P-0009-dad.md", text, "u-ben"); // a person's tick, so only the source rule can refuse it
+    await until(() => box.paths().includes("Proposals/P-0009-dad.md"));
+    await Bun.sleep(600); // several 100 ms binder polls
+    expect({ record: box.versionsOf("records/dad.record.md").length, source: box.versionsOf("records/sources/dad.source.md").length }).toEqual(before);
     void g;
   });
 

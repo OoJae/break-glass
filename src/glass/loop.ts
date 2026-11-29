@@ -172,6 +172,7 @@ export async function runLoop(ctx: LoopContext): Promise<ResolveBody | null> {
   const applyApproved = async (path: string) => {
     const file = binder.files.get(path);
     const p = file ? parseProposal(path, file.text) : null;
+    if (file && !p && proposalApproved(file.entry, file.text, ctx.agentId)) return ctx.log(`${path} is ticked but is not a proposal for its person's own medical file, so it is not applied`);
     if (!file || !p || !proposalApproved(file.entry, file.text, ctx.agentId)) return;
     const recordPath = `records/${p.person}.record.md`;
     const record = binder.files.get(recordPath);
