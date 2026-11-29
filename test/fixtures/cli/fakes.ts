@@ -15,15 +15,20 @@ import {
   type ServiceDef,
   type ServiceStatus,
   type SpriteInfo,
+  type SpritesTransport,
 } from "../../../src/shared/contracts.ts";
 import { REPO_ROOT, type CliIo } from "../../../src/cli/io.ts";
+import type { SpriteCli, SpriteFacts } from "../../../src/cli/sprite-cli.ts";
 
 export interface MemIo extends CliIo {
   readonly lines: string[];
   readonly errors: string[];
 }
 
-export function memIo(env: Record<string, string | undefined> = {}, opts: { cwd?: string; now?: Date; fleet?: Fleet } = {}): MemIo {
+export function memIo(
+  env: Record<string, string | undefined> = {},
+  opts: { cwd?: string; now?: Date; fleet?: Fleet; cli?: SpriteCli; sleep?: (ms: number) => Promise<void>; transport?: SpritesTransport } = {},
+): MemIo {
   const lines: string[] = [];
   const errors: string[] = [];
   return {
@@ -32,9 +37,18 @@ export function memIo(env: Record<string, string | undefined> = {}, opts: { cwd?
     env,
     cwd: opts.cwd ?? REPO_ROOT,
     now: () => opts.now ?? new Date("2026-11-29T08:00:00.000Z"),
+    sleep: opts.sleep ?? (async () => {}),
     fleet: () => {
       if (!opts.fleet) throw new Error("memIo: this test gave no fleet");
       return opts.fleet;
+    },
+    spriteCli: () => {
+      if (!opts.cli) throw new Error("memIo: this test gave no sprite CLI");
+      return opts.cli;
+    },
+    transport: () => {
+      if (!opts.transport) throw new Error("memIo: this test gave no transport");
+      return opts.transport;
     },
     lines,
     errors,
@@ -203,6 +217,28 @@ export function fakeFleet(opts: FakeFleetOptions = {}): FakeFleet {
     async usage() {
       guard("usage", null);
       return {};
+    },
+  };
+}
+
+export interface FakeSpriteCli extends SpriteCli {
+  readonly created: Array<{ name: string; labels: readonly string[] }>;
+}
+
+/** A fake `sprite` CLI over a fake fleet: info reads the fleet's Sprites, create adds one with its labels. */
+export function fakeSpriteCli(fleet: FakeFleet, facts: Record<string, Partial<SpriteFacts>> = {}): FakeSpriteCli {
+  const created: Array<{ name: string; labels: readonly string[] }> = [];
+  const labels = new Map(Object.entries(facts).map(([n, f]) => [n, f.labels ?? []]));
+  return {
+    created,
+    async info(name) {
+      if (!fleet.sprites.has(name)) return null;
+      return { url: facts[name]?.url ?? `https://${name}-b642d.sprites.app`, auth: facts[name]?.auth ?? "sprite", labels: labels.get(name) ?? [] };
+    },
+    async create(name, l) {
+      created.push({ name, labels: [...l] });
+      labels.set(name, [...l]);
+      fleet.sprites.set(name, sprite(name));
     },
   };
 }

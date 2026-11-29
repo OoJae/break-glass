@@ -117,7 +117,9 @@ describe("./break-glass init --dev", () => {
     }
   });
 
-  test("--prod is refused as a usage error", async () => {
-    expect(await main(["init", "--prod"], memIo())).toBe(2);
+  test("--prod without the user's BG_APPROVED_ADMIN=1 is refused before any call", async () => {
+    const fleet = fakeFleet();
+    expect(await main(["init", "--prod"], memIo({}, { fleet }))).toBe(2);
+    expect(fleet.calls).toEqual([]);
   });
 });

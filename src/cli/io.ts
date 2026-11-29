@@ -1,8 +1,9 @@
 /** What a CLI command may touch besides its arguments: output, environment, working directory, the clock and Sprites. */
 import { isAbsolute, join, resolve } from "node:path";
 import { cliTransport, createFleet } from "../core/fleet.ts";
-import { ENV, modeFromEnv, type Fleet } from "../shared/contracts.ts";
+import { ENV, modeFromEnv, type Fleet, type SpritesTransport } from "../shared/contracts.ts";
 import type { Args } from "./args.ts";
+import { spriteCli, type SpriteCli } from "./sprite-cli.ts";
 
 export interface CliIo {
   out(line: string): void;
@@ -10,8 +11,13 @@ export interface CliIo {
   readonly env: Readonly<Record<string, string | undefined>>;
   readonly cwd: string;
   now(): Date;
+  sleep(ms: number): Promise<void>;
   /** The fleet as actor "cli" over `sprite api` (the org token stays inside the sprite CLI). Made on first use. */
   fleet(): Fleet;
+  /** `sprite info` and `sprite create --label`, which the REST port has no call for. */
+  spriteCli(): SpriteCli;
+  /** The raw cli transport, for the user's org-admin calls (adminCallAllowed runs inside it). */
+  transport(): SpritesTransport;
 }
 
 /** One ./break-glass subcommand. `run` returns the exit code: 0 ok, 1 failed, 2 usage. */
@@ -26,13 +32,17 @@ export const REPO_ROOT = resolve(import.meta.dir, "../..");
 
 export function processIo(): CliIo {
   let fleet: Fleet | null = null;
+  let transport: SpritesTransport | null = null;
   return {
     out: (line) => process.stdout.write(`${line}\n`),
     err: (line) => process.stderr.write(`${line}\n`),
     env: process.env,
     cwd: process.cwd(),
     now: () => new Date(),
+    sleep: (ms) => Bun.sleep(ms),
     fleet: () => (fleet ??= createFleet(cliTransport({ env: process.env }), "cli", { mode: modeFromEnv(process.env), approvedAdmin: process.env[ENV.approvedAdmin] === "1" })),
+    spriteCli: () => spriteCli(),
+    transport: () => (transport ??= cliTransport({ env: process.env })),
   };
 }
 

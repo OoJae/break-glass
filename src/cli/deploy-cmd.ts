@@ -15,7 +15,7 @@ export function printDeploy(io: CliIo, r: DeployResult): number {
 }
 
 /** Setup A's families: the Demo Family (BG_DEMO_FAMILY or W6's demo/family.demo.json), plus the real one if --family is given. */
-function prodFamilies(args: Args, io: CliIo): { demo: FamilyConfig; real: FamilyConfig | null } {
+export function prodFamilies(args: Args, io: CliIo): { demo: FamilyConfig; real: FamilyConfig | null } {
   const demoPath = io.env[ENV.demoFamily] ? userPath(io, io.env[ENV.demoFamily]!) : DEMO_FAMILY_SOURCE;
   const realPath = flagValue(args, "family");
   return { demo: loadFamily(demoPath), real: realPath ? loadFamily(userPath(io, realPath)) : null };
@@ -27,7 +27,7 @@ async function bundleBytes(args: Args, io: CliIo, name: "desk" | "door"): Promis
   return new Uint8Array(await Bun.file(path).arrayBuffer());
 }
 
-async function deskProd(args: Args, io: CliIo): Promise<DeployResult> {
+export async function deskProd(args: Args, io: CliIo): Promise<DeployResult> {
   if (!(await io.fleet().get(DESK_SPRITE))) throw new Error(`${DESK_SPRITE} does not exist: it needs the card (a 4th Sprite); run ./break-glass init --prod once it is added`);
   const { demo, real } = prodFamilies(args, io);
   const bundle = await bundleBytes(args, io, "desk");

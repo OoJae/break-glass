@@ -5,6 +5,7 @@
 import { accessCommand } from "./access.ts";
 import { parseArgs, UsageError } from "./args.ts";
 import { bundleCommand } from "./bundle.ts";
+import { connectorsCommand } from "./connectors.ts";
 import { deployCommand } from "./deploy-cmd.ts";
 import { initCommand } from "./init.ts";
 import { cliAgentHome, processIo, type CliIo, type Command } from "./io.ts";
@@ -13,7 +14,7 @@ import { reportCommand } from "./report.ts";
 import { statusCommand } from "./status.ts";
 
 /** Flags that take no value. Every other --flag takes one. */
-const BOOLEAN_FLAGS: ReadonlySet<string> = new Set(["dev", "prod", "force", "push", "help", "from-desk"]);
+const BOOLEAN_FLAGS: ReadonlySet<string> = new Set(["dev", "prod", "force", "push", "help", "from-desk", "card", "no-deploy"]);
 
 export const COMMANDS: Readonly<Record<string, Command>> = {
   init: initCommand,
@@ -23,6 +24,7 @@ export const COMMANDS: Readonly<Record<string, Command>> = {
   report: reportCommand,
   status: statusCommand,
   reap: reapCommand,
+  connectors: connectorsCommand,
 };
 
 function help(io: CliIo): void {
