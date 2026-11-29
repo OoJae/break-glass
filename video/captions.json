@@ -1,6 +1,6 @@
 {
   "v": 1,
-  "generated_at": "2026-11-29T10:53:11.797Z",
+  "generated_at": "2026-11-29T10:53:31.325Z",
   "metrics_path": "scratch/metrics-dev-live/metrics.json",
   "metrics_generated_at": "2026-11-29T10:44:55.998Z",
   "metrics_git_sha": "463242b1f01228d4dc8a75185994a58e24c48273",
@@ -113,7 +113,7 @@
       "id": "plan_edit",
       "from_s": 44,
       "to_s": 52,
-      "text": "Ada's edit to plan.md makes her #1, and she is paged within one poll. No model is in that loop. (simulated edit: fake Box)",
+      "text": "Ada's edit to plan.md makes her #1, and the door pages her. No model is in that loop. (simulated edit: fake Box)",
       "sources": [],
       "synthetic": false
     },
