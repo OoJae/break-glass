@@ -25,9 +25,11 @@ describe("ops.db", () => {
     ops.setCursor("glass:1207", { epoch: "00miqx1k0abc", seq: 4 });
     expect(ops.cursor("glass:1207")).toEqual({ epoch: "00miqx1k0abc", seq: 4 });
     expect(ops.cursor("desk")).toBeNull();
-    expect(ops.countGlassOut("1207", "status", 1000)).toEqual({ n: 1, prevMs: null });
-    expect(ops.countGlassOut("1207", "status", 3000)).toEqual({ n: 2, prevMs: 1000 });
-    expect(ops.countGlassOut("1207", "needs", 3000)).toEqual({ n: 1, prevMs: null });
+    expect(ops.glassOut("1207", "status")).toEqual({ n: 0, lastMs: null });
+    ops.acceptGlassOut("1207", "status", 1000);
+    ops.acceptGlassOut("1207", "status", 3000);
+    expect(ops.glassOut("1207", "status")).toEqual({ n: 2, lastMs: 3000 });
+    expect(ops.glassOut("1207", "needs")).toEqual({ n: 0, lastMs: null });
     expect([ops.nextPageId("1207"), ops.nextPageId("1207"), ops.nextPageId(null)]).toEqual(["p-1207-001", "p-1207-002", "p-sys-001"]);
     for (const id of ["p-1207-001", "p-sys-001"]) expect(id).toMatch(new RegExp(PATTERNS.pageId));
     const decision = { decision_id: "d-1207-001", step: "pet_care" } as DecisionRecord;

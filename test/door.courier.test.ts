@@ -1,0 +1,272 @@
+/**
+ * The courier over memFs (src/door/courier.ts): pass, forward (needs → desk_in), quarantine (bad files, foreign roles
+ * or places, another incident's id), GLASS_OUT_CAPS and the status rate (I-28), gaps, splitDecisions dropping only the
+ * bad decision, desk polling only when needed, cursors kept across a restart, and audiences (I-27).
+ */
+import { describe, expect, test } from "bun:test";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { ledger } from "../src/core/ledger.ts";
+import { createCourier, DESK_AFTER_WRITE_MS, type CourierHandlers } from "../src/door/courier.ts";
+import { openIncident, transition } from "../src/door/incidents.ts";
+import { openOps, type IncidentRow } from "../src/door/opslog.ts";
+import { createInbox, createOutbox, memFs } from "../src/shared/airlock-io.ts";
+import {
+  PATHS,
+  envelopeFileName,
+  newEpoch,
+  validateUiEvent,
+  type AnyEnvelope,
+  type BodiesByDirection,
+  type DecisionRecord,
+  type IncidentMode,
+  type UiAudience,
+} from "../src/shared/contracts.ts";
+import { demoFamily, testFamily } from "./fixtures/door/families.ts";
+
+process.env.AGENT_HOME ??= mkdtempSync(join(tmpdir(), "bg-courier-ledger-"));
+const T0 = new Date("2026-11-29T08:07:16Z");
+const OUT = PATHS.glass.out;
+
+const status = (phase: BodiesByDirection["glass_out"]["status"]["phase"] = "er_sheet"): BodiesByDirection["glass_out"]["status"] => ({
+  phase,
+  egress_ok: true,
+  binder: { files: 9, bytes: 18_234, skipped: 0 },
+  box: { reads: 12, writes: 3, bytes_out: 4096, er_sheet_file_id: "1234567890123" },
+  provider_bytes_out: 0,
+  model: "off",
+  model_id: null,
+  timings_ms: { self_check: 310, mount: 2100, er_sheet: 3900, model_ready: null },
+  error: null,
+});
+const needs: BodiesByDirection["glass_out"]["needs"] = {
+  playbook_hint: "er_visit",
+  local_time: "02:07",
+  weekday: "Sun",
+  on_call: ["child_b", "child_a", "spouse"],
+  notify: ["aunt"],
+  place: "hosp_02",
+  needs: { pet_care_by: "07:00", school_pickup_by: null, overnight_bag: true, pharmacy_tonight: true, parking: true, hotel_for: null },
+  allow_auto: ["pharmacy_lookup", "parking_info"],
+  plan_version: 6,
+};
+const roster = (on_call: BodiesByDirection["glass_out"]["roster"]["on_call"]): BodiesByDirection["glass_out"]["roster"] => ({ on_call, plan_version: 7, changed_by: "human", source: "plan_edit", edited_by: "child_a" });
+
+function ask(id: string, n: number, to: DecisionRecord["to"]): DecisionRecord {
+  return {
+    decision_id: `d-${id}-${String(n).padStart(3, "0")}`,
+    step: "pet_care",
+    tier: "T2",
+    p: 0.5,
+    decision: "ask",
+    reason: "unsure_band",
+    template_id: "ask_yes_no",
+    slots: { step: "pet_care" },
+    to,
+    on_yes: { template_id: "pet_care", slots: { time: "07:00" }, to },
+    stats: null,
+    judgment: { state_hash: "a".repeat(64), spec_hash: "b".repeat(64), model: "fixtures" },
+    query_id: null,
+    lesson_ids: [],
+  };
+}
+function autoNotify(id: string, n: number): DecisionRecord {
+  return {
+    decision_id: `d-${id}-${String(n).padStart(3, "0")}`,
+    step: "notify_relative",
+    tier: "T1",
+    p: 0.95,
+    decision: "auto",
+    reason: "graduated",
+    template_id: "notify_relative",
+    slots: { place: "hosp_02", with_role: "child_b" },
+    to: ["aunt"],
+    on_yes: null,
+    stats: { n: 70, k: 68, lb95: 0.902, tau: 0.85, drill_n: 0, drill_k: 0 },
+    judgment: { state_hash: "a".repeat(64), spec_hash: "b".repeat(64), model: "fixtures" },
+    query_id: null,
+    lesson_ids: [],
+  };
+}
+
+function setup(mode: IncidentMode = "demo") {
+  const ops = openOps(join(mkdtempSync(join(tmpdir(), "bg-courier-")), "ops.db"));
+  const glassFs = memFs(() => T0);
+  const deskFs = memFs(() => T0);
+  const family = mode === "demo" ? demoFamily() : testFamily();
+  const row = openIncident(ops, { mode, familyId: family.family_id, situation: "er_visit", kind: "dev", now: T0 });
+  const glass = `bgx-glass-${mode === "demo" ? "d" : "r"}-${row.incident_id}`;
+  for (const s of ["paging", "birthing", "live"] as const) transition(ops, row.incident_id, s, { glass });
+  const seen = { glass: [] as AnyEnvelope<"glass_out">[], desk: [] as Array<{ kind: string; decisions: string[] }> };
+  const events: Array<{ type: string; payload: Record<string, unknown>; audience: UiAudience }> = [];
+  const handlers: CourierHandlers = {
+    async onGlass(_i, env) {
+      seen.glass.push(env);
+    },
+    async onDesk(env, _i, decisions) {
+      seen.desk.push({ kind: env.kind, decisions: decisions.map((d) => d.decision_id) });
+    },
+  };
+  let nowMs = T0.getTime();
+  const courier = createCourier({
+    ops,
+    families: { real: testFamily(), demo: demoFamily() },
+    link: "off",
+    glassFs: () => glassFs,
+    deskFs,
+    emit: (type, payload, audience = "public") => void events.push({ type, payload, audience }),
+    handlers,
+    now: () => new Date(nowMs),
+    nowMs: () => nowMs,
+  });
+  const live = () => ops.incident(row.incident_id) as IncidentRow;
+  const glassOut = () => createOutbox({ fs: glassFs, dir: OUT, direction: "glass_out", epoch: newEpoch(T0.getTime(), () => 0.1), now: () => new Date(nowMs) });
+  return { ops, row, live, courier, glassFs, deskFs, seen, events, glassOut, tick: (ms: number) => (nowMs += ms), setNow: (ms: number) => (nowMs = ms) };
+}
+
+const verdicts = (events: Array<{ type: string; payload: Record<string, unknown> }>) =>
+  events.filter((e) => e.type === "airlock").map((e) => {
+    const c = e.payload.crossing as { kind: string; verdict: string };
+    return `${c.kind}:${c.verdict}`;
+  });
+
+describe("glass_out", () => {
+  test("pass: a status reaches the handler; needs is also forwarded to desk_in with the same body", async () => {
+    const s = setup();
+    const out = await s.glassOut();
+    await out.write("status", s.row.incident_id, status());
+    await out.write("needs", s.row.incident_id, needs);
+    await s.courier.pollGlass(s.live());
+    expect(s.seen.glass.map((e) => e.kind)).toEqual(["status", "needs"]);
+    expect(s.ops.needs(s.row.incident_id)).toEqual(needs);
+    const { items } = await createInbox({ fs: s.deskFs, dir: PATHS.desk.in, direction: "desk_in" }).poll();
+    expect(items.map((i) => [i.kind, i.result.ok, i.result.ok ? i.result.value.body : null])).toEqual([["needs", true, needs]]);
+    expect(verdicts(s.events)).toEqual(["status:pass", "needs:pass", "needs:pass"]);
+    for (const e of s.events) expect(validateUiEvent({ type: e.type, t: 1, ...e.payload }).issues).toEqual([]);
+  });
+
+  test("quarantine: a corrupt file, a role that is not the family's, and another incident's id; the cursor moves on", async () => {
+    const s = setup();
+    const out = await s.glassOut();
+    await out.write("roster", s.row.incident_id, roster(["cousin", "child_b"]));
+    await out.write("status", "999999", status());
+    s.glassFs.files.set(`${OUT}/${envelopeFileName(out.epoch, 3, "status")}`, { data: new TextEncoder().encode("{not json"), modTime: T0.toISOString() });
+    await s.courier.pollGlass(s.live());
+    expect(s.seen.glass).toEqual([]);
+    expect(verdicts(s.events)).toEqual(["roster:reject", "status:reject", "status:reject"]);
+    expect(s.events.filter((e) => e.type === "banner").map((e) => e.payload.text)).toEqual(["airlock rejected roster", "airlock rejected status", "airlock rejected status"]);
+    expect(s.ops.cursor(`glass:${s.row.incident_id}`)).toEqual({ epoch: out.epoch, seq: 3 });
+  });
+
+  test("I-28: per-kind caps (a status flood cannot starve postmortem_ready) and one status per 2 s by the envelope clock", async () => {
+    const s = setup();
+    const out = await s.glassOut();
+    const ready: BodiesByDirection["glass_out"]["postmortem_ready"] = { ok: true, files: ["postmortem"], box_writes_total: 4, box_writes_outside_window: 0, error: null };
+    for (let i = 0; i < 3; i++) await out.write("postmortem_ready", s.row.incident_id, ready);
+    await out.write("status", s.row.incident_id, status());
+    s.tick(1_000);
+    await out.write("status", s.row.incident_id, status());
+    s.tick(1_500);
+    await out.write("status", s.row.incident_id, status());
+    await s.courier.pollGlass(s.live());
+    expect(verdicts(s.events)).toEqual(["postmortem_ready:pass", "postmortem_ready:pass", "postmortem_ready:reject", "status:pass", "status:reject", "status:pass"]);
+  });
+
+  test("a status dated in the future is refused", async () => {
+    const s = setup();
+    const out = await s.glassOut();
+    s.tick(60_000);
+    await out.write("status", s.row.incident_id, status());
+    s.setNow(T0.getTime());
+    await s.courier.pollGlass(s.live());
+    expect(verdicts(s.events)).toEqual(["status:reject"]);
+  });
+
+  test("a gap is skipped after its timeout and logged as a reject", async () => {
+    const s = setup();
+    const out = await s.glassOut();
+    await out.write("status", s.row.incident_id, status());
+    s.tick(2_000);
+    await out.write("status", s.row.incident_id, status());
+    s.glassFs.files.delete(`${OUT}/${envelopeFileName(out.epoch, 1, "status")}`);
+    await s.courier.pollGlass(s.live());
+    expect(verdicts(s.events)).toEqual([]);
+    s.tick(11_000);
+    await s.courier.pollGlass(s.live());
+    expect(verdicts(s.events)).toEqual(["gap:reject", "status:pass"]);
+  });
+
+  test("the cursor survives a restart: a new courier on the same ops.db does not deliver twice", async () => {
+    const s = setup();
+    const out = await s.glassOut();
+    await out.write("status", s.row.incident_id, status());
+    await s.courier.pollGlass(s.live());
+    const again = createCourier({
+      ops: s.ops,
+      families: { real: testFamily(), demo: demoFamily() },
+      link: "off",
+      glassFs: () => s.glassFs,
+      deskFs: s.deskFs,
+      emit: () => undefined,
+      handlers: { onGlass: async () => void s.seen.glass.push(), onDesk: async () => undefined },
+      now: () => T0,
+    });
+    await again.pollGlass(s.live());
+    expect(s.seen.glass).toHaveLength(1);
+  });
+});
+
+describe("desk_out decisions", () => {
+  test("splitDecisions drops only the bad decision (a recipient outside the family), and an AUTO outside allow_auto ∩ needs", async () => {
+    const s = setup();
+    s.ops.putNeeds(s.row.incident_id, needs);
+    const desk = await createOutbox({ fs: s.deskFs, dir: PATHS.desk.out, direction: "desk_out", epoch: newEpoch(T0.getTime(), () => 0.2) });
+    const id = s.row.incident_id;
+    await desk.write("decisions", id, { decisions: [ask(id, 1, ["child_b"]), ask(id, 2, ["self"]), autoNotify(id, 3)] });
+    await s.courier.pollDesk();
+    expect(s.seen.desk).toEqual([{ kind: "decisions", decisions: [`d-${id}-001`] }]);
+    const crossings = s.events.filter((e) => e.type === "airlock").map((e) => e.payload.crossing as { verdict: string; issues: string[] });
+    expect(crossings.map((c) => c.verdict)).toEqual(["pass", "reject", "reject"]);
+    expect(crossings[1]!.issues[0]).toContain(`d-${id}-002`);
+    expect(crossings[2]!.issues[0]).toContain("allow_auto");
+  });
+
+  test("decisions for an incident this door does not have live are refused", async () => {
+    const s = setup();
+    transition(s.ops, s.row.incident_id, "resolving");
+    transition(s.ops, s.row.incident_id, "resolved");
+    const desk = await createOutbox({ fs: s.deskFs, dir: PATHS.desk.out, direction: "desk_out", epoch: newEpoch(T0.getTime(), () => 0.2) });
+    await desk.write("decisions", s.row.incident_id, { decisions: [ask(s.row.incident_id, 1, ["child_b"])] });
+    await s.courier.pollDesk();
+    expect(s.seen.desk).toEqual([]);
+    expect(verdicts(s.events)).toEqual(["decisions:reject"]);
+  });
+
+  test("desk polling: on while an incident is live, for 60 s after a desk write, otherwise off", async () => {
+    const s = setup();
+    expect(s.courier.deskPolling()).toBe(true);
+    transition(s.ops, s.row.incident_id, "resolving");
+    transition(s.ops, s.row.incident_id, "resolved");
+    expect(s.courier.deskPolling()).toBe(false);
+    await s.courier.writeDesk("labels", null, { deck_id: "deck-01", by: "child_a", labels: [{ item_id: "i-01-001", label: "yes" }] });
+    expect(s.courier.deskPolling()).toBe(true);
+    s.tick(DESK_AFTER_WRITE_MS + 1);
+    expect(s.courier.deskPolling()).toBe(false);
+  });
+});
+
+describe("audiences (I-27)", () => {
+  test("a drill's crossings go to incident:<id> only and its ledger rows are family-scoped", async () => {
+    const s = setup("drill");
+    const out = await s.glassOut();
+    await out.write("status", s.row.incident_id, status());
+    const before = ledger().recent(1).at(-1)?.id ?? 0;
+    await s.courier.pollGlass(s.live());
+    const airlock = s.events.filter((e) => e.type === "airlock");
+    expect(airlock.map((e) => e.audience)).toEqual([`incident:${s.row.incident_id}`]);
+    const rows = ledger().recent(50, "airlock").filter((r) => r.id > before);
+    expect(rows.length).toBeGreaterThan(0);
+    expect(rows.every((r) => Object.keys(r.data as object)[0] === "family")).toBe(true);
+  });
+});

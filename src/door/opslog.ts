@@ -1,8 +1,8 @@
 /**
  * ops.db: the door's own state on bun:sqlite (BUILD_SPEC §1, §3.2). It holds what the door must not forget across a
  * restart: incidents and their states, the last incident id of each kind, PIN failures and locks, the courier's
- * cursors, glass_out counts for the covert-channel caps, page-id counters, the ASKs sent and their verdicts, and the
- * adopted on-call order of each incident.
+ * cursors, glass_out counts for the covert-channel caps, page-id counters, the ASKs sent and their verdicts, the
+ * adopted on-call order of each incident, and its latest needs (for allow_auto).
  *
  * It never holds a question, a page's text, a token or anything from the binder (I-8). Family-scoped facts (who is
  * on call) are role ids only.
@@ -10,7 +10,7 @@
 import { Database } from "bun:sqlite";
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
-import type { Cursor, DecisionRecord, IncidentMode, IncidentState, RoleId, Situation, StepId } from "../shared/contracts.ts";
+import type { Cursor, DecisionRecord, IncidentMode, IncidentState, NeedsBody, RoleId, Situation, StepId } from "../shared/contracts.ts";
 import type { PinStore } from "./auth.ts";
 
 export interface IncidentRow {
@@ -57,8 +57,11 @@ export interface Ops extends PinStore {
   incidents(): IncidentRow[];
   cursor(stream: string): Cursor | null;
   setCursor(stream: string, cursor: Cursor): void;
-  /** Count one more glass_out file of `kind` for the incident; returns the new count and the previous one's time. */
-  countGlassOut(incidentId: string, kind: string, atMs: number): { n: number; prevMs: number | null };
+  /** glass_out files of `kind` accepted so far for the incident, and the `at` (ms) of the last one. */
+  glassOut(incidentId: string, kind: string): { n: number; lastMs: number | null };
+  acceptGlassOut(incidentId: string, kind: string, atMs: number): void;
+  needs(incidentId: string): NeedsBody | null;
+  putNeeds(incidentId: string, needs: NeedsBody): void;
   /** Next page id: p-<incident>-NNN, or p-sys-NNN for pages outside an incident. */
   nextPageId(incidentId: string | null): string;
   /** Next id in a per-incident sequence (decisions d-<id>-NNN, logistics queries l-<id>-NNN). */
@@ -86,6 +89,7 @@ CREATE TABLE IF NOT EXISTS counters (scope TEXT PRIMARY KEY, n INTEGER NOT NULL)
 CREATE TABLE IF NOT EXISTS asks (decision_id TEXT PRIMARY KEY, incident_id TEXT NOT NULL, step TEXT NOT NULL, to_role TEXT NOT NULL,
   page_id TEXT NOT NULL, verdict TEXT, decision TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS rosters (incident_id TEXT PRIMARY KEY, on_call TEXT NOT NULL, plan_version INTEGER NOT NULL, pending TEXT);
+CREATE TABLE IF NOT EXISTS needs (incident_id TEXT PRIMARY KEY, body TEXT NOT NULL);
 `;
 
 const INCIDENT_COLS = ["mode", "family_id", "situation", "state", "opened_at", "resolved_at", "glass", "max_age_s", "t_er_sheet_ms"] as const;
@@ -144,16 +148,22 @@ export function openOps(path: string): Ops {
     lockPins: (familyId, untilMs) => void run("INSERT INTO pin_locks (family_id, until_ms) VALUES (?, ?) ON CONFLICT(family_id) DO UPDATE SET until_ms = excluded.until_ms", familyId, untilMs),
     cursor: (stream) => one<Cursor>("SELECT epoch, seq FROM cursors WHERE stream = ?", stream),
     setCursor: (stream, c) => void run("INSERT INTO cursors (stream, epoch, seq) VALUES (?, ?, ?) ON CONFLICT(stream) DO UPDATE SET epoch = excluded.epoch, seq = excluded.seq", stream, c.epoch, c.seq),
-    countGlassOut: db.transaction((incidentId: string, kind: string, atMs: number) => {
-      const prev = one<{ n: number; last_ms: number }>("SELECT n, last_ms FROM glass_out WHERE incident_id = ? AND kind = ?", incidentId, kind);
-      run(
+    glassOut(incidentId, kind) {
+      const r = one<{ n: number; last_ms: number }>("SELECT n, last_ms FROM glass_out WHERE incident_id = ? AND kind = ?", incidentId, kind);
+      return { n: r?.n ?? 0, lastMs: r?.last_ms ?? null };
+    },
+    acceptGlassOut: (incidentId, kind, atMs) =>
+      void run(
         "INSERT INTO glass_out (incident_id, kind, n, last_ms) VALUES (?, ?, 1, ?) ON CONFLICT(incident_id, kind) DO UPDATE SET n = n + 1, last_ms = excluded.last_ms",
         incidentId,
         kind,
         atMs,
-      );
-      return { n: (prev?.n ?? 0) + 1, prevMs: prev?.last_ms ?? null };
-    }),
+      ),
+    needs(incidentId) {
+      const r = one<{ body: string }>("SELECT body FROM needs WHERE incident_id = ?", incidentId);
+      return r ? (JSON.parse(r.body) as NeedsBody) : null;
+    },
+    putNeeds: (incidentId, needs) => void run("INSERT INTO needs (incident_id, body) VALUES (?, ?) ON CONFLICT(incident_id) DO UPDATE SET body = excluded.body", incidentId, JSON.stringify(needs)),
     nextPageId: (incidentId) => `p-${incidentId ?? "sys"}-${String(bump(`page:${incidentId ?? "sys"}`)).padStart(3, "0")}`,
     nextSeq: (scope) => bump(scope),
     putAsk: (a) =>
