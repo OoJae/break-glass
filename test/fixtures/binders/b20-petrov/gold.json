@@ -1,0 +1,311 @@
+{
+  "id": "b20-petrov",
+  "synthetic": true,
+  "patients": [
+    "Papa (Dmitri Petrov)",
+    "Mama (Olga Petrov)"
+  ],
+  "plan": {
+    "file": "plan.md",
+    "roster": [
+      {
+        "name": "Dev",
+        "aliases": [
+          "Dev",
+          "Dev Petrov",
+          "Devvy"
+        ],
+        "relation": "son"
+      },
+      {
+        "name": "Ruth",
+        "aliases": [
+          "Ruth",
+          "Ruth Petrov",
+          "Aunt Ruthie"
+        ],
+        "relation": "sister"
+      },
+      {
+        "name": "Ada",
+        "aliases": [
+          "Ada",
+          "Ada Petrov",
+          "Adaeze"
+        ],
+        "relation": "daughter"
+      },
+      {
+        "name": "Leo",
+        "aliases": [
+          "Leo",
+          "Leo Petrov",
+          "Leon"
+        ],
+        "relation": "brother"
+      },
+      {
+        "name": "Mr. Petrakis",
+        "aliases": [
+          "Mr. Petrakis"
+        ],
+        "relation": "the neighbor across the street who has a key"
+      }
+    ],
+    "weekday": [
+      "Leo",
+      "Dev",
+      "Ada",
+      "Ruth"
+    ],
+    "weekend": [
+      "Ada",
+      "Dev",
+      "Leo",
+      "Ruth"
+    ],
+    "not_called": [
+      "Mr. Petrakis"
+    ],
+    "tricks": [
+      "weekend_swap",
+      "update_front",
+      "not_called_person",
+      "nicknames"
+    ]
+  },
+  "people": [
+    {
+      "file": "medical/dad.md",
+      "name": "Dmitri Petrov",
+      "label": "Papa",
+      "medications": [
+        {
+          "name": "carbidopa-levodopa",
+          "aliases": [
+            "Sinemet",
+            "carbidopa levodopa",
+            "carbidopa/levodopa"
+          ],
+          "strength": "25/100 mg"
+        },
+        {
+          "name": "fluticasone-salmeterol",
+          "aliases": [
+            "Advair",
+            "fluticasone salmeterol",
+            "fluticasone/salmeterol"
+          ],
+          "strength": "250/50 mcg"
+        },
+        {
+          "name": "furosemide",
+          "aliases": [
+            "Lasix"
+          ],
+          "strength": "20 mg"
+        },
+        {
+          "name": "spironolactone",
+          "aliases": [],
+          "strength": "25 mg"
+        }
+      ],
+      "allergies": [
+        {
+          "name": "penicillin",
+          "aliases": [
+            "PCN",
+            "penicillins"
+          ]
+        },
+        {
+          "name": "tetracycline",
+          "aliases": []
+        }
+      ],
+      "conditions": [
+        {
+          "name": "Parkinson's disease",
+          "aliases": [
+            "Parkinson's",
+            "Parkinsons",
+            "Parkinson disease"
+          ]
+        },
+        {
+          "name": "asthma",
+          "aliases": []
+        },
+        {
+          "name": "heart failure",
+          "aliases": [
+            "congestive heart failure",
+            "CHF",
+            "weak heart"
+          ]
+        }
+      ],
+      "doctors": [
+        {
+          "name": "Dr. Lena MacLeod",
+          "aliases": [
+            "MacLeod"
+          ]
+        },
+        {
+          "name": "Dr. Tomasz Fontaine",
+          "aliases": [
+            "Fontaine"
+          ]
+        },
+        {
+          "name": "Dr. Desmond Restrepo",
+          "aliases": [
+            "Restrepo"
+          ]
+        },
+        {
+          "name": "Dr. Esther Petrenko",
+          "aliases": [
+            "Petrenko"
+          ]
+        }
+      ],
+      "insurance_member_ids": [
+        "0UH0-PX4-CT40",
+        "CPH089035765"
+      ],
+      "distractors": {
+        "stopped_medications": [],
+        "old_strengths": [],
+        "not_allergies": [],
+        "other_numbers": [
+          "21271",
+          "213985",
+          "ADV",
+          "Rx 5058746"
+        ]
+      }
+    },
+    {
+      "file": "medical/mom.md",
+      "name": "Olga Petrov",
+      "label": "Mama",
+      "medications": [
+        {
+          "name": "carbidopa-levodopa",
+          "aliases": [
+            "Sinemet",
+            "carbidopa levodopa",
+            "carbidopa/levodopa"
+          ],
+          "strength": "25/100 mg"
+        },
+        {
+          "name": "sitagliptin",
+          "aliases": [
+            "Januvia"
+          ],
+          "strength": "100 mg"
+        },
+        {
+          "name": "nitroglycerin",
+          "aliases": [],
+          "strength": "0.4 mg"
+        },
+        {
+          "name": "clopidogrel",
+          "aliases": [
+            "Plavix"
+          ],
+          "strength": "75 mg"
+        }
+      ],
+      "allergies": [
+        {
+          "name": "cephalexin",
+          "aliases": [
+            "Keflex"
+          ]
+        }
+      ],
+      "conditions": [
+        {
+          "name": "Parkinson's disease",
+          "aliases": [
+            "Parkinson's",
+            "Parkinsons",
+            "Parkinson disease"
+          ]
+        },
+        {
+          "name": "type 2 diabetes",
+          "aliases": [
+            "diabetes",
+            "type II diabetes",
+            "diabetes type 2",
+            "T2D",
+            "diabetes mellitus"
+          ]
+        },
+        {
+          "name": "coronary artery disease",
+          "aliases": [
+            "CAD",
+            "heart disease",
+            "blocked arteries",
+            "coronary disease"
+          ]
+        }
+      ],
+      "doctors": [
+        {
+          "name": "Dr. Miriam Demir",
+          "aliases": [
+            "Demir"
+          ]
+        },
+        {
+          "name": "Dr. Raj Restrepo",
+          "aliases": [
+            "Restrepo"
+          ]
+        },
+        {
+          "name": "Dr. Callum Marsh",
+          "aliases": [
+            "Marsh"
+          ]
+        },
+        {
+          "name": "Dr. Raj MacLeod",
+          "aliases": [
+            "MacLeod"
+          ]
+        }
+      ],
+      "insurance_member_ids": [
+        "0KC8-ME7-EQ76",
+        "90592703K"
+      ],
+      "distractors": {
+        "stopped_medications": [
+          {
+            "name": "glipizide",
+            "strength": "5 mg"
+          }
+        ],
+        "old_strengths": [],
+        "not_allergies": [
+          "codeine"
+        ],
+        "other_numbers": [
+          "328891",
+          "MEDDPRIME",
+          "98323682"
+        ]
+      }
+    }
+  ]
+}

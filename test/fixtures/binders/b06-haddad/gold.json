@@ -1,0 +1,171 @@
+{
+  "id": "b06-haddad",
+  "synthetic": true,
+  "patients": [
+    "Baba (Samir Haddad)"
+  ],
+  "plan": {
+    "file": "plan.md",
+    "roster": [
+      {
+        "name": "Nadia",
+        "aliases": [
+          "Nadia",
+          "Nadia Haddad",
+          "Nads"
+        ],
+        "relation": "daughter"
+      },
+      {
+        "name": "Iris",
+        "aliases": [
+          "Iris",
+          "Iris Haddad"
+        ],
+        "relation": "niece"
+      },
+      {
+        "name": "Marcus",
+        "aliases": [
+          "Marcus",
+          "Marcus Haddad",
+          "Marc"
+        ],
+        "relation": "son"
+      },
+      {
+        "name": "Gary",
+        "aliases": [
+          "Gary"
+        ],
+        "relation": "the ex-husband"
+      }
+    ],
+    "weekday": [
+      "Marcus",
+      "Iris"
+    ],
+    "weekend": [
+      "Iris",
+      "Marcus"
+    ],
+    "not_called": [
+      "Gary"
+    ],
+    "tricks": [
+      "weekend_explicit",
+      "update_remove",
+      "not_called_person",
+      "nicknames"
+    ]
+  },
+  "people": [
+    {
+      "file": "medical/dad.md",
+      "name": "Samir Haddad",
+      "label": "Baba",
+      "medications": [
+        {
+          "name": "alendronate",
+          "aliases": [
+            "Fosamax"
+          ],
+          "strength": "70 mg"
+        },
+        {
+          "name": "amlodipine",
+          "aliases": [
+            "Norvasc"
+          ],
+          "strength": "5 mg"
+        },
+        {
+          "name": "hydrochlorothiazide",
+          "aliases": [],
+          "strength": "25 mg"
+        },
+        {
+          "name": "carbidopa-levodopa",
+          "aliases": [
+            "Sinemet",
+            "carbidopa levodopa",
+            "carbidopa/levodopa"
+          ],
+          "strength": "25/100 mg"
+        }
+      ],
+      "allergies": [
+        {
+          "name": "morphine",
+          "aliases": []
+        },
+        {
+          "name": "tetracycline",
+          "aliases": []
+        }
+      ],
+      "conditions": [
+        {
+          "name": "osteoporosis",
+          "aliases": [
+            "bone loss",
+            "thin bones",
+            "brittle bones"
+          ]
+        },
+        {
+          "name": "high blood pressure",
+          "aliases": [
+            "hypertension",
+            "blood pressure",
+            "HBP",
+            "HTN"
+          ]
+        },
+        {
+          "name": "Parkinson's disease",
+          "aliases": [
+            "Parkinson's",
+            "Parkinsons",
+            "Parkinson disease"
+          ]
+        }
+      ],
+      "doctors": [
+        {
+          "name": "Dr. Tomasz Okwu",
+          "aliases": [
+            "Okwu"
+          ]
+        },
+        {
+          "name": "Dr. Priya Whitcombe",
+          "aliases": [
+            "Whitcombe"
+          ]
+        }
+      ],
+      "insurance_member_ids": [
+        "0VE5-WN6-YD15",
+        "HVM-273-71755",
+        "LSC-RY53-7532"
+      ],
+      "distractors": {
+        "stopped_medications": [],
+        "old_strengths": [
+          {
+            "name": "amlodipine",
+            "strength": "10 mg"
+          }
+        ],
+        "not_allergies": [],
+        "other_numbers": [
+          "31819",
+          "26991",
+          "570239",
+          "Rx 1350922"
+        ]
+      }
+    }
+  ]
+}

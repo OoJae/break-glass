@@ -1,0 +1,207 @@
+{
+  "id": "b04-lindqvist",
+  "synthetic": true,
+  "patients": [
+    "Mom (Ingrid Lindqvist)"
+  ],
+  "plan": {
+    "file": "plan.md",
+    "roster": [
+      {
+        "name": "June",
+        "aliases": [
+          "June",
+          "June Lindqvist",
+          "Junebug"
+        ],
+        "relation": "granddaughter"
+      },
+      {
+        "name": "Ben",
+        "aliases": [
+          "Ben",
+          "Ben Lindqvist",
+          "Benji"
+        ],
+        "relation": "son"
+      },
+      {
+        "name": "Ada",
+        "aliases": [
+          "Ada",
+          "Ada Lindqvist",
+          "Adaeze"
+        ],
+        "relation": "daughter"
+      },
+      {
+        "name": "Felix",
+        "aliases": [
+          "Felix",
+          "Felix Lindqvist"
+        ],
+        "relation": "son-in-law"
+      },
+      {
+        "name": "Mrs. Albright",
+        "aliases": [
+          "Mrs. Albright"
+        ],
+        "relation": "the neighbor with the spare key"
+      }
+    ],
+    "weekday": [
+      "June",
+      "Ben",
+      "Ada"
+    ],
+    "weekend": [
+      "June",
+      "Ben"
+    ],
+    "not_called": [
+      "Mrs. Albright",
+      "Felix"
+    ],
+    "tricks": [
+      "weekend_drop",
+      "update_last",
+      "struck_line",
+      "not_called_person",
+      "nicknames"
+    ]
+  },
+  "people": [
+    {
+      "file": "medical/mom.md",
+      "name": "Ingrid Lindqvist",
+      "label": "Mom",
+      "medications": [
+        {
+          "name": "allopurinol",
+          "aliases": [
+            "Zyloprim"
+          ],
+          "strength": "300 mg"
+        },
+        {
+          "name": "carvedilol",
+          "aliases": [
+            "Coreg"
+          ],
+          "strength": "6.25 mg"
+        },
+        {
+          "name": "sitagliptin",
+          "aliases": [
+            "Januvia"
+          ],
+          "strength": "100 mg"
+        },
+        {
+          "name": "alendronate",
+          "aliases": [
+            "Fosamax"
+          ],
+          "strength": "70 mg"
+        }
+      ],
+      "allergies": [
+        {
+          "name": "latex",
+          "aliases": [
+            "latex gloves"
+          ]
+        },
+        {
+          "name": "amoxicillin",
+          "aliases": []
+        }
+      ],
+      "conditions": [
+        {
+          "name": "gout",
+          "aliases": []
+        },
+        {
+          "name": "heart failure",
+          "aliases": [
+            "congestive heart failure",
+            "CHF",
+            "weak heart"
+          ]
+        },
+        {
+          "name": "type 2 diabetes",
+          "aliases": [
+            "diabetes",
+            "type II diabetes",
+            "diabetes type 2",
+            "T2D",
+            "diabetes mellitus"
+          ]
+        },
+        {
+          "name": "osteoporosis",
+          "aliases": [
+            "bone loss",
+            "thin bones",
+            "brittle bones"
+          ]
+        }
+      ],
+      "doctors": [
+        {
+          "name": "Dr. Priya Strand",
+          "aliases": [
+            "Strand"
+          ]
+        },
+        {
+          "name": "Dr. Esther Whitcombe",
+          "aliases": [
+            "Whitcombe"
+          ]
+        },
+        {
+          "name": "Dr. Olu Bakshi",
+          "aliases": [
+            "Bakshi"
+          ]
+        },
+        {
+          "name": "Dr. Olu Halloran",
+          "aliases": [
+            "Halloran"
+          ]
+        }
+      ],
+      "insurance_member_ids": [
+        "0C32-P66-DH20",
+        "42014544H"
+      ],
+      "distractors": {
+        "stopped_medications": [
+          {
+            "name": "glipizide",
+            "strength": "5 mg"
+          }
+        ],
+        "old_strengths": [
+          {
+            "name": "sitagliptin",
+            "strength": "50 mg"
+          }
+        ],
+        "not_allergies": [
+          "codeine",
+          "mushrooms"
+        ],
+        "other_numbers": [
+          "957716",
+          "MEDDPRIME"
+        ]
+      }
+    }
+  ]
+}

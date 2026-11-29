@@ -1,0 +1,33 @@
+{
+  "model": "qwen3:4b-instruct@cand",
+  "blobs": [
+    {
+      "path": "/home/sprite/.ollama/models/blobs/sha256-85e4a5b7b8ef0e48af0e8658f5aaab9c2324c76c1641493f4d1e25fce54b18b9",
+      "bytes": 2497280480
+    }
+  ],
+  "shelfBytes": 2497280480,
+  "coldTrials": [],
+  "peakRssKiB": 5942012,
+  "rssKiB": 4899880,
+  "others": [
+    "nomic-embed-text:latest"
+  ],
+  "otherRunnerCpuS": 0,
+  "loadavg": [
+    "6.69 5.23 4.50 1/304 25206",
+    "5.97 5.50 4.79 8/316 25946"
+  ],
+  "reloads": 0,
+  "resets": 1,
+  "finishedAt": "2026-11-29T05:35:56.662Z",
+  "firstLoad": {
+    "loadMs": 187363.781364,
+    "ms": 187731.63777999952,
+    "mbps": 13
+  },
+  "rssAnonKiB": 4886460,
+  "rssFileKiB": 13420,
+  "psSize": 3186108660,
+  "contextLength": 4096
+}

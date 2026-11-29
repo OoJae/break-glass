@@ -1,0 +1,354 @@
+{
+  "id": "b16-albescu",
+  "synthetic": true,
+  "patients": [
+    "Tata (Mihai Albescu)",
+    "Mama (Elena Albescu)"
+  ],
+  "plan": {
+    "file": "plan.md",
+    "roster": [
+      {
+        "name": "Nadia",
+        "aliases": [
+          "Nadia",
+          "Nadia Albescu",
+          "Nads"
+        ],
+        "relation": "daughter"
+      },
+      {
+        "name": "Marcus",
+        "aliases": [
+          "Marcus",
+          "Marcus Albescu",
+          "Marc"
+        ],
+        "relation": "son"
+      },
+      {
+        "name": "Tom",
+        "aliases": [
+          "Tom",
+          "Tom Albescu",
+          "Uncle Tommy"
+        ],
+        "relation": "brother"
+      },
+      {
+        "name": "Leo",
+        "aliases": [
+          "Leo",
+          "Leo Albescu",
+          "Leon"
+        ],
+        "relation": "brother"
+      },
+      {
+        "name": "Sam",
+        "aliases": [
+          "Sam",
+          "Sam Albescu",
+          "Sammy"
+        ],
+        "relation": "grandson"
+      },
+      {
+        "name": "Pastor Okoye",
+        "aliases": [
+          "Pastor Okoye"
+        ],
+        "relation": "the pastor"
+      }
+    ],
+    "weekday": [
+      "Tom",
+      "Nadia",
+      "Marcus",
+      "Leo"
+    ],
+    "weekend": [
+      "Tom",
+      "Nadia",
+      "Marcus"
+    ],
+    "not_called": [
+      "Pastor Okoye",
+      "Sam"
+    ],
+    "tricks": [
+      "weekend_drop",
+      "update_last",
+      "struck_line",
+      "not_called_person",
+      "nicknames"
+    ]
+  },
+  "people": [
+    {
+      "file": "medical/dad.md",
+      "name": "Mihai Albescu",
+      "label": "Tata",
+      "medications": [
+        {
+          "name": "sitagliptin",
+          "aliases": [
+            "Januvia"
+          ],
+          "strength": "100 mg"
+        },
+        {
+          "name": "famotidine",
+          "aliases": [
+            "Pepcid"
+          ],
+          "strength": "20 mg"
+        },
+        {
+          "name": "memantine",
+          "aliases": [
+            "Namenda"
+          ],
+          "strength": "10 mg"
+        }
+      ],
+      "allergies": [
+        {
+          "name": "shellfish",
+          "aliases": [
+            "shrimp",
+            "seafood"
+          ]
+        }
+      ],
+      "conditions": [
+        {
+          "name": "type 2 diabetes",
+          "aliases": [
+            "diabetes",
+            "type II diabetes",
+            "diabetes type 2",
+            "T2D",
+            "diabetes mellitus"
+          ]
+        },
+        {
+          "name": "acid reflux",
+          "aliases": [
+            "GERD",
+            "reflux",
+            "heartburn",
+            "gastroesophageal reflux"
+          ]
+        },
+        {
+          "name": "Alzheimer's disease",
+          "aliases": [
+            "Alzheimer's",
+            "Alzheimers",
+            "dementia",
+            "memory problems"
+          ]
+        }
+      ],
+      "doctors": [
+        {
+          "name": "Dr. Esther Balogun",
+          "aliases": [
+            "Balogun"
+          ]
+        },
+        {
+          "name": "Dr. Miriam Osei",
+          "aliases": [
+            "Osei"
+          ]
+        },
+        {
+          "name": "Dr. Lena Marsh",
+          "aliases": [
+            "Marsh"
+          ]
+        },
+        {
+          "name": "Dr. Olu Abernathy",
+          "aliases": [
+            "Abernathy"
+          ]
+        }
+      ],
+      "insurance_member_ids": [
+        "0NE4-AV1-XU00",
+        "HVM-428-47630"
+      ],
+      "distractors": {
+        "stopped_medications": [
+          {
+            "name": "glipizide",
+            "strength": "5 mg"
+          }
+        ],
+        "old_strengths": [
+          {
+            "name": "sitagliptin",
+            "strength": "50 mg"
+          }
+        ],
+        "not_allergies": [
+          "ibuprofen",
+          "tramadol"
+        ],
+        "other_numbers": [
+          "37240",
+          "453784",
+          "9999",
+          "12840491"
+        ]
+      }
+    },
+    {
+      "file": "medical/mom.md",
+      "name": "Elena Albescu",
+      "label": "Mama",
+      "medications": [
+        {
+          "name": "allopurinol",
+          "aliases": [
+            "Zyloprim"
+          ],
+          "strength": "300 mg"
+        },
+        {
+          "name": "atorvastatin",
+          "aliases": [
+            "Lipitor"
+          ],
+          "strength": "20 mg"
+        },
+        {
+          "name": "furosemide",
+          "aliases": [
+            "Lasix"
+          ],
+          "strength": "20 mg"
+        },
+        {
+          "name": "carvedilol",
+          "aliases": [
+            "Coreg"
+          ],
+          "strength": "6.25 mg"
+        },
+        {
+          "name": "latanoprost",
+          "aliases": [
+            "Xalatan"
+          ],
+          "strength": "0.005%"
+        }
+      ],
+      "allergies": [
+        {
+          "name": "adhesive tape",
+          "aliases": [
+            "medical tape",
+            "tape",
+            "adhesive",
+            "adhesives"
+          ]
+        },
+        {
+          "name": "cephalexin",
+          "aliases": [
+            "Keflex"
+          ]
+        },
+        {
+          "name": "shellfish",
+          "aliases": [
+            "shrimp",
+            "seafood"
+          ]
+        }
+      ],
+      "conditions": [
+        {
+          "name": "gout",
+          "aliases": []
+        },
+        {
+          "name": "high cholesterol",
+          "aliases": [
+            "hyperlipidemia",
+            "cholesterol",
+            "high lipids"
+          ]
+        },
+        {
+          "name": "heart failure",
+          "aliases": [
+            "congestive heart failure",
+            "CHF",
+            "weak heart"
+          ]
+        },
+        {
+          "name": "glaucoma",
+          "aliases": []
+        }
+      ],
+      "doctors": [
+        {
+          "name": "Dr. Noor Varghese",
+          "aliases": [
+            "Varghese"
+          ]
+        },
+        {
+          "name": "Dr. Beatriz Oliveira",
+          "aliases": [
+            "Oliveira"
+          ]
+        },
+        {
+          "name": "Dr. Lena Abernathy",
+          "aliases": [
+            "Abernathy"
+          ]
+        },
+        {
+          "name": "Dr. Noor MacLeod",
+          "aliases": [
+            "MacLeod"
+          ]
+        }
+      ],
+      "insurance_member_ids": [
+        "0M27-GD3-XF31",
+        "HVM-579-87421"
+      ],
+      "distractors": {
+        "stopped_medications": [
+          {
+            "name": "simvastatin",
+            "strength": "40 mg"
+          }
+        ],
+        "old_strengths": [
+          {
+            "name": "allopurinol",
+            "strength": "100 mg"
+          }
+        ],
+        "not_allergies": [
+          "codeine",
+          "tramadol"
+        ],
+        "other_numbers": [
+          "15358",
+          "519989"
+        ]
+      }
+    }
+  ]
+}

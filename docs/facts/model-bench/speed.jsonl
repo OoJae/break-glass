@@ -1,0 +1,4 @@
+{"round":1,"model":"qwen3:4b-instruct","task":"b01-brennan/medical/dad.md","ms":27767.334366,"evalCount":243,"evalMs":11429.693,"promptEvalCount":915,"promptEvalMs":16315.725,"ts":"2026-11-29T06:20:02.640Z"}
+{"round":1,"model":"qwen3:4b-instruct","task":"b02-okafor/medical/mum.md","ms":27414.376906,"evalCount":242,"evalMs":10727.678,"promptEvalCount":906,"promptEvalMs":16547.011999,"ts":"2026-11-29T06:20:30.103Z"}
+{"round":1,"model":"qwen3:1.7b","task":"b01-brennan/medical/dad.md","ms":19019.417388,"evalCount":251,"evalMs":14406.565,"promptEvalCount":923,"promptEvalMs":4595.364,"ts":"2026-11-29T06:23:41.034Z"}
+{"round":1,"model":"qwen3:1.7b","task":"b02-okafor/medical/mum.md","ms":9868.465446999995,"evalCount":245,"evalMs":5783.266,"promptEvalCount":914,"promptEvalMs":3483.428,"ts":"2026-11-29T06:23:50.940Z"}

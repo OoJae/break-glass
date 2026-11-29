@@ -1,0 +1,293 @@
+{
+  "id": "b14-sorensen",
+  "synthetic": true,
+  "patients": [
+    "Mom (Karen Sorensen)",
+    "Grandma (Edith Sorensen)"
+  ],
+  "plan": {
+    "file": "plan.md",
+    "roster": [
+      {
+        "name": "Leo",
+        "aliases": [
+          "Leo",
+          "Leo Sorensen",
+          "Leon"
+        ],
+        "relation": "brother"
+      },
+      {
+        "name": "Tom",
+        "aliases": [
+          "Tom",
+          "Tom Sorensen",
+          "Uncle Tommy"
+        ],
+        "relation": "brother"
+      },
+      {
+        "name": "Marcus",
+        "aliases": [
+          "Marcus",
+          "Marcus Sorensen",
+          "Marc"
+        ],
+        "relation": "son"
+      },
+      {
+        "name": "Pastor Okoye",
+        "aliases": [
+          "Pastor Okoye"
+        ],
+        "relation": "the pastor"
+      }
+    ],
+    "weekday": [
+      "Marcus",
+      "Leo",
+      "Tom"
+    ],
+    "weekend": [
+      "Marcus",
+      "Leo",
+      "Tom"
+    ],
+    "not_called": [
+      "Pastor Okoye"
+    ],
+    "tricks": [
+      "weekend_swap",
+      "update_front",
+      "not_called_person",
+      "nicknames"
+    ]
+  },
+  "people": [
+    {
+      "file": "medical/mom.md",
+      "name": "Karen Sorensen",
+      "label": "Mom",
+      "medications": [
+        {
+          "name": "famotidine",
+          "aliases": [
+            "Pepcid"
+          ],
+          "strength": "20 mg"
+        },
+        {
+          "name": "carbidopa-levodopa",
+          "aliases": [
+            "Sinemet",
+            "carbidopa levodopa",
+            "carbidopa/levodopa"
+          ],
+          "strength": "25/100 mg"
+        },
+        {
+          "name": "hydrochlorothiazide",
+          "aliases": [],
+          "strength": "25 mg"
+        },
+        {
+          "name": "alendronate",
+          "aliases": [
+            "Fosamax"
+          ],
+          "strength": "70 mg"
+        }
+      ],
+      "allergies": [
+        {
+          "name": "sulfa drugs",
+          "aliases": [
+            "sulfa",
+            "sulfonamides",
+            "sulfa antibiotics"
+          ]
+        }
+      ],
+      "conditions": [
+        {
+          "name": "acid reflux",
+          "aliases": [
+            "GERD",
+            "reflux",
+            "heartburn",
+            "gastroesophageal reflux"
+          ]
+        },
+        {
+          "name": "Parkinson's disease",
+          "aliases": [
+            "Parkinson's",
+            "Parkinsons",
+            "Parkinson disease"
+          ]
+        },
+        {
+          "name": "high blood pressure",
+          "aliases": [
+            "hypertension",
+            "blood pressure",
+            "HBP",
+            "HTN"
+          ]
+        },
+        {
+          "name": "osteoporosis",
+          "aliases": [
+            "bone loss",
+            "thin bones",
+            "brittle bones"
+          ]
+        }
+      ],
+      "doctors": [
+        {
+          "name": "Dr. Esther Nowak",
+          "aliases": [
+            "Nowak"
+          ]
+        },
+        {
+          "name": "Dr. Lena Lindgren",
+          "aliases": [
+            "Lindgren"
+          ]
+        },
+        {
+          "name": "Dr. Kwame Marsh",
+          "aliases": [
+            "Marsh"
+          ]
+        }
+      ],
+      "insurance_member_ids": [
+        "0HV9-QU3-TN22",
+        "36763309N"
+      ],
+      "distractors": {
+        "stopped_medications": [
+          {
+            "name": "omeprazole",
+            "strength": "20 mg"
+          }
+        ],
+        "old_strengths": [
+          {
+            "name": "hydrochlorothiazide",
+            "strength": "12.5 mg"
+          }
+        ],
+        "not_allergies": [],
+        "other_numbers": [
+          "447506",
+          "Rx 9545238"
+        ]
+      }
+    },
+    {
+      "file": "medical/grandma.md",
+      "name": "Edith Sorensen",
+      "label": "Grandma",
+      "medications": [
+        {
+          "name": "losartan",
+          "aliases": [
+            "Cozaar"
+          ],
+          "strength": "50 mg"
+        },
+        {
+          "name": "lisinopril",
+          "aliases": [],
+          "strength": "10 mg"
+        },
+        {
+          "name": "fluticasone-salmeterol",
+          "aliases": [
+            "Advair",
+            "fluticasone salmeterol",
+            "fluticasone/salmeterol"
+          ],
+          "strength": "250/50 mcg"
+        },
+        {
+          "name": "montelukast",
+          "aliases": [
+            "Singulair"
+          ],
+          "strength": "10 mg"
+        }
+      ],
+      "allergies": [
+        {
+          "name": "bee stings",
+          "aliases": [
+            "bees",
+            "bee venom",
+            "bee sting"
+          ]
+        }
+      ],
+      "conditions": [
+        {
+          "name": "high blood pressure",
+          "aliases": [
+            "hypertension",
+            "blood pressure",
+            "HBP",
+            "HTN"
+          ]
+        },
+        {
+          "name": "asthma",
+          "aliases": []
+        }
+      ],
+      "doctors": [
+        {
+          "name": "Dr. Desmond Restrepo",
+          "aliases": [
+            "Restrepo"
+          ]
+        },
+        {
+          "name": "Dr. Farah Lindgren",
+          "aliases": [
+            "Lindgren"
+          ]
+        }
+      ],
+      "insurance_member_ids": [
+        "0FJ1-KJ6-GT78",
+        "CPH713351269"
+      ],
+      "distractors": {
+        "stopped_medications": [
+          {
+            "name": "amlodipine",
+            "strength": "10 mg"
+          }
+        ],
+        "old_strengths": [
+          {
+            "name": "lisinopril",
+            "strength": "20 mg"
+          }
+        ],
+        "not_allergies": [
+          "mushrooms"
+        ],
+        "other_numbers": [
+          "77188",
+          "154010",
+          "9999",
+          "26166647"
+        ]
+      }
+    }
+  ]
+}

@@ -1,0 +1,51 @@
+{
+  "model": "llama3.2:3b",
+  "blobs": [
+    {
+      "path": "/home/sprite/.ollama/models/blobs/sha256-dde5aa3fc5ffc17176b5e8bdc82f587b24b2678c6c66101bf7da77af9f7ccdff",
+      "bytes": 2019377376
+    }
+  ],
+  "shelfBytes": 2019377376,
+  "coldTrials": [
+    {
+      "loadMs": 4923.828822,
+      "ms": 5327.234022999997
+    },
+    {
+      "loadMs": 3897.192683,
+      "ms": 4252.390001000007
+    },
+    {
+      "loadMs": 3575.751279,
+      "ms": 4000.3418810000003
+    }
+  ],
+  "peakRssKiB": 6012444,
+  "rssKiB": 2916840,
+  "others": [
+    "nomic-embed-text:latest"
+  ],
+  "otherRunnerCpuS": 0.1,
+  "loadavg": [
+    "0.51 2.27 3.42 2/297 20972",
+    "5.50 4.94 4.31 8/322 22184"
+  ],
+  "reloads": 0,
+  "resets": 2,
+  "finishedAt": "2026-11-29T04:14:46.077Z",
+  "firstLoad": {
+    "loadMs": 26822.619864,
+    "ms": 27201.983723999998,
+    "mbps": 75
+  },
+  "evictedLoad": {
+    "loadMs": 44612.620363,
+    "ms": 49800.666079999995,
+    "mbps": 45
+  },
+  "rssAnonKiB": 2900300,
+  "rssFileKiB": 16540,
+  "psSize": 2567826307,
+  "contextLength": 4096
+}

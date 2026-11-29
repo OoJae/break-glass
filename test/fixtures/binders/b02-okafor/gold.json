@@ -1,0 +1,195 @@
+{
+  "id": "b02-okafor",
+  "synthetic": true,
+  "patients": [
+    "Mum (Grace Okafor)"
+  ],
+  "plan": {
+    "file": "plan.md",
+    "roster": [
+      {
+        "name": "Ruth",
+        "aliases": [
+          "Ruth",
+          "Ruth Okafor",
+          "Aunt Ruthie"
+        ],
+        "relation": "sister"
+      },
+      {
+        "name": "Hana",
+        "aliases": [
+          "Hana",
+          "Hana Okafor"
+        ],
+        "relation": "daughter-in-law"
+      },
+      {
+        "name": "Ben",
+        "aliases": [
+          "Ben",
+          "Ben Okafor",
+          "Benji"
+        ],
+        "relation": "son"
+      },
+      {
+        "name": "Marcus",
+        "aliases": [
+          "Marcus",
+          "Marcus Okafor",
+          "Marc"
+        ],
+        "relation": "son"
+      },
+      {
+        "name": "Cousin Bea",
+        "aliases": [
+          "Cousin Bea"
+        ],
+        "relation": "a cousin overseas who likes updates afterwards"
+      }
+    ],
+    "weekday": [
+      "Hana",
+      "Ruth",
+      "Ben",
+      "Marcus"
+    ],
+    "weekend": [
+      "Hana",
+      "Ruth",
+      "Ben",
+      "Marcus"
+    ],
+    "not_called": [
+      "Cousin Bea"
+    ],
+    "tricks": [
+      "weekend_swap",
+      "update_front",
+      "not_called_person",
+      "nicknames"
+    ]
+  },
+  "people": [
+    {
+      "file": "medical/mum.md",
+      "name": "Grace Okafor",
+      "label": "Mum",
+      "medications": [
+        {
+          "name": "clopidogrel",
+          "aliases": [
+            "Plavix"
+          ],
+          "strength": "75 mg"
+        },
+        {
+          "name": "nitroglycerin",
+          "aliases": [],
+          "strength": "0.4 mg"
+        },
+        {
+          "name": "fluticasone-salmeterol",
+          "aliases": [
+            "Advair",
+            "fluticasone salmeterol",
+            "fluticasone/salmeterol"
+          ],
+          "strength": "250/50 mcg"
+        },
+        {
+          "name": "gabapentin",
+          "aliases": [
+            "Neurontin"
+          ],
+          "strength": "300 mg"
+        }
+      ],
+      "allergies": [
+        {
+          "name": "erythromycin",
+          "aliases": []
+        },
+        {
+          "name": "cephalexin",
+          "aliases": [
+            "Keflex"
+          ]
+        }
+      ],
+      "conditions": [
+        {
+          "name": "coronary artery disease",
+          "aliases": [
+            "CAD",
+            "heart disease",
+            "blocked arteries",
+            "coronary disease"
+          ]
+        },
+        {
+          "name": "asthma",
+          "aliases": []
+        },
+        {
+          "name": "peripheral neuropathy",
+          "aliases": [
+            "neuropathy",
+            "nerve pain",
+            "diabetic neuropathy"
+          ]
+        }
+      ],
+      "doctors": [
+        {
+          "name": "Dr. Esther Whitcombe",
+          "aliases": [
+            "Whitcombe"
+          ]
+        },
+        {
+          "name": "Dr. Helen Nowak",
+          "aliases": [
+            "Nowak"
+          ]
+        },
+        {
+          "name": "Dr. Ingrid Rahimi",
+          "aliases": [
+            "Rahimi"
+          ]
+        },
+        {
+          "name": "Dr. Viktor Osei",
+          "aliases": [
+            "Osei"
+          ]
+        }
+      ],
+      "insurance_member_ids": [
+        "0N31-JH6-PV43",
+        "CPH611454962"
+      ],
+      "distractors": {
+        "stopped_medications": [],
+        "old_strengths": [
+          {
+            "name": "gabapentin",
+            "strength": "100 mg"
+          }
+        ],
+        "not_allergies": [
+          "lactose",
+          "mushrooms"
+        ],
+        "other_numbers": [
+          "94332",
+          "324617",
+          "96146685"
+        ]
+      }
+    }
+  ]
+}

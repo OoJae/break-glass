@@ -1,0 +1,340 @@
+{
+  "id": "b15-rahman",
+  "synthetic": true,
+  "patients": [
+    "Abba (Farid Rahman)",
+    "Amma (Nasreen Rahman)"
+  ],
+  "plan": {
+    "file": "plan.md",
+    "roster": [
+      {
+        "name": "Iris",
+        "aliases": [
+          "Iris",
+          "Iris Rahman"
+        ],
+        "relation": "niece"
+      },
+      {
+        "name": "Ada",
+        "aliases": [
+          "Ada",
+          "Ada Rahman",
+          "Adaeze"
+        ],
+        "relation": "daughter"
+      },
+      {
+        "name": "Pearl",
+        "aliases": [
+          "Pearl",
+          "Pearl Rahman"
+        ],
+        "relation": "family friend"
+      },
+      {
+        "name": "June",
+        "aliases": [
+          "June",
+          "June Rahman",
+          "Junebug"
+        ],
+        "relation": "granddaughter"
+      },
+      {
+        "name": "Cousin Bea",
+        "aliases": [
+          "Cousin Bea"
+        ],
+        "relation": "a cousin overseas who likes updates afterwards"
+      }
+    ],
+    "weekday": [
+      "Pearl",
+      "June",
+      "Ada",
+      "Iris"
+    ],
+    "weekend": [
+      "Iris",
+      "Pearl",
+      "June",
+      "Ada"
+    ],
+    "not_called": [
+      "Cousin Bea"
+    ],
+    "tricks": [
+      "weekend_front",
+      "not_called_person",
+      "nicknames"
+    ]
+  },
+  "people": [
+    {
+      "file": "medical/abba.md",
+      "name": "Farid Rahman",
+      "label": "Abba",
+      "medications": [
+        {
+          "name": "levetiracetam",
+          "aliases": [
+            "Keppra"
+          ],
+          "strength": "500 mg"
+        },
+        {
+          "name": "fluticasone-salmeterol",
+          "aliases": [
+            "Advair",
+            "fluticasone salmeterol",
+            "fluticasone/salmeterol"
+          ],
+          "strength": "250/50 mcg"
+        },
+        {
+          "name": "albuterol",
+          "aliases": [],
+          "strength": "90 mcg"
+        },
+        {
+          "name": "tiotropium",
+          "aliases": [
+            "Spiriva"
+          ],
+          "strength": "18 mcg"
+        },
+        {
+          "name": "famotidine",
+          "aliases": [
+            "Pepcid"
+          ],
+          "strength": "20 mg"
+        },
+        {
+          "name": "pantoprazole",
+          "aliases": [
+            "Protonix"
+          ],
+          "strength": "40 mg"
+        }
+      ],
+      "allergies": [
+        {
+          "name": "erythromycin",
+          "aliases": []
+        },
+        {
+          "name": "penicillin",
+          "aliases": [
+            "PCN",
+            "penicillins"
+          ]
+        },
+        {
+          "name": "latex",
+          "aliases": [
+            "latex gloves"
+          ]
+        }
+      ],
+      "conditions": [
+        {
+          "name": "epilepsy",
+          "aliases": [
+            "seizures",
+            "seizure disorder"
+          ]
+        },
+        {
+          "name": "asthma",
+          "aliases": []
+        },
+        {
+          "name": "COPD",
+          "aliases": [
+            "emphysema",
+            "chronic obstructive pulmonary disease",
+            "lung disease"
+          ]
+        },
+        {
+          "name": "acid reflux",
+          "aliases": [
+            "GERD",
+            "reflux",
+            "heartburn",
+            "gastroesophageal reflux"
+          ]
+        }
+      ],
+      "doctors": [
+        {
+          "name": "Dr. Samuel Carvalho",
+          "aliases": [
+            "Carvalho"
+          ]
+        },
+        {
+          "name": "Dr. Samuel Adeyemi",
+          "aliases": [
+            "Adeyemi"
+          ]
+        },
+        {
+          "name": "Dr. Ana Nowak",
+          "aliases": [
+            "Nowak"
+          ]
+        },
+        {
+          "name": "Dr. Hiroshi Balogun",
+          "aliases": [
+            "Balogun"
+          ]
+        }
+      ],
+      "insurance_member_ids": [
+        "0UY7-A91-DP53",
+        "CPH092617373"
+      ],
+      "distractors": {
+        "stopped_medications": [
+          {
+            "name": "omeprazole",
+            "strength": "20 mg"
+          }
+        ],
+        "old_strengths": [
+          {
+            "name": "levetiracetam",
+            "strength": "750 mg"
+          }
+        ],
+        "not_allergies": [
+          "tramadol",
+          "mushrooms"
+        ],
+        "other_numbers": [
+          "25606",
+          "849160",
+          "CPHRX"
+        ]
+      }
+    },
+    {
+      "file": "medical/amma.md",
+      "name": "Nasreen Rahman",
+      "label": "Amma",
+      "medications": [
+        {
+          "name": "lisinopril",
+          "aliases": [],
+          "strength": "10 mg"
+        },
+        {
+          "name": "allopurinol",
+          "aliases": [
+            "Zyloprim"
+          ],
+          "strength": "300 mg"
+        },
+        {
+          "name": "clopidogrel",
+          "aliases": [
+            "Plavix"
+          ],
+          "strength": "75 mg"
+        },
+        {
+          "name": "levothyroxine",
+          "aliases": [
+            "Synthroid"
+          ],
+          "strength": "75 mcg"
+        }
+      ],
+      "allergies": [
+        {
+          "name": "erythromycin",
+          "aliases": []
+        }
+      ],
+      "conditions": [
+        {
+          "name": "high blood pressure",
+          "aliases": [
+            "hypertension",
+            "blood pressure",
+            "HBP",
+            "HTN"
+          ]
+        },
+        {
+          "name": "gout",
+          "aliases": []
+        },
+        {
+          "name": "coronary artery disease",
+          "aliases": [
+            "CAD",
+            "heart disease",
+            "blocked arteries",
+            "coronary disease"
+          ]
+        },
+        {
+          "name": "hypothyroidism",
+          "aliases": [
+            "underactive thyroid",
+            "low thyroid",
+            "thyroid"
+          ]
+        }
+      ],
+      "doctors": [
+        {
+          "name": "Dr. Lena Nowak",
+          "aliases": [
+            "Nowak"
+          ]
+        },
+        {
+          "name": "Dr. Farah Strand",
+          "aliases": [
+            "Strand"
+          ]
+        },
+        {
+          "name": "Dr. Lena Carvalho",
+          "aliases": [
+            "Carvalho"
+          ]
+        },
+        {
+          "name": "Dr. Marco Halloran",
+          "aliases": [
+            "Halloran"
+          ]
+        }
+      ],
+      "insurance_member_ids": [
+        "0PQ1-CE5-RA80",
+        "HVM-986-98716"
+      ],
+      "distractors": {
+        "stopped_medications": [],
+        "old_strengths": [],
+        "not_allergies": [
+          "ibuprofen"
+        ],
+        "other_numbers": [
+          "33276",
+          "172040",
+          "65521376"
+        ]
+      }
+    }
+  ]
+}

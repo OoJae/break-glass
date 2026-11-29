@@ -1,0 +1,55 @@
+{
+  "model": "gemma3:4b",
+  "blobs": [
+    {
+      "path": "/home/sprite/.ollama/models/blobs/sha256-f06e91e18fc74295d0c781bf91622508c75655e2c18ed869d52447ffe1e667e1",
+      "bytes": 2499012288
+    },
+    {
+      "path": "/home/sprite/.ollama/models/blobs/sha256-7a50f9607a47389c028f2598c1f2d3e23b61913b4ce3c4a9eaaca62de1b9e098",
+      "bytes": 851251104
+    }
+  ],
+  "shelfBytes": 3350263392,
+  "coldTrials": [
+    {
+      "loadMs": 24731.323662,
+      "ms": 25082.337118000258
+    },
+    {
+      "loadMs": 17801.795079,
+      "ms": 18202.402518999763
+    },
+    {
+      "loadMs": 11448.075754,
+      "ms": 12421.037088000216
+    }
+  ],
+  "peakRssKiB": 6238884,
+  "rssKiB": 4815140,
+  "others": [
+    "nomic-embed-text:latest"
+  ],
+  "otherRunnerCpuS": 0.1,
+  "loadavg": [
+    "4.90 5.15 4.75 1/291 23216",
+    "6.49 5.16 4.47 8/327 25203"
+  ],
+  "reloads": 0,
+  "resets": 5,
+  "finishedAt": "2026-11-29T05:18:02.931Z",
+  "firstLoad": {
+    "loadMs": 244812.627693,
+    "ms": 245151.67328500003,
+    "mbps": 14
+  },
+  "evictedLoad": {
+    "loadMs": 27575.481075,
+    "ms": 27902.685171000194,
+    "mbps": 121
+  },
+  "rssAnonKiB": 4801188,
+  "rssFileKiB": 13952,
+  "psSize": 2888784936,
+  "contextLength": 4096
+}

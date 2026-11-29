@@ -1,0 +1,332 @@
+{
+  "id": "b17-quintero",
+  "synthetic": true,
+  "patients": [
+    "Abuela (Carmen Quintero)",
+    "Tío Luis (Luis Quintero)"
+  ],
+  "plan": {
+    "file": "plan.md",
+    "roster": [
+      {
+        "name": "Ada",
+        "aliases": [
+          "Ada",
+          "Ada Quintero",
+          "Adaeze"
+        ],
+        "relation": "daughter"
+      },
+      {
+        "name": "Clara",
+        "aliases": [
+          "Clara",
+          "Clara Quintero",
+          "Clary"
+        ],
+        "relation": "daughter"
+      },
+      {
+        "name": "Ben",
+        "aliases": [
+          "Ben",
+          "Ben Quintero",
+          "Benji"
+        ],
+        "relation": "son"
+      },
+      {
+        "name": "Pearl",
+        "aliases": [
+          "Pearl",
+          "Pearl Quintero"
+        ],
+        "relation": "family friend"
+      },
+      {
+        "name": "Hana",
+        "aliases": [
+          "Hana",
+          "Hana Quintero"
+        ],
+        "relation": "daughter-in-law"
+      },
+      {
+        "name": "Mr. Petrakis",
+        "aliases": [
+          "Mr. Petrakis"
+        ],
+        "relation": "the neighbor across the street who has a key"
+      }
+    ],
+    "weekday": [
+      "Pearl",
+      "Ben",
+      "Clara",
+      "Ada"
+    ],
+    "weekend": [
+      "Pearl",
+      "Hana",
+      "Ben",
+      "Clara",
+      "Ada"
+    ],
+    "not_called": [
+      "Mr. Petrakis"
+    ],
+    "tricks": [
+      "weekend_extra_person",
+      "not_called_person",
+      "nicknames"
+    ]
+  },
+  "people": [
+    {
+      "file": "medical/abuela.md",
+      "name": "Carmen Quintero",
+      "label": "Abuela",
+      "medications": [
+        {
+          "name": "gabapentin",
+          "aliases": [
+            "Neurontin"
+          ],
+          "strength": "300 mg"
+        },
+        {
+          "name": "carbidopa-levodopa",
+          "aliases": [
+            "Sinemet",
+            "carbidopa levodopa",
+            "carbidopa/levodopa"
+          ],
+          "strength": "25/100 mg"
+        },
+        {
+          "name": "apixaban",
+          "aliases": [
+            "Eliquis"
+          ],
+          "strength": "5 mg"
+        }
+      ],
+      "allergies": [
+        {
+          "name": "penicillin",
+          "aliases": [
+            "PCN",
+            "penicillins"
+          ]
+        }
+      ],
+      "conditions": [
+        {
+          "name": "peripheral neuropathy",
+          "aliases": [
+            "neuropathy",
+            "nerve pain",
+            "diabetic neuropathy"
+          ]
+        },
+        {
+          "name": "Parkinson's disease",
+          "aliases": [
+            "Parkinson's",
+            "Parkinsons",
+            "Parkinson disease"
+          ]
+        },
+        {
+          "name": "atrial fibrillation",
+          "aliases": [
+            "AFib",
+            "a-fib",
+            "A fib",
+            "irregular heartbeat",
+            "irregular heart rhythm"
+          ]
+        }
+      ],
+      "doctors": [
+        {
+          "name": "Dr. Lena Oliveira",
+          "aliases": [
+            "Oliveira"
+          ]
+        },
+        {
+          "name": "Dr. Marco Kaczmarek",
+          "aliases": [
+            "Kaczmarek"
+          ]
+        },
+        {
+          "name": "Dr. Kwame Whitcombe",
+          "aliases": [
+            "Whitcombe"
+          ]
+        }
+      ],
+      "insurance_member_ids": [
+        "0MW5-Q72-MN60",
+        "HVM-820-49441"
+      ],
+      "distractors": {
+        "stopped_medications": [
+          {
+            "name": "warfarin",
+            "strength": "5 mg"
+          }
+        ],
+        "old_strengths": [],
+        "not_allergies": [],
+        "other_numbers": [
+          "25144",
+          "485342",
+          "CPHRX"
+        ]
+      }
+    },
+    {
+      "file": "medical/tio-luis.md",
+      "name": "Luis Quintero",
+      "label": "Tío Luis",
+      "medications": [
+        {
+          "name": "apixaban",
+          "aliases": [
+            "Eliquis"
+          ],
+          "strength": "5 mg"
+        },
+        {
+          "name": "mirtazapine",
+          "aliases": [],
+          "strength": "15 mg"
+        },
+        {
+          "name": "tamsulosin",
+          "aliases": [
+            "Flomax"
+          ],
+          "strength": "0.4 mg"
+        },
+        {
+          "name": "finasteride",
+          "aliases": [],
+          "strength": "5 mg"
+        },
+        {
+          "name": "pantoprazole",
+          "aliases": [
+            "Protonix"
+          ],
+          "strength": "40 mg"
+        },
+        {
+          "name": "famotidine",
+          "aliases": [
+            "Pepcid"
+          ],
+          "strength": "20 mg"
+        }
+      ],
+      "allergies": [
+        {
+          "name": "codeine",
+          "aliases": []
+        }
+      ],
+      "conditions": [
+        {
+          "name": "atrial fibrillation",
+          "aliases": [
+            "AFib",
+            "a-fib",
+            "A fib",
+            "irregular heartbeat",
+            "irregular heart rhythm"
+          ]
+        },
+        {
+          "name": "depression",
+          "aliases": [
+            "depressed",
+            "low mood",
+            "major depression"
+          ]
+        },
+        {
+          "name": "enlarged prostate",
+          "aliases": [
+            "BPH",
+            "prostate",
+            "benign prostatic hyperplasia"
+          ]
+        },
+        {
+          "name": "acid reflux",
+          "aliases": [
+            "GERD",
+            "reflux",
+            "heartburn",
+            "gastroesophageal reflux"
+          ]
+        }
+      ],
+      "doctors": [
+        {
+          "name": "Dr. Lena Kaczmarek",
+          "aliases": [
+            "Kaczmarek"
+          ]
+        },
+        {
+          "name": "Dr. Viktor Rahimi",
+          "aliases": [
+            "Rahimi"
+          ]
+        },
+        {
+          "name": "Dr. Priya Bakshi",
+          "aliases": [
+            "Bakshi"
+          ]
+        },
+        {
+          "name": "Dr. Tomasz Petrenko",
+          "aliases": [
+            "Petrenko"
+          ]
+        }
+      ],
+      "insurance_member_ids": [
+        "0JE0-RX4-DJ39",
+        "15645888U"
+      ],
+      "distractors": {
+        "stopped_medications": [
+          {
+            "name": "warfarin",
+            "strength": "5 mg"
+          }
+        ],
+        "old_strengths": [
+          {
+            "name": "apixaban",
+            "strength": "2.5 mg"
+          }
+        ],
+        "not_allergies": [
+          "lactose"
+        ],
+        "other_numbers": [
+          "192728",
+          "31473293",
+          "Rx 5179962"
+        ]
+      }
+    }
+  ]
+}

@@ -1,0 +1,193 @@
+{
+  "id": "b10-dimitriou",
+  "synthetic": true,
+  "patients": [
+    "Uncle Nikos (Nikos Dimitriou)"
+  ],
+  "plan": {
+    "file": "plan.md",
+    "roster": [
+      {
+        "name": "Pearl",
+        "aliases": [
+          "Pearl",
+          "Pearl Dimitriou"
+        ],
+        "relation": "family friend"
+      },
+      {
+        "name": "Victor",
+        "aliases": [
+          "Victor",
+          "Victor Dimitriou",
+          "Vic"
+        ],
+        "relation": "nephew"
+      },
+      {
+        "name": "June",
+        "aliases": [
+          "June",
+          "June Dimitriou",
+          "Junebug"
+        ],
+        "relation": "granddaughter"
+      },
+      {
+        "name": "Ruth",
+        "aliases": [
+          "Ruth",
+          "Ruth Dimitriou",
+          "Aunt Ruthie"
+        ],
+        "relation": "sister"
+      },
+      {
+        "name": "Marcus",
+        "aliases": [
+          "Marcus",
+          "Marcus Dimitriou",
+          "Marc"
+        ],
+        "relation": "son"
+      },
+      {
+        "name": "Dev",
+        "aliases": [
+          "Dev",
+          "Dev Dimitriou",
+          "Devvy"
+        ],
+        "relation": "son"
+      },
+      {
+        "name": "Mr. Petrakis",
+        "aliases": [
+          "Mr. Petrakis"
+        ],
+        "relation": "the neighbor across the street who has a key"
+      }
+    ],
+    "weekday": [
+      "Marcus",
+      "Pearl",
+      "June",
+      "Ruth",
+      "Victor"
+    ],
+    "weekend": [
+      "Marcus",
+      "Pearl",
+      "June",
+      "Ruth"
+    ],
+    "not_called": [
+      "Mr. Petrakis",
+      "Dev"
+    ],
+    "tricks": [
+      "weekend_drop",
+      "update_last",
+      "struck_line",
+      "not_called_person",
+      "nicknames"
+    ]
+  },
+  "people": [
+    {
+      "file": "medical/uncle-nikos.md",
+      "name": "Nikos Dimitriou",
+      "label": "Uncle Nikos",
+      "medications": [
+        {
+          "name": "carbidopa-levodopa",
+          "aliases": [
+            "Sinemet",
+            "carbidopa levodopa",
+            "carbidopa/levodopa"
+          ],
+          "strength": "25/100 mg"
+        },
+        {
+          "name": "sitagliptin",
+          "aliases": [
+            "Januvia"
+          ],
+          "strength": "100 mg"
+        }
+      ],
+      "allergies": [
+        {
+          "name": "iodine contrast dye",
+          "aliases": [
+            "contrast dye",
+            "IV contrast",
+            "iodinated contrast",
+            "iodine contrast"
+          ]
+        }
+      ],
+      "conditions": [
+        {
+          "name": "Parkinson's disease",
+          "aliases": [
+            "Parkinson's",
+            "Parkinsons",
+            "Parkinson disease"
+          ]
+        },
+        {
+          "name": "type 2 diabetes",
+          "aliases": [
+            "diabetes",
+            "type II diabetes",
+            "diabetes type 2",
+            "T2D",
+            "diabetes mellitus"
+          ]
+        }
+      ],
+      "doctors": [
+        {
+          "name": "Dr. Grace Varghese",
+          "aliases": [
+            "Varghese"
+          ]
+        },
+        {
+          "name": "Dr. Kwame Iyer",
+          "aliases": [
+            "Iyer"
+          ]
+        },
+        {
+          "name": "Dr. Grace Balogun",
+          "aliases": [
+            "Balogun"
+          ]
+        }
+      ],
+      "insurance_member_ids": [
+        "0HR1-YA8-CA93",
+        "44314784W"
+      ],
+      "distractors": {
+        "stopped_medications": [],
+        "old_strengths": [
+          {
+            "name": "sitagliptin",
+            "strength": "50 mg"
+          }
+        ],
+        "not_allergies": [
+          "codeine"
+        ],
+        "other_numbers": [
+          "366775",
+          "MEDDPRIME",
+          "Rx 9580976"
+        ]
+      }
+    }
+  ]
+}

@@ -1,0 +1,197 @@
+{
+  "id": "b07-kowalczyk",
+  "synthetic": true,
+  "patients": [
+    "Babcia (Halina Kowalczyk)"
+  ],
+  "plan": {
+    "file": "plan.md",
+    "roster": [
+      {
+        "name": "June",
+        "aliases": [
+          "June",
+          "June Kowalczyk",
+          "Junebug"
+        ],
+        "relation": "granddaughter"
+      },
+      {
+        "name": "Sam",
+        "aliases": [
+          "Sam",
+          "Sam Kowalczyk",
+          "Sammy"
+        ],
+        "relation": "grandson"
+      },
+      {
+        "name": "Marcus",
+        "aliases": [
+          "Marcus",
+          "Marcus Kowalczyk",
+          "Marc"
+        ],
+        "relation": "son"
+      },
+      {
+        "name": "Ben",
+        "aliases": [
+          "Ben",
+          "Ben Kowalczyk",
+          "Benji"
+        ],
+        "relation": "son"
+      },
+      {
+        "name": "Tom",
+        "aliases": [
+          "Tom",
+          "Tom Kowalczyk",
+          "Uncle Tommy"
+        ],
+        "relation": "brother"
+      },
+      {
+        "name": "Mrs. Albright",
+        "aliases": [
+          "Mrs. Albright"
+        ],
+        "relation": "the neighbor with the spare key"
+      }
+    ],
+    "weekday": [
+      "Sam",
+      "June",
+      "Marcus",
+      "Ben"
+    ],
+    "weekend": [
+      "Sam",
+      "June",
+      "Marcus",
+      "Ben"
+    ],
+    "not_called": [
+      "Mrs. Albright",
+      "Tom"
+    ],
+    "tricks": [
+      "weekend_same",
+      "struck_line",
+      "not_called_person",
+      "nicknames"
+    ]
+  },
+  "people": [
+    {
+      "file": "medical/babcia.md",
+      "name": "Halina Kowalczyk",
+      "label": "Babcia",
+      "medications": [
+        {
+          "name": "lamotrigine",
+          "aliases": [
+            "Lamictal"
+          ],
+          "strength": "100 mg"
+        },
+        {
+          "name": "levetiracetam",
+          "aliases": [
+            "Keppra"
+          ],
+          "strength": "500 mg"
+        },
+        {
+          "name": "clopidogrel",
+          "aliases": [
+            "Plavix"
+          ],
+          "strength": "75 mg"
+        },
+        {
+          "name": "nitroglycerin",
+          "aliases": [],
+          "strength": "0.4 mg"
+        }
+      ],
+      "allergies": [
+        {
+          "name": "erythromycin",
+          "aliases": []
+        },
+        {
+          "name": "sulfa drugs",
+          "aliases": [
+            "sulfa",
+            "sulfonamides",
+            "sulfa antibiotics"
+          ]
+        },
+        {
+          "name": "tetracycline",
+          "aliases": []
+        }
+      ],
+      "conditions": [
+        {
+          "name": "epilepsy",
+          "aliases": [
+            "seizures",
+            "seizure disorder"
+          ]
+        },
+        {
+          "name": "coronary artery disease",
+          "aliases": [
+            "CAD",
+            "heart disease",
+            "blocked arteries",
+            "coronary disease"
+          ]
+        }
+      ],
+      "doctors": [
+        {
+          "name": "Dr. Priya Strand",
+          "aliases": [
+            "Strand"
+          ]
+        },
+        {
+          "name": "Dr. Yusuf Restrepo",
+          "aliases": [
+            "Restrepo"
+          ]
+        },
+        {
+          "name": "Dr. Ingrid Solberg",
+          "aliases": [
+            "Solberg"
+          ]
+        }
+      ],
+      "insurance_member_ids": [
+        "0JW1-XE9-TK59",
+        "50040404H"
+      ],
+      "distractors": {
+        "stopped_medications": [],
+        "old_strengths": [
+          {
+            "name": "levetiracetam",
+            "strength": "750 mg"
+          }
+        ],
+        "not_allergies": [
+          "lactose",
+          "tramadol"
+        ],
+        "other_numbers": [
+          "380449"
+        ]
+      }
+    }
+  ]
+}

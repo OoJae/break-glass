@@ -1,0 +1,339 @@
+{
+  "id": "b12-delacroix",
+  "synthetic": true,
+  "patients": [
+    "Papa (Henri Delacroix)",
+    "Maman (Colette Delacroix)"
+  ],
+  "plan": {
+    "file": "plan.md",
+    "roster": [
+      {
+        "name": "Victor",
+        "aliases": [
+          "Victor",
+          "Victor Delacroix",
+          "Vic"
+        ],
+        "relation": "nephew"
+      },
+      {
+        "name": "Marcus",
+        "aliases": [
+          "Marcus",
+          "Marcus Delacroix",
+          "Marc"
+        ],
+        "relation": "son"
+      },
+      {
+        "name": "Sam",
+        "aliases": [
+          "Sam",
+          "Sam Delacroix",
+          "Sammy"
+        ],
+        "relation": "grandson"
+      },
+      {
+        "name": "Ada",
+        "aliases": [
+          "Ada",
+          "Ada Delacroix",
+          "Adaeze"
+        ],
+        "relation": "daughter"
+      },
+      {
+        "name": "Rosa",
+        "aliases": [
+          "Rosa",
+          "Rosa Delacroix"
+        ],
+        "relation": "sister"
+      },
+      {
+        "name": "Cousin Bea",
+        "aliases": [
+          "Cousin Bea"
+        ],
+        "relation": "a cousin overseas who likes updates afterwards"
+      }
+    ],
+    "weekday": [
+      "Rosa",
+      "Sam",
+      "Victor",
+      "Marcus"
+    ],
+    "weekend": [
+      "Marcus",
+      "Rosa",
+      "Victor",
+      "Sam"
+    ],
+    "not_called": [
+      "Cousin Bea"
+    ],
+    "tricks": [
+      "weekend_explicit",
+      "update_remove",
+      "not_called_person",
+      "nicknames"
+    ]
+  },
+  "people": [
+    {
+      "file": "medical/papa.md",
+      "name": "Henri Delacroix",
+      "label": "Papa",
+      "medications": [
+        {
+          "name": "gabapentin",
+          "aliases": [
+            "Neurontin"
+          ],
+          "strength": "300 mg"
+        },
+        {
+          "name": "apixaban",
+          "aliases": [
+            "Eliquis"
+          ],
+          "strength": "5 mg"
+        },
+        {
+          "name": "diltiazem",
+          "aliases": [],
+          "strength": "120 mg"
+        },
+        {
+          "name": "allopurinol",
+          "aliases": [
+            "Zyloprim"
+          ],
+          "strength": "300 mg"
+        },
+        {
+          "name": "spironolactone",
+          "aliases": [],
+          "strength": "25 mg"
+        }
+      ],
+      "allergies": [
+        {
+          "name": "cephalexin",
+          "aliases": [
+            "Keflex"
+          ]
+        }
+      ],
+      "conditions": [
+        {
+          "name": "peripheral neuropathy",
+          "aliases": [
+            "neuropathy",
+            "nerve pain",
+            "diabetic neuropathy"
+          ]
+        },
+        {
+          "name": "atrial fibrillation",
+          "aliases": [
+            "AFib",
+            "a-fib",
+            "A fib",
+            "irregular heartbeat",
+            "irregular heart rhythm"
+          ]
+        },
+        {
+          "name": "gout",
+          "aliases": []
+        },
+        {
+          "name": "heart failure",
+          "aliases": [
+            "congestive heart failure",
+            "CHF",
+            "weak heart"
+          ]
+        }
+      ],
+      "doctors": [
+        {
+          "name": "Dr. Hiroshi Abernathy",
+          "aliases": [
+            "Abernathy"
+          ]
+        },
+        {
+          "name": "Dr. Grace Nowak",
+          "aliases": [
+            "Nowak"
+          ]
+        },
+        {
+          "name": "Dr. Grace Bakshi",
+          "aliases": [
+            "Bakshi"
+          ]
+        },
+        {
+          "name": "Dr. Kwame Tanabe",
+          "aliases": [
+            "Tanabe"
+          ]
+        }
+      ],
+      "insurance_member_ids": [
+        "0W99-VF2-KX93",
+        "CPH008592393"
+      ],
+      "distractors": {
+        "stopped_medications": [
+          {
+            "name": "warfarin",
+            "strength": "5 mg"
+          }
+        ],
+        "old_strengths": [],
+        "not_allergies": [
+          "lactose"
+        ],
+        "other_numbers": [
+          "73404",
+          "054698",
+          "ADV",
+          "Rx 7253065"
+        ]
+      }
+    },
+    {
+      "file": "medical/maman.md",
+      "name": "Colette Delacroix",
+      "label": "Maman",
+      "medications": [
+        {
+          "name": "alendronate",
+          "aliases": [
+            "Fosamax"
+          ],
+          "strength": "70 mg"
+        },
+        {
+          "name": "carbidopa-levodopa",
+          "aliases": [
+            "Sinemet",
+            "carbidopa levodopa",
+            "carbidopa/levodopa"
+          ],
+          "strength": "25/100 mg"
+        },
+        {
+          "name": "allopurinol",
+          "aliases": [
+            "Zyloprim"
+          ],
+          "strength": "300 mg"
+        },
+        {
+          "name": "albuterol",
+          "aliases": [],
+          "strength": "90 mcg"
+        },
+        {
+          "name": "tiotropium",
+          "aliases": [
+            "Spiriva"
+          ],
+          "strength": "18 mcg"
+        }
+      ],
+      "allergies": [
+        {
+          "name": "erythromycin",
+          "aliases": []
+        }
+      ],
+      "conditions": [
+        {
+          "name": "osteoporosis",
+          "aliases": [
+            "bone loss",
+            "thin bones",
+            "brittle bones"
+          ]
+        },
+        {
+          "name": "Parkinson's disease",
+          "aliases": [
+            "Parkinson's",
+            "Parkinsons",
+            "Parkinson disease"
+          ]
+        },
+        {
+          "name": "gout",
+          "aliases": []
+        },
+        {
+          "name": "COPD",
+          "aliases": [
+            "emphysema",
+            "chronic obstructive pulmonary disease",
+            "lung disease"
+          ]
+        }
+      ],
+      "doctors": [
+        {
+          "name": "Dr. Ingrid MacLeod",
+          "aliases": [
+            "MacLeod"
+          ]
+        },
+        {
+          "name": "Dr. Yusuf Balogun",
+          "aliases": [
+            "Balogun"
+          ]
+        },
+        {
+          "name": "Dr. Viktor Rahimi",
+          "aliases": [
+            "Rahimi"
+          ]
+        },
+        {
+          "name": "Dr. Raj Restrepo",
+          "aliases": [
+            "Restrepo"
+          ]
+        }
+      ],
+      "insurance_member_ids": [
+        "0MN1-K38-UW29",
+        "CPH643633939"
+      ],
+      "distractors": {
+        "stopped_medications": [],
+        "old_strengths": [
+          {
+            "name": "allopurinol",
+            "strength": "100 mg"
+          }
+        ],
+        "not_allergies": [
+          "mushrooms"
+        ],
+        "other_numbers": [
+          "25905",
+          "636061",
+          "9999",
+          "56004814"
+        ]
+      }
+    }
+  ]
+}

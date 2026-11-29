@@ -1,0 +1,320 @@
+{
+  "id": "b19-yamada",
+  "synthetic": true,
+  "patients": [
+    "Otōsan (Hiro Yamada)",
+    "Okāsan (Yuki Yamada)"
+  ],
+  "plan": {
+    "file": "plan.md",
+    "roster": [
+      {
+        "name": "Victor",
+        "aliases": [
+          "Victor",
+          "Victor Yamada",
+          "Vic"
+        ],
+        "relation": "nephew"
+      },
+      {
+        "name": "Ada",
+        "aliases": [
+          "Ada",
+          "Ada Yamada",
+          "Adaeze"
+        ],
+        "relation": "daughter"
+      },
+      {
+        "name": "June",
+        "aliases": [
+          "June",
+          "June Yamada",
+          "Junebug"
+        ],
+        "relation": "granddaughter"
+      },
+      {
+        "name": "Iris",
+        "aliases": [
+          "Iris",
+          "Iris Yamada"
+        ],
+        "relation": "niece"
+      },
+      {
+        "name": "Rosa",
+        "aliases": [
+          "Rosa",
+          "Rosa Yamada"
+        ],
+        "relation": "sister"
+      },
+      {
+        "name": "Clara",
+        "aliases": [
+          "Clara",
+          "Clara Yamada",
+          "Clary"
+        ],
+        "relation": "daughter"
+      },
+      {
+        "name": "Pastor Okoye",
+        "aliases": [
+          "Pastor Okoye"
+        ],
+        "relation": "the pastor"
+      }
+    ],
+    "weekday": [
+      "Rosa",
+      "Victor",
+      "Iris",
+      "Ada",
+      "June"
+    ],
+    "weekend": [
+      "Rosa",
+      "Victor",
+      "Iris",
+      "Ada",
+      "June"
+    ],
+    "not_called": [
+      "Pastor Okoye",
+      "Clara"
+    ],
+    "tricks": [
+      "weekend_same",
+      "struck_line",
+      "not_called_person",
+      "nicknames"
+    ]
+  },
+  "people": [
+    {
+      "file": "medical/otosan.md",
+      "name": "Hiro Yamada",
+      "label": "Otōsan",
+      "medications": [
+        {
+          "name": "lamotrigine",
+          "aliases": [
+            "Lamictal"
+          ],
+          "strength": "100 mg"
+        },
+        {
+          "name": "levetiracetam",
+          "aliases": [
+            "Keppra"
+          ],
+          "strength": "500 mg"
+        },
+        {
+          "name": "levothyroxine",
+          "aliases": [
+            "Synthroid"
+          ],
+          "strength": "75 mcg"
+        }
+      ],
+      "allergies": [],
+      "conditions": [
+        {
+          "name": "epilepsy",
+          "aliases": [
+            "seizures",
+            "seizure disorder"
+          ]
+        },
+        {
+          "name": "hypothyroidism",
+          "aliases": [
+            "underactive thyroid",
+            "low thyroid",
+            "thyroid"
+          ]
+        }
+      ],
+      "doctors": [
+        {
+          "name": "Dr. Olu Feld",
+          "aliases": [
+            "Feld"
+          ]
+        },
+        {
+          "name": "Dr. Ingrid Lindgren",
+          "aliases": [
+            "Lindgren"
+          ]
+        },
+        {
+          "name": "Dr. Raj Strand",
+          "aliases": [
+            "Strand"
+          ]
+        }
+      ],
+      "insurance_member_ids": [
+        "0CH3-D71-TJ61",
+        "28015303J"
+      ],
+      "distractors": {
+        "stopped_medications": [],
+        "old_strengths": [
+          {
+            "name": "levothyroxine",
+            "strength": "50 mcg"
+          }
+        ],
+        "not_allergies": [
+          "ibuprofen",
+          "tramadol"
+        ],
+        "other_numbers": [
+          "451106",
+          "87765305"
+        ]
+      }
+    },
+    {
+      "file": "medical/okasan.md",
+      "name": "Yuki Yamada",
+      "label": "Okāsan",
+      "medications": [
+        {
+          "name": "atorvastatin",
+          "aliases": [
+            "Lipitor"
+          ],
+          "strength": "20 mg"
+        },
+        {
+          "name": "sitagliptin",
+          "aliases": [
+            "Januvia"
+          ],
+          "strength": "100 mg"
+        },
+        {
+          "name": "latanoprost",
+          "aliases": [
+            "Xalatan"
+          ],
+          "strength": "0.005%"
+        },
+        {
+          "name": "allopurinol",
+          "aliases": [
+            "Zyloprim"
+          ],
+          "strength": "300 mg"
+        }
+      ],
+      "allergies": [
+        {
+          "name": "cephalexin",
+          "aliases": [
+            "Keflex"
+          ]
+        },
+        {
+          "name": "ciprofloxacin",
+          "aliases": [
+            "Cipro"
+          ]
+        },
+        {
+          "name": "iodine contrast dye",
+          "aliases": [
+            "contrast dye",
+            "IV contrast",
+            "iodinated contrast",
+            "iodine contrast"
+          ]
+        }
+      ],
+      "conditions": [
+        {
+          "name": "high cholesterol",
+          "aliases": [
+            "hyperlipidemia",
+            "cholesterol",
+            "high lipids"
+          ]
+        },
+        {
+          "name": "type 2 diabetes",
+          "aliases": [
+            "diabetes",
+            "type II diabetes",
+            "diabetes type 2",
+            "T2D",
+            "diabetes mellitus"
+          ]
+        },
+        {
+          "name": "glaucoma",
+          "aliases": []
+        },
+        {
+          "name": "gout",
+          "aliases": []
+        }
+      ],
+      "doctors": [
+        {
+          "name": "Dr. Hiroshi Iyer",
+          "aliases": [
+            "Iyer"
+          ]
+        },
+        {
+          "name": "Dr. Beatriz Demir",
+          "aliases": [
+            "Demir"
+          ]
+        },
+        {
+          "name": "Dr. Lena Okwu",
+          "aliases": [
+            "Okwu"
+          ]
+        },
+        {
+          "name": "Dr. Helen Whitcombe",
+          "aliases": [
+            "Whitcombe"
+          ]
+        }
+      ],
+      "insurance_member_ids": [
+        "0CC2-KC9-QK19",
+        "28416454U"
+      ],
+      "distractors": {
+        "stopped_medications": [
+          {
+            "name": "simvastatin",
+            "strength": "40 mg"
+          }
+        ],
+        "old_strengths": [
+          {
+            "name": "allopurinol",
+            "strength": "100 mg"
+          }
+        ],
+        "not_allergies": [],
+        "other_numbers": [
+          "866872",
+          "ADV"
+        ]
+      }
+    }
+  ]
+}

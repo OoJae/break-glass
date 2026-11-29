@@ -1,0 +1,293 @@
+{
+  "id": "b13-mwangi",
+  "synthetic": true,
+  "patients": [
+    "Dad (Joseph Mwangi)",
+    "Mom (Wanjiru Mwangi)"
+  ],
+  "plan": {
+    "file": "plan.md",
+    "roster": [
+      {
+        "name": "Ben",
+        "aliases": [
+          "Ben",
+          "Ben Mwangi",
+          "Benji"
+        ],
+        "relation": "son"
+      },
+      {
+        "name": "Ada",
+        "aliases": [
+          "Ada",
+          "Ada Mwangi",
+          "Adaeze"
+        ],
+        "relation": "daughter"
+      },
+      {
+        "name": "Leo",
+        "aliases": [
+          "Leo",
+          "Leo Mwangi",
+          "Leon"
+        ],
+        "relation": "brother"
+      },
+      {
+        "name": "Pearl",
+        "aliases": [
+          "Pearl",
+          "Pearl Mwangi"
+        ],
+        "relation": "family friend"
+      },
+      {
+        "name": "June",
+        "aliases": [
+          "June",
+          "June Mwangi",
+          "Junebug"
+        ],
+        "relation": "granddaughter"
+      },
+      {
+        "name": "Linh",
+        "aliases": [
+          "Linh"
+        ],
+        "relation": "the home health aide, who works weekdays 9 to 1"
+      }
+    ],
+    "weekday": [
+      "Leo",
+      "Ada",
+      "Pearl",
+      "Ben"
+    ],
+    "weekend": [
+      "Leo",
+      "Ada",
+      "Pearl",
+      "Ben"
+    ],
+    "not_called": [
+      "Linh",
+      "June"
+    ],
+    "tricks": [
+      "weekend_same",
+      "struck_line",
+      "not_called_person",
+      "nicknames"
+    ]
+  },
+  "people": [
+    {
+      "file": "medical/dad.md",
+      "name": "Joseph Mwangi",
+      "label": "Dad",
+      "medications": [
+        {
+          "name": "sertraline",
+          "aliases": [
+            "Zoloft"
+          ],
+          "strength": "50 mg"
+        },
+        {
+          "name": "apixaban",
+          "aliases": [
+            "Eliquis"
+          ],
+          "strength": "5 mg"
+        },
+        {
+          "name": "allopurinol",
+          "aliases": [
+            "Zyloprim"
+          ],
+          "strength": "300 mg"
+        },
+        {
+          "name": "hydrochlorothiazide",
+          "aliases": [],
+          "strength": "25 mg"
+        },
+        {
+          "name": "lisinopril",
+          "aliases": [],
+          "strength": "10 mg"
+        }
+      ],
+      "allergies": [
+        {
+          "name": "cephalexin",
+          "aliases": [
+            "Keflex"
+          ]
+        },
+        {
+          "name": "ciprofloxacin",
+          "aliases": [
+            "Cipro"
+          ]
+        }
+      ],
+      "conditions": [
+        {
+          "name": "depression",
+          "aliases": [
+            "depressed",
+            "low mood",
+            "major depression"
+          ]
+        },
+        {
+          "name": "atrial fibrillation",
+          "aliases": [
+            "AFib",
+            "a-fib",
+            "A fib",
+            "irregular heartbeat",
+            "irregular heart rhythm"
+          ]
+        },
+        {
+          "name": "gout",
+          "aliases": []
+        },
+        {
+          "name": "high blood pressure",
+          "aliases": [
+            "hypertension",
+            "blood pressure",
+            "HBP",
+            "HTN"
+          ]
+        }
+      ],
+      "doctors": [
+        {
+          "name": "Dr. Grace Rahimi",
+          "aliases": [
+            "Rahimi"
+          ]
+        },
+        {
+          "name": "Dr. Grace Tanabe",
+          "aliases": [
+            "Tanabe"
+          ]
+        },
+        {
+          "name": "Dr. Viktor Abernathy",
+          "aliases": [
+            "Abernathy"
+          ]
+        },
+        {
+          "name": "Dr. Ana Whitcombe",
+          "aliases": [
+            "Whitcombe"
+          ]
+        }
+      ],
+      "insurance_member_ids": [
+        "0XV5-UM6-VH70",
+        "HVM-331-41229",
+        "LSC-MFQK-9035"
+      ],
+      "distractors": {
+        "stopped_medications": [
+          {
+            "name": "paroxetine",
+            "strength": "20 mg"
+          }
+        ],
+        "old_strengths": [],
+        "not_allergies": [
+          "tramadol"
+        ],
+        "other_numbers": [
+          "57942",
+          "07233",
+          "924626",
+          "9999",
+          "74367506",
+          "Rx 5948966"
+        ]
+      }
+    },
+    {
+      "file": "medical/mom.md",
+      "name": "Wanjiru Mwangi",
+      "label": "Mom",
+      "medications": [
+        {
+          "name": "carvedilol",
+          "aliases": [
+            "Coreg"
+          ],
+          "strength": "6.25 mg"
+        },
+        {
+          "name": "latanoprost",
+          "aliases": [
+            "Xalatan"
+          ],
+          "strength": "0.005%"
+        }
+      ],
+      "allergies": [],
+      "conditions": [
+        {
+          "name": "heart failure",
+          "aliases": [
+            "congestive heart failure",
+            "CHF",
+            "weak heart"
+          ]
+        },
+        {
+          "name": "glaucoma",
+          "aliases": []
+        }
+      ],
+      "doctors": [
+        {
+          "name": "Dr. Farah Carvalho",
+          "aliases": [
+            "Carvalho"
+          ]
+        },
+        {
+          "name": "Dr. Samuel Petrenko",
+          "aliases": [
+            "Petrenko"
+          ]
+        },
+        {
+          "name": "Dr. Priya Okwu",
+          "aliases": [
+            "Okwu"
+          ]
+        }
+      ],
+      "insurance_member_ids": [
+        "0C32-K32-VC02",
+        "83462172T"
+      ],
+      "distractors": {
+        "stopped_medications": [],
+        "old_strengths": [],
+        "not_allergies": [],
+        "other_numbers": [
+          "285432",
+          "ADV"
+        ]
+      }
+    }
+  ]
+}

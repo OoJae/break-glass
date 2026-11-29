@@ -1,0 +1,286 @@
+{
+  "id": "b11-achterberg",
+  "synthetic": true,
+  "patients": [
+    "Dad (Pieter Achterberg)",
+    "Mom (Anneke Achterberg)"
+  ],
+  "plan": {
+    "file": "plan.md",
+    "roster": [
+      {
+        "name": "Victor",
+        "aliases": [
+          "Victor",
+          "Victor Achterberg",
+          "Vic"
+        ],
+        "relation": "nephew"
+      },
+      {
+        "name": "Felix",
+        "aliases": [
+          "Felix",
+          "Felix Achterberg"
+        ],
+        "relation": "son-in-law"
+      },
+      {
+        "name": "Hana",
+        "aliases": [
+          "Hana",
+          "Hana Achterberg"
+        ],
+        "relation": "daughter-in-law"
+      },
+      {
+        "name": "Rosa",
+        "aliases": [
+          "Rosa",
+          "Rosa Achterberg"
+        ],
+        "relation": "sister"
+      },
+      {
+        "name": "Mr. Petrakis",
+        "aliases": [
+          "Mr. Petrakis"
+        ],
+        "relation": "the neighbor across the street who has a key"
+      }
+    ],
+    "weekday": [
+      "Victor",
+      "Hana",
+      "Felix"
+    ],
+    "weekend": [
+      "Victor",
+      "Rosa",
+      "Hana",
+      "Felix"
+    ],
+    "not_called": [
+      "Mr. Petrakis"
+    ],
+    "tricks": [
+      "weekend_extra_person",
+      "not_called_person",
+      "nicknames"
+    ]
+  },
+  "people": [
+    {
+      "file": "medical/dad.md",
+      "name": "Pieter Achterberg",
+      "label": "Dad",
+      "medications": [
+        {
+          "name": "pantoprazole",
+          "aliases": [
+            "Protonix"
+          ],
+          "strength": "40 mg"
+        },
+        {
+          "name": "latanoprost",
+          "aliases": [
+            "Xalatan"
+          ],
+          "strength": "0.005%"
+        },
+        {
+          "name": "tamsulosin",
+          "aliases": [
+            "Flomax"
+          ],
+          "strength": "0.4 mg"
+        },
+        {
+          "name": "finasteride",
+          "aliases": [],
+          "strength": "5 mg"
+        }
+      ],
+      "allergies": [
+        {
+          "name": "tetracycline",
+          "aliases": []
+        },
+        {
+          "name": "shellfish",
+          "aliases": [
+            "shrimp",
+            "seafood"
+          ]
+        }
+      ],
+      "conditions": [
+        {
+          "name": "acid reflux",
+          "aliases": [
+            "GERD",
+            "reflux",
+            "heartburn",
+            "gastroesophageal reflux"
+          ]
+        },
+        {
+          "name": "glaucoma",
+          "aliases": []
+        },
+        {
+          "name": "enlarged prostate",
+          "aliases": [
+            "BPH",
+            "prostate",
+            "benign prostatic hyperplasia"
+          ]
+        }
+      ],
+      "doctors": [
+        {
+          "name": "Dr. Diego Solberg",
+          "aliases": [
+            "Solberg"
+          ]
+        },
+        {
+          "name": "Dr. Noor Tanabe",
+          "aliases": [
+            "Tanabe"
+          ]
+        },
+        {
+          "name": "Dr. Samuel Achebe",
+          "aliases": [
+            "Achebe"
+          ]
+        },
+        {
+          "name": "Dr. Marco Adeyemi",
+          "aliases": [
+            "Adeyemi"
+          ]
+        }
+      ],
+      "insurance_member_ids": [
+        "0CA3-VQ0-FW71",
+        "HVM-451-03122",
+        "LSC-95HY-4317"
+      ],
+      "distractors": {
+        "stopped_medications": [],
+        "old_strengths": [],
+        "not_allergies": [],
+        "other_numbers": [
+          "41340",
+          "96344",
+          "045386",
+          "CPHRX",
+          "83091148"
+        ]
+      }
+    },
+    {
+      "file": "medical/mom.md",
+      "name": "Anneke Achterberg",
+      "label": "Mom",
+      "medications": [
+        {
+          "name": "latanoprost",
+          "aliases": [
+            "Xalatan"
+          ],
+          "strength": "0.005%"
+        },
+        {
+          "name": "gabapentin",
+          "aliases": [
+            "Neurontin"
+          ],
+          "strength": "300 mg"
+        },
+        {
+          "name": "carbidopa-levodopa",
+          "aliases": [
+            "Sinemet",
+            "carbidopa levodopa",
+            "carbidopa/levodopa"
+          ],
+          "strength": "25/100 mg"
+        }
+      ],
+      "allergies": [
+        {
+          "name": "morphine",
+          "aliases": []
+        }
+      ],
+      "conditions": [
+        {
+          "name": "glaucoma",
+          "aliases": []
+        },
+        {
+          "name": "peripheral neuropathy",
+          "aliases": [
+            "neuropathy",
+            "nerve pain",
+            "diabetic neuropathy"
+          ]
+        },
+        {
+          "name": "Parkinson's disease",
+          "aliases": [
+            "Parkinson's",
+            "Parkinsons",
+            "Parkinson disease"
+          ]
+        }
+      ],
+      "doctors": [
+        {
+          "name": "Dr. Grace Kaczmarek",
+          "aliases": [
+            "Kaczmarek"
+          ]
+        },
+        {
+          "name": "Dr. Beatriz Okwu",
+          "aliases": [
+            "Okwu"
+          ]
+        },
+        {
+          "name": "Dr. Miriam Iyer",
+          "aliases": [
+            "Iyer"
+          ]
+        }
+      ],
+      "insurance_member_ids": [
+        "0HW3-T98-NA47",
+        "CPH086327522"
+      ],
+      "distractors": {
+        "stopped_medications": [],
+        "old_strengths": [
+          {
+            "name": "gabapentin",
+            "strength": "100 mg"
+          }
+        ],
+        "not_allergies": [
+          "codeine"
+        ],
+        "other_numbers": [
+          "15411",
+          "324222",
+          "CPHRX",
+          "Rx 3548924"
+        ]
+      }
+    }
+  ]
+}

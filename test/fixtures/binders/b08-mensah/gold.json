@@ -1,0 +1,219 @@
+{
+  "id": "b08-mensah",
+  "synthetic": true,
+  "patients": [
+    "Dad (Kofi Mensah)"
+  ],
+  "plan": {
+    "file": "plan.md",
+    "roster": [
+      {
+        "name": "Marcus",
+        "aliases": [
+          "Marcus",
+          "Marcus Mensah",
+          "Marc"
+        ],
+        "relation": "son"
+      },
+      {
+        "name": "Pearl",
+        "aliases": [
+          "Pearl",
+          "Pearl Mensah"
+        ],
+        "relation": "family friend"
+      },
+      {
+        "name": "Victor",
+        "aliases": [
+          "Victor",
+          "Victor Mensah",
+          "Vic"
+        ],
+        "relation": "nephew"
+      },
+      {
+        "name": "Ada",
+        "aliases": [
+          "Ada",
+          "Ada Mensah",
+          "Adaeze"
+        ],
+        "relation": "daughter"
+      },
+      {
+        "name": "Clara",
+        "aliases": [
+          "Clara",
+          "Clara Mensah",
+          "Clary"
+        ],
+        "relation": "daughter"
+      },
+      {
+        "name": "Mrs. Albright",
+        "aliases": [
+          "Mrs. Albright"
+        ],
+        "relation": "the neighbor with the spare key"
+      }
+    ],
+    "weekday": [
+      "Ada",
+      "Victor",
+      "Clara",
+      "Marcus",
+      "Pearl"
+    ],
+    "weekend": [
+      "Clara",
+      "Victor",
+      "Marcus",
+      "Ada",
+      "Pearl"
+    ],
+    "not_called": [
+      "Mrs. Albright"
+    ],
+    "tricks": [
+      "weekend_swap",
+      "update_front",
+      "not_called_person",
+      "nicknames"
+    ]
+  },
+  "people": [
+    {
+      "file": "medical/dad.md",
+      "name": "Kofi Mensah",
+      "label": "Dad",
+      "medications": [
+        {
+          "name": "nitroglycerin",
+          "aliases": [],
+          "strength": "0.4 mg"
+        },
+        {
+          "name": "clopidogrel",
+          "aliases": [
+            "Plavix"
+          ],
+          "strength": "75 mg"
+        },
+        {
+          "name": "allopurinol",
+          "aliases": [
+            "Zyloprim"
+          ],
+          "strength": "300 mg"
+        },
+        {
+          "name": "sitagliptin",
+          "aliases": [
+            "Januvia"
+          ],
+          "strength": "100 mg"
+        }
+      ],
+      "allergies": [
+        {
+          "name": "erythromycin",
+          "aliases": []
+        },
+        {
+          "name": "penicillin",
+          "aliases": [
+            "PCN",
+            "penicillins"
+          ]
+        },
+        {
+          "name": "tetracycline",
+          "aliases": []
+        }
+      ],
+      "conditions": [
+        {
+          "name": "coronary artery disease",
+          "aliases": [
+            "CAD",
+            "heart disease",
+            "blocked arteries",
+            "coronary disease"
+          ]
+        },
+        {
+          "name": "gout",
+          "aliases": []
+        },
+        {
+          "name": "type 2 diabetes",
+          "aliases": [
+            "diabetes",
+            "type II diabetes",
+            "diabetes type 2",
+            "T2D",
+            "diabetes mellitus"
+          ]
+        }
+      ],
+      "doctors": [
+        {
+          "name": "Dr. Clara Rahimi",
+          "aliases": [
+            "Rahimi"
+          ]
+        },
+        {
+          "name": "Dr. Viktor Nowak",
+          "aliases": [
+            "Nowak"
+          ]
+        },
+        {
+          "name": "Dr. Lena Whitcombe",
+          "aliases": [
+            "Whitcombe"
+          ]
+        },
+        {
+          "name": "Dr. Diego MacLeod",
+          "aliases": [
+            "MacLeod"
+          ]
+        }
+      ],
+      "insurance_member_ids": [
+        "0GV9-N39-FU46",
+        "HVM-368-11766",
+        "LSC-V6EW-9026"
+      ],
+      "distractors": {
+        "stopped_medications": [
+          {
+            "name": "glipizide",
+            "strength": "5 mg"
+          }
+        ],
+        "old_strengths": [
+          {
+            "name": "allopurinol",
+            "strength": "100 mg"
+          }
+        ],
+        "not_allergies": [
+          "codeine",
+          "ibuprofen"
+        ],
+        "other_numbers": [
+          "44329",
+          "50504",
+          "393714",
+          "34811343",
+          "Rx 8593263"
+        ]
+      }
+    }
+  ]
+}

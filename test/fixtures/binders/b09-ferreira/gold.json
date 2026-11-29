@@ -1,0 +1,155 @@
+{
+  "id": "b09-ferreira",
+  "synthetic": true,
+  "patients": [
+    "Mãe (Rosa Ferreira)"
+  ],
+  "plan": {
+    "file": "plan.md",
+    "roster": [
+      {
+        "name": "Ada",
+        "aliases": [
+          "Ada",
+          "Ada Ferreira",
+          "Adaeze"
+        ],
+        "relation": "daughter"
+      },
+      {
+        "name": "Ruth",
+        "aliases": [
+          "Ruth",
+          "Ruth Ferreira",
+          "Aunt Ruthie"
+        ],
+        "relation": "sister"
+      },
+      {
+        "name": "Marcus",
+        "aliases": [
+          "Marcus",
+          "Marcus Ferreira",
+          "Marc"
+        ],
+        "relation": "son"
+      },
+      {
+        "name": "Cousin Bea",
+        "aliases": [
+          "Cousin Bea"
+        ],
+        "relation": "a cousin overseas who likes updates afterwards"
+      }
+    ],
+    "weekday": [
+      "Marcus",
+      "Ada",
+      "Ruth"
+    ],
+    "weekend": [
+      "Ruth",
+      "Marcus",
+      "Ada"
+    ],
+    "not_called": [
+      "Cousin Bea"
+    ],
+    "tricks": [
+      "weekend_front",
+      "not_called_person",
+      "nicknames"
+    ]
+  },
+  "people": [
+    {
+      "file": "medical/mae.md",
+      "name": "Rosa Ferreira",
+      "label": "Mãe",
+      "medications": [
+        {
+          "name": "nitroglycerin",
+          "aliases": [],
+          "strength": "0.4 mg"
+        },
+        {
+          "name": "clopidogrel",
+          "aliases": [
+            "Plavix"
+          ],
+          "strength": "75 mg"
+        },
+        {
+          "name": "mirtazapine",
+          "aliases": [],
+          "strength": "15 mg"
+        }
+      ],
+      "allergies": [
+        {
+          "name": "cephalexin",
+          "aliases": [
+            "Keflex"
+          ]
+        }
+      ],
+      "conditions": [
+        {
+          "name": "coronary artery disease",
+          "aliases": [
+            "CAD",
+            "heart disease",
+            "blocked arteries",
+            "coronary disease"
+          ]
+        },
+        {
+          "name": "depression",
+          "aliases": [
+            "depressed",
+            "low mood",
+            "major depression"
+          ]
+        }
+      ],
+      "doctors": [
+        {
+          "name": "Dr. Esther Lindgren",
+          "aliases": [
+            "Lindgren"
+          ]
+        },
+        {
+          "name": "Dr. Desmond Feld",
+          "aliases": [
+            "Feld"
+          ]
+        },
+        {
+          "name": "Dr. Desmond Whitcombe",
+          "aliases": [
+            "Whitcombe"
+          ]
+        }
+      ],
+      "insurance_member_ids": [
+        "0W21-HJ5-WA58",
+        "CPH333131309"
+      ],
+      "distractors": {
+        "stopped_medications": [],
+        "old_strengths": [],
+        "not_allergies": [
+          "codeine",
+          "lactose"
+        ],
+        "other_numbers": [
+          "20698",
+          "044935",
+          "LSCRX",
+          "80145842"
+        ]
+      }
+    }
+  ]
+}

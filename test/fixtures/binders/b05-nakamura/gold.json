@@ -1,0 +1,193 @@
+{
+  "id": "b05-nakamura",
+  "synthetic": true,
+  "patients": [
+    "Grandpa (Kenji Nakamura)"
+  ],
+  "plan": {
+    "file": "plan.md",
+    "roster": [
+      {
+        "name": "Rosa",
+        "aliases": [
+          "Rosa",
+          "Rosa Nakamura"
+        ],
+        "relation": "sister"
+      },
+      {
+        "name": "Iris",
+        "aliases": [
+          "Iris",
+          "Iris Nakamura"
+        ],
+        "relation": "niece"
+      },
+      {
+        "name": "Dev",
+        "aliases": [
+          "Dev",
+          "Dev Nakamura",
+          "Devvy"
+        ],
+        "relation": "son"
+      },
+      {
+        "name": "Sam",
+        "aliases": [
+          "Sam",
+          "Sam Nakamura",
+          "Sammy"
+        ],
+        "relation": "grandson"
+      },
+      {
+        "name": "Owen",
+        "aliases": [
+          "Owen",
+          "Owen Nakamura"
+        ],
+        "relation": "grandson"
+      },
+      {
+        "name": "Tom",
+        "aliases": [
+          "Tom",
+          "Tom Nakamura",
+          "Uncle Tommy"
+        ],
+        "relation": "brother"
+      },
+      {
+        "name": "Mrs. Albright",
+        "aliases": [
+          "Mrs. Albright"
+        ],
+        "relation": "the neighbor with the spare key"
+      }
+    ],
+    "weekday": [
+      "Dev",
+      "Sam",
+      "Iris",
+      "Owen",
+      "Rosa"
+    ],
+    "weekend": [
+      "Dev",
+      "Tom",
+      "Sam",
+      "Iris",
+      "Owen",
+      "Rosa"
+    ],
+    "not_called": [
+      "Mrs. Albright"
+    ],
+    "tricks": [
+      "weekend_extra_person",
+      "not_called_person",
+      "nicknames"
+    ]
+  },
+  "people": [
+    {
+      "file": "medical/grandpa.md",
+      "name": "Kenji Nakamura",
+      "label": "Grandpa",
+      "medications": [
+        {
+          "name": "sertraline",
+          "aliases": [
+            "Zoloft"
+          ],
+          "strength": "50 mg"
+        },
+        {
+          "name": "furosemide",
+          "aliases": [
+            "Lasix"
+          ],
+          "strength": "20 mg"
+        }
+      ],
+      "allergies": [
+        {
+          "name": "amoxicillin",
+          "aliases": []
+        },
+        {
+          "name": "erythromycin",
+          "aliases": []
+        }
+      ],
+      "conditions": [
+        {
+          "name": "depression",
+          "aliases": [
+            "depressed",
+            "low mood",
+            "major depression"
+          ]
+        },
+        {
+          "name": "heart failure",
+          "aliases": [
+            "congestive heart failure",
+            "CHF",
+            "weak heart"
+          ]
+        }
+      ],
+      "doctors": [
+        {
+          "name": "Dr. Miriam Nowak",
+          "aliases": [
+            "Nowak"
+          ]
+        },
+        {
+          "name": "Dr. Kwame Iyer",
+          "aliases": [
+            "Iyer"
+          ]
+        },
+        {
+          "name": "Dr. Viktor Bakshi",
+          "aliases": [
+            "Bakshi"
+          ]
+        }
+      ],
+      "insurance_member_ids": [
+        "0P96-N25-GW37",
+        "HVM-106-14669",
+        "LSC-T937-3596"
+      ],
+      "distractors": {
+        "stopped_medications": [
+          {
+            "name": "paroxetine",
+            "strength": "20 mg"
+          }
+        ],
+        "old_strengths": [
+          {
+            "name": "sertraline",
+            "strength": "100 mg"
+          }
+        ],
+        "not_allergies": [
+          "mushrooms",
+          "ibuprofen"
+        ],
+        "other_numbers": [
+          "39026",
+          "42887",
+          "311780",
+          "MEDDPRIME"
+        ]
+      }
+    }
+  ]
+}

@@ -1,0 +1,338 @@
+{
+  "id": "b18-whitlock",
+  "synthetic": true,
+  "patients": [
+    "Dad (Gerald Whitlock)",
+    "Mom (Dorothy Whitlock)"
+  ],
+  "plan": {
+    "file": "plan.md",
+    "roster": [
+      {
+        "name": "Ben",
+        "aliases": [
+          "Ben",
+          "Ben Whitlock",
+          "Benji"
+        ],
+        "relation": "son"
+      },
+      {
+        "name": "Marcus",
+        "aliases": [
+          "Marcus",
+          "Marcus Whitlock",
+          "Marc"
+        ],
+        "relation": "son"
+      },
+      {
+        "name": "Iris",
+        "aliases": [
+          "Iris",
+          "Iris Whitlock"
+        ],
+        "relation": "niece"
+      },
+      {
+        "name": "Tom",
+        "aliases": [
+          "Tom",
+          "Tom Whitlock",
+          "Uncle Tommy"
+        ],
+        "relation": "brother"
+      },
+      {
+        "name": "Pastor Okoye",
+        "aliases": [
+          "Pastor Okoye"
+        ],
+        "relation": "the pastor"
+      }
+    ],
+    "weekday": [
+      "Tom",
+      "Iris",
+      "Ben"
+    ],
+    "weekend": [
+      "Ben",
+      "Tom",
+      "Iris"
+    ],
+    "not_called": [
+      "Pastor Okoye"
+    ],
+    "tricks": [
+      "weekend_explicit",
+      "update_remove",
+      "not_called_person",
+      "nicknames"
+    ]
+  },
+  "people": [
+    {
+      "file": "medical/dad.md",
+      "name": "Gerald Whitlock",
+      "label": "Dad",
+      "medications": [
+        {
+          "name": "allopurinol",
+          "aliases": [
+            "Zyloprim"
+          ],
+          "strength": "300 mg"
+        },
+        {
+          "name": "fluticasone-salmeterol",
+          "aliases": [
+            "Advair",
+            "fluticasone salmeterol",
+            "fluticasone/salmeterol"
+          ],
+          "strength": "250/50 mcg"
+        },
+        {
+          "name": "montelukast",
+          "aliases": [
+            "Singulair"
+          ],
+          "strength": "10 mg"
+        },
+        {
+          "name": "sertraline",
+          "aliases": [
+            "Zoloft"
+          ],
+          "strength": "50 mg"
+        },
+        {
+          "name": "alendronate",
+          "aliases": [
+            "Fosamax"
+          ],
+          "strength": "70 mg"
+        }
+      ],
+      "allergies": [
+        {
+          "name": "amoxicillin",
+          "aliases": []
+        },
+        {
+          "name": "sulfa drugs",
+          "aliases": [
+            "sulfa",
+            "sulfonamides",
+            "sulfa antibiotics"
+          ]
+        }
+      ],
+      "conditions": [
+        {
+          "name": "gout",
+          "aliases": []
+        },
+        {
+          "name": "asthma",
+          "aliases": []
+        },
+        {
+          "name": "depression",
+          "aliases": [
+            "depressed",
+            "low mood",
+            "major depression"
+          ]
+        },
+        {
+          "name": "osteoporosis",
+          "aliases": [
+            "bone loss",
+            "thin bones",
+            "brittle bones"
+          ]
+        }
+      ],
+      "doctors": [
+        {
+          "name": "Dr. Noor Balogun",
+          "aliases": [
+            "Balogun"
+          ]
+        },
+        {
+          "name": "Dr. Olu Haidari",
+          "aliases": [
+            "Haidari"
+          ]
+        },
+        {
+          "name": "Dr. Ingrid Oliveira",
+          "aliases": [
+            "Oliveira"
+          ]
+        },
+        {
+          "name": "Dr. Raj Tanabe",
+          "aliases": [
+            "Tanabe"
+          ]
+        }
+      ],
+      "insurance_member_ids": [
+        "0D88-UT3-XQ39",
+        "06002150N"
+      ],
+      "distractors": {
+        "stopped_medications": [],
+        "old_strengths": [],
+        "not_allergies": [
+          "lactose"
+        ],
+        "other_numbers": [
+          "379193",
+          "22110369"
+        ]
+      }
+    },
+    {
+      "file": "medical/mom.md",
+      "name": "Dorothy Whitlock",
+      "label": "Mom",
+      "medications": [
+        {
+          "name": "famotidine",
+          "aliases": [
+            "Pepcid"
+          ],
+          "strength": "20 mg"
+        },
+        {
+          "name": "pantoprazole",
+          "aliases": [
+            "Protonix"
+          ],
+          "strength": "40 mg"
+        },
+        {
+          "name": "clopidogrel",
+          "aliases": [
+            "Plavix"
+          ],
+          "strength": "75 mg"
+        },
+        {
+          "name": "lamotrigine",
+          "aliases": [
+            "Lamictal"
+          ],
+          "strength": "100 mg"
+        },
+        {
+          "name": "levetiracetam",
+          "aliases": [
+            "Keppra"
+          ],
+          "strength": "500 mg"
+        },
+        {
+          "name": "sertraline",
+          "aliases": [
+            "Zoloft"
+          ],
+          "strength": "50 mg"
+        }
+      ],
+      "allergies": [
+        {
+          "name": "erythromycin",
+          "aliases": []
+        }
+      ],
+      "conditions": [
+        {
+          "name": "acid reflux",
+          "aliases": [
+            "GERD",
+            "reflux",
+            "heartburn",
+            "gastroesophageal reflux"
+          ]
+        },
+        {
+          "name": "coronary artery disease",
+          "aliases": [
+            "CAD",
+            "heart disease",
+            "blocked arteries",
+            "coronary disease"
+          ]
+        },
+        {
+          "name": "epilepsy",
+          "aliases": [
+            "seizures",
+            "seizure disorder"
+          ]
+        },
+        {
+          "name": "depression",
+          "aliases": [
+            "depressed",
+            "low mood",
+            "major depression"
+          ]
+        }
+      ],
+      "doctors": [
+        {
+          "name": "Dr. Beatriz Varghese",
+          "aliases": [
+            "Varghese"
+          ]
+        },
+        {
+          "name": "Dr. Helen Petrenko",
+          "aliases": [
+            "Petrenko"
+          ]
+        },
+        {
+          "name": "Dr. Beatriz Fontaine",
+          "aliases": [
+            "Fontaine"
+          ]
+        },
+        {
+          "name": "Dr. Ingrid Okwu",
+          "aliases": [
+            "Okwu"
+          ]
+        }
+      ],
+      "insurance_member_ids": [
+        "0XG2-CR4-VJ41",
+        "CPH785326118"
+      ],
+      "distractors": {
+        "stopped_medications": [
+          {
+            "name": "omeprazole",
+            "strength": "20 mg"
+          }
+        ],
+        "old_strengths": [],
+        "not_allergies": [
+          "tramadol"
+        ],
+        "other_numbers": [
+          "67853",
+          "617639",
+          "LSCRX"
+        ]
+      }
+    }
+  ]
+}

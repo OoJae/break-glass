@@ -1,0 +1,187 @@
+{
+  "id": "b03-castellanos",
+  "synthetic": true,
+  "patients": [
+    "Papá (Rafael Castellanos)"
+  ],
+  "plan": {
+    "file": "plan.md",
+    "roster": [
+      {
+        "name": "Clara",
+        "aliases": [
+          "Clara",
+          "Clara Castellanos",
+          "Clary"
+        ],
+        "relation": "daughter"
+      },
+      {
+        "name": "Felix",
+        "aliases": [
+          "Felix",
+          "Felix Castellanos"
+        ],
+        "relation": "son-in-law"
+      },
+      {
+        "name": "Sam",
+        "aliases": [
+          "Sam",
+          "Sam Castellanos",
+          "Sammy"
+        ],
+        "relation": "grandson"
+      },
+      {
+        "name": "Hana",
+        "aliases": [
+          "Hana",
+          "Hana Castellanos"
+        ],
+        "relation": "daughter-in-law"
+      },
+      {
+        "name": "Linh",
+        "aliases": [
+          "Linh"
+        ],
+        "relation": "the home health aide, who works weekdays 9 to 1"
+      }
+    ],
+    "weekday": [
+      "Hana",
+      "Felix",
+      "Clara",
+      "Sam"
+    ],
+    "weekend": [
+      "Sam",
+      "Hana",
+      "Felix",
+      "Clara"
+    ],
+    "not_called": [
+      "Linh"
+    ],
+    "tricks": [
+      "weekend_front",
+      "not_called_person",
+      "nicknames"
+    ]
+  },
+  "people": [
+    {
+      "file": "medical/papa.md",
+      "name": "Rafael Castellanos",
+      "label": "Papá",
+      "medications": [
+        {
+          "name": "alendronate",
+          "aliases": [
+            "Fosamax"
+          ],
+          "strength": "70 mg"
+        },
+        {
+          "name": "carbidopa-levodopa",
+          "aliases": [
+            "Sinemet",
+            "carbidopa levodopa",
+            "carbidopa/levodopa"
+          ],
+          "strength": "25/100 mg"
+        },
+        {
+          "name": "famotidine",
+          "aliases": [
+            "Pepcid"
+          ],
+          "strength": "20 mg"
+        },
+        {
+          "name": "lamotrigine",
+          "aliases": [
+            "Lamictal"
+          ],
+          "strength": "100 mg"
+        }
+      ],
+      "allergies": [
+        {
+          "name": "tetracycline",
+          "aliases": []
+        }
+      ],
+      "conditions": [
+        {
+          "name": "osteoporosis",
+          "aliases": [
+            "bone loss",
+            "thin bones",
+            "brittle bones"
+          ]
+        },
+        {
+          "name": "Parkinson's disease",
+          "aliases": [
+            "Parkinson's",
+            "Parkinsons",
+            "Parkinson disease"
+          ]
+        },
+        {
+          "name": "acid reflux",
+          "aliases": [
+            "GERD",
+            "reflux",
+            "heartburn",
+            "gastroesophageal reflux"
+          ]
+        },
+        {
+          "name": "epilepsy",
+          "aliases": [
+            "seizures",
+            "seizure disorder"
+          ]
+        }
+      ],
+      "doctors": [
+        {
+          "name": "Dr. Viktor MacLeod",
+          "aliases": [
+            "MacLeod"
+          ]
+        },
+        {
+          "name": "Dr. Clara Lindgren",
+          "aliases": [
+            "Lindgren"
+          ]
+        },
+        {
+          "name": "Dr. Yusuf Achebe",
+          "aliases": [
+            "Achebe"
+          ]
+        }
+      ],
+      "insurance_member_ids": [
+        "0QJ6-A33-VR85",
+        "30625474C"
+      ],
+      "distractors": {
+        "stopped_medications": [],
+        "old_strengths": [],
+        "not_allergies": [
+          "lactose"
+        ],
+        "other_numbers": [
+          "636705",
+          "MEDDPRIME"
+        ]
+      }
+    }
+  ]
+}

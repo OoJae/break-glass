@@ -1,0 +1,201 @@
+{
+  "id": "b01-brennan",
+  "synthetic": true,
+  "patients": [
+    "Dad (Walter Brennan)"
+  ],
+  "plan": {
+    "file": "plan.md",
+    "roster": [
+      {
+        "name": "Pearl",
+        "aliases": [
+          "Pearl",
+          "Pearl Brennan"
+        ],
+        "relation": "family friend"
+      },
+      {
+        "name": "Ada",
+        "aliases": [
+          "Ada",
+          "Ada Brennan",
+          "Adaeze"
+        ],
+        "relation": "daughter"
+      },
+      {
+        "name": "Felix",
+        "aliases": [
+          "Felix",
+          "Felix Brennan"
+        ],
+        "relation": "son-in-law"
+      },
+      {
+        "name": "Dev",
+        "aliases": [
+          "Dev",
+          "Dev Brennan",
+          "Devvy"
+        ],
+        "relation": "son"
+      },
+      {
+        "name": "Nadia",
+        "aliases": [
+          "Nadia",
+          "Nadia Brennan",
+          "Nads"
+        ],
+        "relation": "daughter"
+      },
+      {
+        "name": "Pastor Okoye",
+        "aliases": [
+          "Pastor Okoye"
+        ],
+        "relation": "the pastor"
+      }
+    ],
+    "weekday": [
+      "Pearl",
+      "Dev",
+      "Ada",
+      "Felix"
+    ],
+    "weekend": [
+      "Pearl",
+      "Dev",
+      "Ada",
+      "Felix"
+    ],
+    "not_called": [
+      "Pastor Okoye",
+      "Nadia"
+    ],
+    "tricks": [
+      "weekend_same",
+      "struck_line",
+      "not_called_person",
+      "nicknames"
+    ]
+  },
+  "people": [
+    {
+      "file": "medical/dad.md",
+      "name": "Walter Brennan",
+      "label": "Dad",
+      "medications": [
+        {
+          "name": "clopidogrel",
+          "aliases": [
+            "Plavix"
+          ],
+          "strength": "75 mg"
+        },
+        {
+          "name": "levetiracetam",
+          "aliases": [
+            "Keppra"
+          ],
+          "strength": "500 mg"
+        },
+        {
+          "name": "gabapentin",
+          "aliases": [
+            "Neurontin"
+          ],
+          "strength": "300 mg"
+        },
+        {
+          "name": "latanoprost",
+          "aliases": [
+            "Xalatan"
+          ],
+          "strength": "0.005%"
+        }
+      ],
+      "allergies": [],
+      "conditions": [
+        {
+          "name": "coronary artery disease",
+          "aliases": [
+            "CAD",
+            "heart disease",
+            "blocked arteries",
+            "coronary disease"
+          ]
+        },
+        {
+          "name": "epilepsy",
+          "aliases": [
+            "seizures",
+            "seizure disorder"
+          ]
+        },
+        {
+          "name": "peripheral neuropathy",
+          "aliases": [
+            "neuropathy",
+            "nerve pain",
+            "diabetic neuropathy"
+          ]
+        },
+        {
+          "name": "glaucoma",
+          "aliases": []
+        }
+      ],
+      "doctors": [
+        {
+          "name": "Dr. Viktor Bakshi",
+          "aliases": [
+            "Bakshi"
+          ]
+        },
+        {
+          "name": "Dr. Esther Marsh",
+          "aliases": [
+            "Marsh"
+          ]
+        },
+        {
+          "name": "Dr. Miriam Balogun",
+          "aliases": [
+            "Balogun"
+          ]
+        },
+        {
+          "name": "Dr. Yusuf Solberg",
+          "aliases": [
+            "Solberg"
+          ]
+        }
+      ],
+      "insurance_member_ids": [
+        "0KP2-JJ2-NT09",
+        "HVM-801-55930",
+        "LSC-Y6AM-3376"
+      ],
+      "distractors": {
+        "stopped_medications": [],
+        "old_strengths": [
+          {
+            "name": "gabapentin",
+            "strength": "100 mg"
+          }
+        ],
+        "not_allergies": [
+          "lactose"
+        ],
+        "other_numbers": [
+          "19384",
+          "62597",
+          "214184",
+          "MEDDPRIME"
+        ]
+      }
+    }
+  ]
+}
