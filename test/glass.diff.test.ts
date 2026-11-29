@@ -57,9 +57,19 @@ describe("lineDiff", () => {
     expect(lineDiff(src, src.replace("- Warfarin 5 mg nightly\n", ""))).toEqual({ added: [], removed: ["- Warfarin 5 mg nightly"] });
   });
 
-  test("a moved line is not a change; a duplicated line is one addition", () => {
+  test("a line moved within its section is not a change; a duplicated line is one addition", () => {
     expect(lineDiff("a\nb\nc", "c\na\nb")).toEqual({ added: [], removed: [] });
+    expect(lineDiff("## Medicines\n- a\n- b\n", "## Medicines\n- b\n- a\n")).toEqual({ added: [], removed: [] });
     expect(lineDiff("a\nb", "a\nb\na")).toEqual({ added: ["a"], removed: [] });
+  });
+
+  test("a line moved to another section is removed from one and added to the other; a renamed heading changes its lines", () => {
+    const src = "# Dad\n\n## Medicines\n- Warfarin 5 mg nightly\n- Metformin 500 mg\n\n## Old notes\n- 2019: Pruvexil\n";
+    const moved = "# Dad\n\n## Medicines\n- Metformin 500 mg\n\n## Old notes\n- 2019: Pruvexil\n- Warfarin 5 mg nightly\n";
+    expect(lineDiff(src, moved)).toEqual({ added: ["- Warfarin 5 mg nightly"], removed: ["- Warfarin 5 mg nightly"] });
+    expect(lineDiff(src, src.replace("## Old notes", "## Stopped"))).toEqual({ added: ["## Stopped", "- 2019: Pruvexil"], removed: ["## Old notes", "- 2019: Pruvexil"] });
+    // Lines before the first heading, and "#" that is not a heading, stay in one section.
+    expect(lineDiff("intro\n#hashtag\n- a", "- a\n#hashtag\nintro")).toEqual({ added: [], removed: [] });
   });
 
   test("CRLF, CR, a BOM, blank lines and trailing spaces are not changes, and lines are quoted as written", () => {

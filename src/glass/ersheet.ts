@@ -81,7 +81,7 @@ export function erSheetInputFrom(binder: BinderView, incident: IncidentFile, gen
     record,
     recordVersion: recordFile?.entry.version_number ?? null,
     recordInvalid: recordFile !== undefined && record === null,
-    diff: source ? [unverifiedDiff(paths.medical, medical, source.text, incident.tz, rosterNames(incident))] : [],
+    diff: source ? [unverifiedDiff(paths.medical, medical, source.text, incident.tz, rosterNames(incident), { version: record?.meta.source_version ?? null, sha1: record?.meta.source_sha1 ?? null })] : [],
     unverifiable: medical && !source ? [paths.medical] : [],
     onCall: onCallTonight(incident, compilePlan(plan ? { text: plan.text, version: plan.entry.version_number, modifiedBy: plan.entry.modified_by } : null)),
     generatedAt,
@@ -113,7 +113,10 @@ function banner(input: ErSheetInput): string[] {
   ];
   if (input.recordInvalid) paragraphs.push(`**records/${person}.record.md could not be read**, so nothing on this page is verified. Read medical/${person}.md in Box.`);
   else if (!input.record) paragraphs.push(`**No verified record for ${input.incident.subject.label} yet**, so nothing on this page is verified. Read medical/${person}.md in Box.`);
-  for (const d of input.diff.filter(hasChanges)) paragraphs.push(`**${d.path} changed since it was verified (${describe(d)}).** Read "Changed since verification" below.`);
+  for (const d of input.diff) {
+    if (hasChanges(d)) paragraphs.push(`**${d.path} changed since it was verified (${describe(d)}).** Read "Changed since verification" below.`);
+    else if (d.edited) paragraphs.push(`**${d.path} was edited after verification (${describe(d)}).** Read it in Box before relying on this page.`);
+  }
   for (const p of input.unverifiable ?? []) paragraphs.push(`**${p} has no verified copy**, so changes to it cannot be shown. Read it in Box.`);
   return paragraphs;
 }
@@ -136,7 +139,7 @@ function changedSection(input: ErSheetInput): string[] {
   const out = ["## Changed since verification (quoted verbatim, not verified)"];
   for (const d of input.diff) {
     if (!hasChanges(d)) {
-      out.push(`${d.path}: no changes since it was verified.`, "");
+      out.push(d.edited ? `${d.path} was edited after verification (${describe(d)}), but no line was added or removed. Read it in Box.` : `${d.path}: no changes since it was verified.`, "");
       continue;
     }
     if (d.added.length) {

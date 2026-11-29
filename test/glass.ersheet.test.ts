@@ -91,7 +91,7 @@ describe("ER sheet: deterministic", () => {
 });
 
 describe("ER sheet: properties over generated medical files (300 cases)", () => {
-  test("every added and removed line is quoted verbatim in its block; no changes means no banner", () => {
+  test("every added and removed line is quoted verbatim in its block; a new version with no line changes is still called edited", () => {
     const rand = prng(29);
     const words = ["Warfarin 5 mg", "nightly", "stopped", "insulin glargine", "10 units", "lisinopril", "since Nov 27", "**bold**", "> quoted", "# heading-like", "x | y"];
     // Lines may be indented, or end in spaces or tabs, and either file may use CRLF: a quote keeps leading whitespace and
@@ -125,8 +125,70 @@ describe("ER sheet: properties over generated medical files (300 cases)", () => 
       const banner = text.includes("> **medical/dad.md changed since it was verified");
       const anyChange = removedAt >= 0 || addedAt >= 0;
       expect(banner).toBe(anyChange);
-      if (!anyChange) expect(changed).toContain("medical/dad.md: no changes since it was verified.");
+      // medical/dad.md is always a newer version than the record's source_version (1), so it is never "unchanged".
+      expect(text.includes("> **medical/dad.md was edited after verification (v3 by Mom, 2026-11-28).**")).toBe(!anyChange);
+      expect(changed).not.toContain("no changes since it was verified");
       expect(renderErSheet(erSheetInputFrom(binderFromSeed(seed), loadIncident(), loadIncident().opened_at))).toBe(text);
+    }
+  });
+});
+
+describe("ER sheet: a stopped medicine moved to another section (D28)", () => {
+  const APIXABAN = "- Apixaban 5 mg, twice a day. Blood thinner, for his AFib.";
+  const demo = (): FakeBoxSeed => JSON.parse(readFileSync(join(import.meta.dir, "..", "demo", "binder.seed.json"), "utf8")) as FakeBoxSeed;
+
+  test("Mom moves the apixaban line, unchanged, from ## Medicines to ## Old notes: it is quoted under Removed and under Added", () => {
+    const seed = demo();
+    const verified = current(seed, "medical/dad.md");
+    // The family verified this text (the source copy), then Mom cut the line and pasted it at the end of ## Old notes.
+    let s2 = withVersion(seed, "records/sources/dad.source.md", verified, "u-agent", "2026-11-29T00:10:00Z");
+    s2 = withVersion(s2, "medical/dad.md", `${verified.replace(`${APIXABAN}\n`, "").trimEnd()}\n${APIXABAN}\n`, "u-mom", "2026-11-29T03:50:00Z");
+    const text = sheet(s2);
+    const changed = section(text, "## Changed since verification (quoted verbatim, not verified)");
+    const removedAt = changed.indexOf("### Removed (still listed above as verified; ask before relying on it)");
+    expect(text).toContain("> **medical/dad.md changed since it was verified (v4 by Mom, 2026-11-28).**");
+    expect(changed.slice(0, removedAt)).toContain(`> ${APIXABAN}`);
+    expect(changed.slice(removedAt, removedAt + 3)).toEqual(["### Removed (still listed above as verified; ask before relying on it)", `> ${APIXABAN}`, ""]);
+    expect(text).not.toContain("no changes since it was verified");
+  });
+
+  test("lines only reordered inside their section: no line is quoted, but the sheet says the file was edited", () => {
+    const seed = demo();
+    const verified = current(seed, "medical/dad.md");
+    let s2 = withVersion(seed, "records/sources/dad.source.md", verified, "u-agent", "2026-11-29T00:10:00Z");
+    s2 = withVersion(s2, "medical/dad.md", verified.replace(`${APIXABAN}\n- Metformin 500 mg, twice a day with meals.\n`, `- Metformin 500 mg, twice a day with meals.\n${APIXABAN}\n`), "u-mom", "2026-11-29T03:50:00Z");
+    const text = sheet(s2);
+    expect(text).toContain("> **medical/dad.md was edited after verification (v4 by Mom, 2026-11-28).** Read it in Box before relying on this page.");
+    expect(text).toContain("medical/dad.md was edited after verification (v4 by Mom, 2026-11-28), but no line was added or removed. Read it in Box.");
+    expect(text).not.toContain("### Removed");
+    expect(text).not.toContain("no changes since it was verified");
+  });
+
+  test("property: a flagged medicine line moved to any other section is always under Removed and under Added (200 cases)", () => {
+    const rand = prng(41);
+    const pick = <T>(xs: readonly T[]) => xs[Math.floor(rand() * xs.length)]!;
+    const flagged = [WARFARIN_LINE, "- Apixaban 5 mg, twice a day. Blood thinner.", "- Insulin glargine 10 units at night."];
+    const others = ["- Metformin 500 mg with dinner.", "- Penicillin: hives.", "- Pacemaker since 2023.", "- Atorvastatin 40 mg at bedtime."];
+    const headings = ["## Medicines", "## Old notes", "## Allergies", "## Stopped"];
+    for (let i = 0; i < 200; i++) {
+      const line = pick(flagged);
+      const body = (h: string) => Array.from({ length: Math.floor(rand() * 3) }, () => pick(others)).filter((l, j, a) => a.indexOf(l) === j && h !== "");
+      const sections = headings.map((h) => ({ h, lines: body(h) }));
+      const from = Math.floor(rand() * sections.length);
+      let to = Math.floor(rand() * (sections.length - 1));
+      if (to >= from) to++;
+      sections[from]!.lines.splice(Math.floor(rand() * (sections[from]!.lines.length + 1)), 0, line);
+      const render = (xs: typeof sections) => `# Dad\n\n${xs.map((x) => [x.h, ...x.lines].join("\n")).join("\n\n")}\n`;
+      const verified = render(sections);
+      const moved = sections.map((x, j) => ({ h: x.h, lines: j === from ? x.lines.filter((l) => l !== line) : x.lines }));
+      moved[to]!.lines.splice(Math.floor(rand() * (moved[to]!.lines.length + 1)), 0, line);
+      let seed = withVersion(loadSeed(), "records/sources/dad.source.md", verified, "u-agent", "2026-11-28T20:00:00Z");
+      seed = withVersion(seed, "medical/dad.md", render(moved), "u-mom", "2026-11-29T03:30:00Z");
+      const changed = section(sheet(seed), "## Changed since verification (quoted verbatim, not verified)");
+      const removedAt = changed.indexOf("### Removed (still listed above as verified; ask before relying on it)");
+      expect(removedAt).toBeGreaterThan(0);
+      expect(changed.slice(0, removedAt)).toContain(`> ${line}`);
+      expect(changed.slice(removedAt)).toContain(`> ${line}`);
     }
   });
 });
