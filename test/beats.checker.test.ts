@@ -111,6 +111,11 @@ interface FakeOpts {
   failingProof?: string;
   /** Answer the scripted edit after answerMs; the edit reaches the glass at once and pages the new #1 after applyMs. */
   slowEdit?: { answerMs: number; applyMs: number };
+  /**
+   * At Resolve the glass reads gone only in GET /api/computers, never on the stream: the door's delete did not
+   * confirm and the reaper finished it quietly (MEASURED live, incident 800925).
+   */
+  quietGone?: boolean;
 }
 
 function fakeDoor(opts: FakeOpts = {}) {
@@ -160,7 +165,7 @@ function fakeDoor(opts: FakeOpts = {}) {
     view.state = s;
     send({ type: "incident", t: Date.now(), incident: summary() });
   };
-  const computer = (state: ComputerRow["state"]) => {
+  const computer = (state: ComputerRow["state"], quiet = false) => {
     glassRow = {
       name: glass,
       role: "glass",
@@ -175,7 +180,7 @@ function fakeDoor(opts: FakeOpts = {}) {
       egress: "gateway_only",
       cost_usd: null,
     };
-    send({ type: "computer", t: Date.now(), row: glassRow });
+    if (!quiet) send({ type: "computer", t: Date.now(), row: glassRow });
   };
   const page = (role: RoleId, template_id: TemplateId, sent_at = iso()): PageView => {
     const pv: PageView = { page_id: `p-${ID}-${String(++p).padStart(3, "0")}`, incident_id: ID, role, template_id, text: `DRILL · ${template_id}. Ack: [link]`, backend: "webphones", priority: 0, drill: true, sent_at, acked_at: null, escalated: false };
@@ -313,7 +318,7 @@ function fakeDoor(opts: FakeOpts = {}) {
     });
     later(60, () => {
       computer("dying");
-      computer("gone");
+      computer("gone", opts.quietGone);
       access("desk", "after", 403, "connection denies all sprites by default");
       if (opts.doorIsSprite) access("door", "after", 403, "connection denies all sprites by default");
       view.resolved_at = iso();
@@ -793,6 +798,13 @@ describe("each required beat fails on its own evidence", () => {
     expect(beats([born, gone, written(T + 52_000)]).postmortem).toMatchObject({ status: "fail", detail: "written 2.0 s after the glass was deleted" });
   });
 
+  test("glass gone: a row from the reload after the run fails; one recovered when the stream opened passes, with its own times", () => {
+    const resolved = { resolveAt: T + 40_000 };
+    expect(beats([born, gone], resolved).glass_gone).toMatchObject({ status: "pass", detail: "10.0 s after Resolve · bgx-glass-d-800001 lived 40 s" });
+    expect(beats([born, { ...gone, backfilled: true }], resolved).glass_gone).toMatchObject({ status: "pass", detail: expect.stringMatching(/^recovered from GET \/api\/computers when the stream opened or reopened \(deleted at \d\d:\d\d:\d\d on the door's clock\) · bgx-glass-d-800001 lived 40 s$/) });
+    expect(beats([born, { ...gone, backfilled: true, late: true }], resolved).glass_gone).toMatchObject({ status: "fail", detail: expect.stringContaining("read gone only in GET /api/computers after the run") });
+  });
+
   test("lessons: a family drill's lessons kept in the demo namespace fail", () => {
     const drill: Seen = { ev: { type: "incident", t: T, incident: { incident_id: ID, mode: "drill", situation: "er_visit", state: "resolved", opened_at: iso(T), resolved_at: iso(T + 60_000), glass: `bgx-glass-r-${ID}`, t_er_sheet_ms: 6400 } }, rx: T };
     const lessons = (namespace: string): Seen => ({ ev: { type: "lessons", t: T + 60_000, incident_id: ID, stored: { kept: 3, superseded: 0, rejected: 0, namespace, audit: null } }, rx: T + 60_000 });
@@ -891,6 +903,17 @@ describe("against a fake door", () => {
     expect(out.timings.issues.length).toBeGreaterThan(0);
     expect(out.timings.issues.every((i) => i.startsWith("POST /api/demo → 200: $.token"))).toBe(true);
     expect(byId(out.results).contract.detail).toContain("2 issue(s)");
+  });
+
+  test("a glass that reads gone only in the reload after the run fails: the page, which follows the stream, never struck it through", async () => {
+    const out = await checkOnce(argsFor(start({ quietGone: true }).url), 1, { ...fast, capMs: 1000 });
+    const r = byId(out.results);
+    expect(r.glass_gone).toMatchObject({ status: "fail", detail: expect.stringMatching(/^bgx-glass-d-800001 read gone only in GET \/api\/computers after the run \(deleted at \d\d:\d\d:\d\d on the door's clock\): the stream never showed it/) });
+    // Its gone_at still orders the postmortem and closes the window; only the shot is missing.
+    expect(r.postmortem.status).toBe("pass");
+    expect(out.timings.access_window.seconds).not.toBeNull();
+    expect(out.timings.ms.resolve_to_gone).toBeNull();
+    expect(out.timings.pass).toBe(false);
   });
 
   test("a postmortem shown only in the incident view still counts once the checker reloads it", async () => {

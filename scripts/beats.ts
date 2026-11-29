@@ -24,6 +24,8 @@
  *
  * A /health that fails its schema, or backends that contradict --setup, fail the run before anything is driven. A
  * dropped event stream is reopened with the same token and backfilled from GET /api/incidents/:id; the gap is noted.
+ * The glass's deletion must reach the stream (or a reload the page makes too): a gone row that only the checker's
+ * reload after the run finds fails, since the page never struck the glass through.
  * Exit code: 0 when every required beat passed, 1 when one failed, 2 on bad arguments, a door that does not answer
  * at all, or a bug in the checker. A door whose /health version starts with "fake" makes the timings synthetic: true.
  */
@@ -293,17 +295,23 @@ export function openStream(url: string, onMessage: (m: SseMessage) => void, hook
 // ---- the record of one run ---------------------------------------------------------------------
 
 export type Ev<K extends UiEventType> = Extract<UiEvent, { type: K }>;
-/** One valid UiEvent and when the checker received it (epoch ms). A backfilled one came from GET /api/incidents/:id. */
+/**
+ * One valid UiEvent and when the checker received it (epoch ms). A backfilled one came from GET /api/incidents/:id or
+ * /api/computers: at the start of a watch, after a reconnect (the page reloads then too), or, `late`, in the reload
+ * after the run, which the page never makes, so the page did not show it.
+ */
 export interface Seen {
   ev: UiEvent;
   rx: number;
   backfilled?: boolean;
+  late?: boolean;
 }
 /** A Seen narrowed to one event type. */
 export interface Hit<K extends UiEventType> {
   ev: Ev<K>;
   rx: number;
   backfilled?: boolean;
+  late?: boolean;
 }
 
 /** The incident a UiEvent is about, or null for door-wide rows (phones, bills, banners). */
@@ -376,16 +384,17 @@ export class Recorder {
 
   /**
    * Events from GET /api/incidents/:id, taken at `at` (epoch ms). An event already recorded is skipped, so a backfill
-   * after a reconnect adds only what the gap missed; the stream's own copy of a new one is then dropped once.
+   * after a reconnect adds only what the gap missed; the stream's own copy of a new one is then dropped once. `late`
+   * marks the reload after the run, which the page never makes.
    */
-  backfill(items: ReadonlyArray<{ ev: UiEvent; rx: number }>, at: number): void {
+  backfill(items: ReadonlyArray<{ ev: UiEvent; rx: number }>, at: number, late = false): void {
     const have = new Set(this.events.map((s) => withoutT(s.ev)));
     for (const { ev, rx } of items) {
       const key = withoutT(ev);
       if (have.has(key)) continue;
       const b = this.backfilled.get(key);
       this.backfilled.set(key, { n: (b?.n ?? 0) + 1, fence: at + this.fenceMs });
-      this.push({ ev, rx, backfilled: true });
+      this.push(late ? { ev, rx, backfilled: true, late: true } : { ev, rx, backfilled: true });
     }
   }
 
@@ -862,15 +871,28 @@ function lessonsCheck(events: readonly Seen[], ctx: RunContext, id: string, fiel
   return { ok: nsOk && s[field] >= 1, detail };
 }
 
+/** A row's lifetime in whole seconds: lived_s, else from born_at to gone_at (the computers panel may leave lived_s null). */
+const livedOf = (row: ComputerRow): number | null =>
+  row.lived_s ?? (row.born_at !== null && row.gone_at !== null ? Math.round((Date.parse(row.gone_at) - Date.parse(row.born_at)) / 1000) : null);
+
+/**
+ * The glass read gone on the stream, or in a reload the page also makes (a reconnect). A gone row seen only in the
+ * reload after the run fails: the page follows the stream, so its computers panel never struck the glass through (the
+ * 90-100 s shot). That is what a delete that did not confirm looks like when the reaper finishes it quietly.
+ */
 function glassGoneCheck(events: readonly Seen[], ctx: RunContext, id: string): Check {
   const gone = glassGoneOf(events, id);
   const glass = incidentGlassOf(events, id);
   if (!gone) return { ok: false, detail: `no glass row in state gone${glass ? ` for ${glass}` : ""}${notResolved(ctx)}` };
+  const row = gone.ev.row;
+  const deletedAt = `deleted at ${row.gone_at?.slice(11, 19) ?? "?"} on the door's clock`;
+  if (gone.late) return { ok: false, detail: `${row.name} read gone only in GET /api/computers after the run (${deletedAt}): the stream never showed it, so the page did not strike it through` };
   const left = attemptsLeft(events, id);
-  if (left.length) return { ok: false, detail: `${gone.ev.row.name} is gone, but the birth attempt ${left.join(", ")} never read gone` };
+  if (left.length) return { ok: false, detail: `${row.name} is gone, but the birth attempt ${left.join(", ")} never read gone` };
   const earlier = new Set(glassRowsOf(events, id).map((s) => s.ev.row.name)).size - 1;
   const retries = earlier > 0 ? ` · ${earlier} earlier birth attempt${earlier > 1 ? "s" : ""} also gone` : "";
-  return { ok: true, detail: `${sinceResolve(gone.rx, ctx)} · ${gone.ev.row.name} lived ${gone.ev.row.lived_s ?? "?"} s${retries}` };
+  const when = gone.backfilled ? `recovered from GET /api/computers when the stream opened or reopened (${deletedAt})` : sinceResolve(gone.rx, ctx);
+  return { ok: true, detail: `${when} · ${row.name} lived ${livedOf(row) ?? "?"} s${retries}` };
 }
 
 function contractCheck(issues: readonly string[], counts: Recorder["counts"], gaps: readonly StreamGap[]): Check {
@@ -961,6 +983,7 @@ export function timingsOf(rec: Recorder, ctx: RunContext, results: BeatResult[],
   const id = ctx.incidentId ?? "";
   const ev = rec.events;
   const since = (rx: number | null | undefined, from: number | null) => (rx === null || rx === undefined || from === null ? null : rx - from);
+  const seenLive = (h: { rx: number; backfilled?: boolean } | null) => (h === null || h.backfilled ? null : h.rx);
   const firstPage = ofType(ev, "page", id)[0]?.rx ?? null;
   const glassRows = ofType(ev, "computer", id).filter((s) => s.ev.row.role === "glass");
   const from = glassBornAt(ev, id);
@@ -1006,9 +1029,10 @@ export function timingsOf(rec: Recorder, ctx: RunContext, results: BeatResult[],
       model_ready: since(modelReadyOf(ev, id), ctx.t0),
       answer_seen: since(answer?.rx, ctx.askAt),
       answer_glass: answer?.ev.ms ?? null,
-      resolve_to_postmortem: since((pm ?? timelineOf(ev, id, "postmortem_written"))?.rx, ctx.resolveAt),
-      resolve_to_lessons: since(lessons?.rx, ctx.resolveAt),
-      resolve_to_gone: since(glassGoneOf(ev, id)?.rx, ctx.resolveAt),
+      // A hit recovered from a reload carries the reload's time, not when it happened: not timed.
+      resolve_to_postmortem: since(seenLive(pm) ?? seenLive(timelineOf(ev, id, "postmortem_written")), ctx.resolveAt),
+      resolve_to_lessons: since(seenLive(lessons), ctx.resolveAt),
+      resolve_to_gone: since(seenLive(glassGoneOf(ev, id)), ctx.resolveAt),
     },
     access_window: { from, to, seconds: from && to ? Math.round((Date.parse(to) - Date.parse(from)) / 1000) : null },
     postmortem: pm ? { box_writes_total: pm.ev.result.box_writes_total, box_writes_outside_window: pm.ev.result.box_writes_outside_window } : null,
@@ -1233,27 +1257,30 @@ export async function driveDemo(api: DoorApi, rec: Recorder, args: BeatArgs, ctx
   return ctx;
 }
 
-/** Wait for the Resolve beats in §6 order, then reload the incident so a missed postmortem or lessons event still counts. */
+/**
+ * Wait for the Resolve beats in §6 order, then reload the incident so a missed postmortem or lessons event still counts
+ * (IncidentView.postmortem and .lessons). That reload is `late`: the page never makes it.
+ */
 async function afterResolution(api: DoorApi, rec: Recorder, ctx: RunContext, id: string, token: string, wait: (ms: number) => number): Promise<void> {
   await rec.until((e) => postmortemOf(e, id) ?? glassGoneOf(e, id), wait(WAIT_MS.postmortem));
   await rec.until((e) => lessonsOf(e, id), wait(WAIT_MS.lessons));
   await rec.until((e) => glassGoneOf(e, id), wait(WAIT_MS.gone));
   const callers: Side[] = ctx.setup === "A" ? ["desk", "door"] : ["desk"];
   await rec.until((e) => (callers.every((c) => accessOf(e, id, c, "after")) ? true : null), wait(WAIT_MS.accessAfter));
-  await reload(api, rec, id, token);
+  await reload(api, rec, id, token, true);
 }
 
 /**
  * GET /api/incidents/:id and /api/computers, and backfill what the stream did not deliver. The view has no computer
  * rows, so the glass's row (born_at, gone_at) comes from the computers panel.
  */
-async function reload(api: DoorApi, rec: Recorder, id: string, token: string): Promise<Reply<IncidentView>> {
+async function reload(api: DoorApi, rec: Recorder, id: string, token: string, late = false): Promise<Reply<IncidentView>> {
   const view = await api.view(id, token);
   if (!view.ok) return view;
   const rows = await api.computers(token);
   const at = Date.now();
   const glass = (rows.body ?? []).filter((row) => row.incident_id === id).map((row) => ({ ev: { type: "computer", t: at, row } as UiEvent, rx: at }));
-  rec.backfill([...eventsFromView(view.body!, at), ...glass], at);
+  rec.backfill([...eventsFromView(view.body!, at), ...glass], at, late);
   return view;
 }
 
