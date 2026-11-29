@@ -52,6 +52,7 @@ const PARALLEL = 4;
 export const SERVICE_SETTLE_MS = 3_000;
 export const SERVICE_START_MS = 10_000;
 const START_POLL_MS = 1_000;
+const RETRY_PAUSE_MS = 2_000;
 
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 const statusOf = (e: unknown) => (e as { status?: unknown } | null)?.status;
@@ -126,13 +127,20 @@ async function readBack(fleet: Fleet, t: AppTarget, want: Expected): Promise<Che
  */
 export async function serviceSteady(fleet: Fleet, t: AppTarget, settleMs: number, sleep: (ms: number) => Promise<void> = Bun.sleep): Promise<Check | null> {
   if (!fleet.serviceStatus) return null;
-  let first = await fleet.serviceStatus(t.sprite, t.service);
+  // undefined: the read stalled (MEASURED from the laptop 10:39 UTC: a GET of the service timed out twice); try again
+  const read = () => fleet.serviceStatus!(t.sprite, t.service).catch(() => undefined);
+  let first = await read();
   for (let waited = 0; first?.status !== "running" && waited < SERVICE_START_MS; waited += START_POLL_MS) {
     await sleep(START_POLL_MS);
-    first = await fleet.serviceStatus(t.sprite, t.service);
+    first = await read();
   }
   await sleep(settleMs);
-  const second = await fleet.serviceStatus(t.sprite, t.service);
+  let second = await read();
+  for (let tries = 1; second === undefined && tries < 3; tries++) {
+    await sleep(START_POLL_MS);
+    second = await read();
+  }
+  if (first === undefined || second === undefined) return { ok: false, detail: `the status of ${t.service} could not be read (every GET stalled)` };
   for (const s of [first, second]) {
     if (!s) return { ok: false, detail: `service ${t.service} is not defined on ${t.sprite}` };
     if (s.status !== "running") return { ok: false, detail: `service ${t.service} is ${s.status}` };
@@ -142,11 +150,22 @@ export async function serviceSteady(fleet: Fleet, t: AppTarget, settleMs: number
   return { ok: true, detail: `${t.service} running as pid ${second!.pid}, hardened` };
 }
 
+/** A step that throws (a call that stalled twice inside the Fleet) gets one more try after a pause. */
+async function twice<T>(fn: () => Promise<T>, sleep: (ms: number) => Promise<void>): Promise<T> {
+  try {
+    return await fn();
+  } catch {
+    await sleep(RETRY_PAUSE_MS);
+    return fn();
+  }
+}
+
 async function verify(fleet: Fleet, t: AppTarget, want: Expected, o: DeployOptions): Promise<Check> {
+  const sleep = o.sleep ?? Bun.sleep;
   const details: string[] = [];
   const steps: Array<() => Promise<Check | null>> = [
-    () => readBack(fleet, t, want),
-    () => serviceSteady(fleet, t, o.settleMs ?? SERVICE_SETTLE_MS, o.sleep),
+    () => twice(() => readBack(fleet, t, want), sleep),
+    () => serviceSteady(fleet, t, o.settleMs ?? SERVICE_SETTLE_MS, sleep),
     async () => (t.probe ? t.probe() : null),
   ];
   for (const step of steps) {
@@ -171,17 +190,17 @@ interface Progress {
   live: boolean;
 }
 
-async function restoreFiles(fleet: Fleet, t: AppTarget, before: Snapshot): Promise<void> {
+async function restoreFiles(fleet: Fleet, t: AppTarget, before: Snapshot, sleep: (ms: number) => Promise<void>): Promise<void> {
   await eachLimited(
     t.files.map((f, i) => ({ f, old: before.files[i] ?? null })),
-    async ({ f, old }) => (old ? fleet.writeFile(t.sprite, f.path, old, { mode: f.mode ?? "0644", mkdir: true }) : fleet.remove(t.sprite, f.path)),
+    ({ f, old }) => twice(() => (old ? fleet.writeFile(t.sprite, f.path, old, { mode: f.mode ?? "0644", mkdir: true }) : fleet.remove(t.sprite, f.path)), sleep),
   );
 }
 
 async function rollBack(fleet: Fleet, t: AppTarget, before: Snapshot, p: Progress, failure: string, o: DeployOptions): Promise<DeployResult> {
   o.log(`${t.sprite}: ${failure}; rolling back`);
   try {
-    if (p.filesWritten) await restoreFiles(fleet, t, before);
+    if (p.filesWritten) await restoreFiles(fleet, t, before, o.sleep ?? Bun.sleep);
     if (!before.bundle) {
       await stopService(fleet, t);
       return { ok: false, rolledBack: false, detail: `${failure}; nothing to restore, so ${t.service} is stopped` };

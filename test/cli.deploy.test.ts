@@ -138,6 +138,28 @@ describe("deployApp", () => {
     expect(r.detail).toEndWith("restored the previous bundle (it passes the same check)");
   });
 
+  test("a status read or a read-back that stalls is tried again instead of failing the deploy (MEASURED from the laptop)", async () => {
+    let reads = 0;
+    const fleet = fakeFleet({
+      sprites: [sprite("hg-dev")],
+      serviceStatus: (_n, _s, def) => {
+        if (++reads <= 2) throw new Error("GET /v1/sprites/hg-dev/services/bg-desk: no answer within 3000 ms");
+        return def ? { status: "running", pid: 5, started_at: null, hardened: true } : null;
+      },
+    });
+    let stalls = 0;
+    const flaky = { ...fleet, readFile: async (n: string, p: string) => (p === PATHS.desk.bundle && stalls++ === 1 ? Promise.reject(new Error("no answer within 5000 ms")) : fleet.readFile(n, p)) };
+    const r = await deployApp(flaky, TARGET, enc("NEW"), quiet);
+    expect(r.ok).toBe(true);
+    const never = fakeFleet({
+      sprites: [sprite("hg-dev")],
+      serviceStatus: () => {
+        throw new Error("stalled");
+      },
+    });
+    expect((await deployApp(never, TARGET, enc("NEW"), quiet)).detail).toContain("could not be read (every GET stalled)");
+  });
+
   test("an unhardened service is refused before anything is read or written", async () => {
     const fleet = fakeFleet({ sprites: [sprite("hg-dev")] });
     const raw: ServiceDef = { cmd: PATHS.bun, args: ["run", PATHS.desk.bundle, "serve"], needs: [] };
