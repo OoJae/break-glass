@@ -95,9 +95,10 @@ async function stopService(fleet: Fleet, t: AppTarget): Promise<void> {
 }
 
 /**
- * Stop, PUT the definition, then start. A PUT starts a service only when it defines it for the first time: MEASURED on
- * bg-door 10:31-10:35 UTC, a PUT over a stopped `door` updated it and left it stopped (serviceStatus caught it).
- * Start on a running service is a no-op (§4.1).
+ * Stop, PUT the definition, then start. A PUT defines and starts a service only when it does not exist yet: MEASURED
+ * on bg-door 10:31-10:37 UTC, a PUT over an existing `door`, running or stopped, answered "Service already running with
+ * that command", changed nothing and left a stopped service stopped (serviceStatus caught it). So a target keeps one
+ * fixed definition and puts what changes in its files (the door's door.env). Start on a running service is a no-op (§4.1).
  */
 async function restart(fleet: Fleet, t: AppTarget): Promise<void> {
   await stopService(fleet, t);
