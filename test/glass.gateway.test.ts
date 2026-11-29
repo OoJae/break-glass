@@ -28,7 +28,7 @@ let deleteStatus = 403;
 /** users/me's body, when a test replaces it. */
 let meBody: unknown = null;
 /** A file download that never answers ("headers"), or whose body never ends ("body"); "list" stalls a folder listing's JSON body. */
-let stall: "none" | "headers" | "body" | "list" = "none";
+let stall: "none" | "headers" | "body" | "list" | "huge" = "none";
 let downloads = 0;
 /** A body that sends a few bytes and then nothing, until the request is aborted. */
 const endless = (signal: AbortSignal | null | undefined) =>
@@ -63,6 +63,12 @@ async function emulate(req: Request, signal?: AbortSignal | null): Promise<Respo
   if (/^\/2\.0\/files\/\d+\/content$/.test(path) && stall !== "none" && stall !== "list") {
     downloads++;
     if (stall === "body") return new Response(endless(signal), { status: 200 });
+    if (stall === "huge") {
+      // 65 MiB with no content-length (a chunked answer), so only the reader can see it is over the connector's cap.
+      const mib = new Uint8Array(1024 * 1024);
+      let sent = 0;
+      return new Response(new ReadableStream<Uint8Array>({ pull: (c) => (sent++ < 65 ? c.enqueue(mib) : c.close()) }), { status: 200 });
+    }
     return new Promise<Response>((_, reject) => signal?.addEventListener("abort", () => reject(new DOMException("The operation was aborted.", "AbortError"))));
   }
   if ((m = /^\/2\.0\/folders\/(\d+)\/items$/.exec(path))) {
@@ -180,6 +186,11 @@ describe("createGatewayBox: users/me and the bounds on every call", () => {
     const t0 = performance.now();
     await expect(createGatewayBox({ connectionId: CONN, limits: SMALL }).readText(store.idOf("medical/dad.md")!)).rejects.toThrow("the download did not finish within 0.2 s");
     expect(performance.now() - t0).toBeLessThan(1_000);
+  });
+
+  test("a chunked download over 64 MiB is cancelled as it streams, not buffered whole", async () => {
+    stall = "huge";
+    await expect(createGatewayBox({ connectionId: CONN, limits: { ...SMALL, call: { ...SMALL.call, bodyTimeoutMs: 10_000 }, readDeadlineMs: 15_000 } }).readText(store.idOf("medical/dad.md")!)).rejects.toThrow("is over 64 MiB");
   });
 
   test("a read whose headers never come is tried twice, then fails inside its deadline", async () => {
