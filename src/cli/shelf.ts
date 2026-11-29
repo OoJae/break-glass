@@ -5,6 +5,9 @@
  *      earlier build could not close its window: that window is closed first (DOOR_EGRESS, read back).
  *   2. The door service is stopped (a door holding the token never runs during the window). A door that is not running
  *      (409) or not defined (404) is left that way, except one an earlier build left stopped behind its open window.
+ *      Its status is read first: a door that read running is started again even if its stop was answered 409 (the
+ *      Fleet's retry after a first try that stalled and applied). A stop that fails opens no window, and a door that
+ *      ran (or may have) is started again.
  *   3. dist/shelf.js goes to bg-door; the egress window SHELF_EGRESS is POSTed and must read back.
  *   4. shelf.js runs on bg-door inside one long exec (MEASURED 10:27 UTC: a `setsid nohup … &` job died with its exec
  *      session before writing a byte), while the laptop polls its status file for progress.
@@ -15,7 +18,7 @@
  *      validate (V.shelfManifest).
  * Only this command changes bg-door's network policy, and never its privileges.
  */
-import { DOOR_EGRESS, DOOR_SPRITE, networkPolicyMatches, PATHS, V, type Fleet, type NetworkRule, type ShelfManifest } from "../shared/contracts.ts";
+import { DOOR_EGRESS, DOOR_SPRITE, networkPolicyMatches, PATHS, V, type Fleet, type NetworkRule, type ServiceStatus, type ShelfManifest } from "../shared/contracts.ts";
 import { targetMode, UsageError } from "./args.ts";
 import { buildBundle } from "./bundle.ts";
 import { DOOR_SERVICE, SHELF_MANIFEST_PATH } from "./door.ts";
@@ -127,13 +130,24 @@ async function runJob(d: ShelfDeps): Promise<ShelfStatus | null> {
 /** What stopping the door found: 404 is a door never defined, 409 one not running (MEASURED on bg-door 10:31 UTC). */
 type DoorBefore = "stopped" | "not running" | "not defined";
 
-async function stopDoor(fleet: Fleet): Promise<DoorBefore> {
+/** The door's service before the window: its status when the Fleet can read it (null: not defined), else undefined. */
+async function doorStatus(fleet: Fleet): Promise<ServiceStatus | null | undefined> {
+  if (!fleet.serviceStatus) return undefined;
+  return fleet.serviceStatus(DOOR_SPRITE, DOOR_SERVICE).catch(() => undefined);
+}
+
+/**
+ * A 409 means "not running", except for a door that read running just before: the Fleet retries a stop whose first try
+ * stalled, and if that try applied, the retry is answered 409. That door was running, so it is started again after.
+ */
+async function stopDoor(fleet: Fleet, before: ServiceStatus | null | undefined): Promise<DoorBefore> {
+  if (before === null) return "not defined";
   try {
     await fleet.stopService(DOOR_SPRITE, DOOR_SERVICE);
     return "stopped";
   } catch (e) {
     if (statusOf(e) === 404) return "not defined";
-    if (statusOf(e) === 409) return "not running";
+    if (statusOf(e) === 409) return before?.status === "running" ? "stopped" : "not running";
     throw e;
   }
 }
@@ -194,7 +208,17 @@ export async function shelfBuild(d: ShelfDeps): Promise<ShelfOutcome> {
     if (!closed.ok) return { ok: false, egressOpen: true, detail: notRestored(closed.got), manifest: null };
     d.log(`  ${DOOR_SPRITE}: DOOR_EGRESS restored and read back`);
   }
-  const door = await stopDoor(d.fleet);
+  const service = await doorStatus(d.fleet);
+  let door: DoorBefore;
+  try {
+    door = await stopDoor(d.fleet, service);
+  } catch (e) {
+    // a stop that stalled may still have applied: no window opens, and a door that ran (or may have) is started again
+    const ran = service === undefined || service?.status === "running" || leftOpen;
+    const start = ran ? await startDoor(d) : null;
+    const after = !ran ? "it was not running, so it is left that way" : start === null ? "the door service was started again" : `the door service may be stopped: start failed (${start})`;
+    return { ok: false, egressOpen: false, detail: `stopping the door failed (${message(e)}): no window was opened; ${after}`, manifest: null };
+  }
   // a door the earlier build left stopped behind its open window is started again too
   const restart = door === "stopped" || (door === "not running" && leftOpen);
   d.log(`  ${DOOR_SPRITE}: door service ${door} for the window${restart ? "" : " (left that way)"}`);

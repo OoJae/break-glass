@@ -8,7 +8,7 @@ import { SHELF_MANIFEST_PATH } from "../src/cli/door.ts";
 import { SHELF_EGRESS } from "../src/cli/shelf-pins.ts";
 import { buildShelf, shelfManifest, type ShelfSources } from "../src/cli/shelf-fetch.ts";
 import { EXIT_EGRESS_OPEN, RESTORE_TRIES, RUN_ARGV, shelfBuild, SHELF_STATUS, STOP_ARGV } from "../src/cli/shelf.ts";
-import { DOOR_EGRESS, networkPolicyMatches, V, type ExecResult } from "../src/shared/contracts.ts";
+import { DOOR_EGRESS, networkPolicyMatches, V, type ExecResult, type ServiceStatus } from "../src/shared/contracts.ts";
 import { execOk, fakeFleet, sprite, type FakeFleet } from "./fixtures/cli/fakes.ts";
 
 const sha = (b: Uint8Array | string) => createHash("sha256").update(b).digest("hex");
@@ -151,6 +151,42 @@ describe("shelf build --prod: the egress window", () => {
     const startFails = fakeFleet({ sprites: [sprite("bg-door")], policies: { "bg-door": { network: { rules: [...DOOR_EGRESS] } } }, failOps: { service_start: 1 }, exec: (_n, argv) => (argv === RUN_ARGV && done(startFails), execOk("")) });
     expect((await run(startFails)).ok).toBe(true);
     expect(startFails.calls.filter((c) => c.op === "service_start").length).toBe(2);
+  });
+
+  test("a door that read running is started again even when its stop is answered 409 (a stalled first try that applied, then the Fleet's retry)", async () => {
+    const state = (status: string) => () => ({ status, pid: status === "running" ? 623 : null, started_at: null, hardened: true });
+    const make = (status: string) => {
+      const f: FakeFleet = fakeFleet({ sprites: [sprite("bg-door")], policies: { "bg-door": { network: { rules: [...DOOR_EGRESS] } } }, failOps: { service_stop: 1 }, failStatus: 409, serviceStatus: state(status), exec: (_n, argv) => (argv === RUN_ARGV && done(f), execOk("")) });
+      return f;
+    };
+    const ran = make("running");
+    expect((await run(ran)).ok).toBe(true);
+    const ops = ran.calls.map((c) => c.op);
+    expect(ops.filter((op) => op === "service_start").length).toBe(1);
+    expect(ops.lastIndexOf("service_start")).toBeGreaterThan(ops.lastIndexOf("policy_set"));
+    // the same 409 for a door that read stopped leaves it stopped
+    const idle = make("stopped");
+    expect((await run(idle)).ok).toBe(true);
+    expect(idle.calls.some((c) => c.op === "service_start")).toBe(false);
+  });
+
+  test("a stop that fails opens no window; a door that ran, or may have, is started again", async () => {
+    const running = (): ServiceStatus => ({ status: "running", pid: 623, started_at: null, hardened: true });
+    const stalled = (serviceStatus?: () => ServiceStatus) =>
+      fakeFleet({ sprites: [sprite("bg-door")], policies: { "bg-door": { network: { rules: [...DOOR_EGRESS] } } }, failOps: { service_stop: 1 }, ...(serviceStatus ? { serviceStatus } : {}), exec: () => execOk("") });
+    const f = stalled(running);
+    const r = await run(f);
+    expect(r).toMatchObject({ ok: false, egressOpen: false, manifest: null });
+    expect(r.detail).toBe("stopping the door failed (fake fleet: service_stop bg-door → 500): no window was opened; the door service was started again");
+    expect(f.calls.map((c) => `${c.op}${c.ctx.service ? ` ${c.ctx.service}` : ""}`)).toEqual(["policy_get", "service_get door", "service_stop door", "service_start door"]);
+    // a Fleet that cannot read the status cannot tell: the door is started again (a start on a running service is a no-op)
+    const blind = stalled();
+    expect((await run(blind)).detail).toEndWith("the door service was started again");
+    expect(blind.calls.some((c) => c.op === "policy_set")).toBe(false);
+    // a door that read stopped stays stopped
+    const idle = stalled(() => ({ ...running(), status: "stopped", pid: null }));
+    expect((await run(idle)).detail).toEndWith("it was not running, so it is left that way");
+    expect(idle.calls.some((c) => c.op === "service_start")).toBe(false);
   });
 
   test("no window is opened over an egress that is not DOOR_EGRESS", async () => {
