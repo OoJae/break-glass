@@ -392,6 +392,7 @@ const quote = (s: string) => JSON.stringify(displayText(s, 48));
 
 export const BEAT_IDS = [
   "access_before",
+  "pages_first",
   "er_sheet",
   "ack",
   "rering",
@@ -412,6 +413,7 @@ export type BeatId = (typeof BEAT_IDS)[number];
 
 export const BEAT_LABELS: Readonly<Record<BeatId, string>> = {
   access_before: "access before: 403",
+  pages_first: "pages sent before the glass is born",
   er_sheet: "ER sheet ≤ 15 s after the PIN",
   ack: "one ack",
   rering: "one escalation or re-ring",
@@ -500,6 +502,23 @@ function accessCheck(events: readonly Seen[], ctx: RunContext, id: string, phase
   return { ok, detail: parts.join(" · ") };
 }
 
+/** I-14: a correct PIN pages everyone before any birth. Each role's first incident_open page against the glass's born_at. */
+function pagesFirstCheck(events: readonly Seen[], id: string): Check {
+  const firsts = new Map<RoleId, number>();
+  for (const s of ofType(events, "page", id)) {
+    if (s.ev.page.template_id === "incident_open" && !firsts.has(s.ev.page.role)) firsts.set(s.ev.page.role, Date.parse(s.ev.page.sent_at));
+  }
+  const bornAt = ofType(events, "computer", id).find((s) => s.ev.row.role === "glass" && s.ev.row.born_at !== null)?.ev.row.born_at ?? null;
+  if (!firsts.size) return { ok: false, detail: "no incident_open page" };
+  if (bornAt === null) return { ok: false, detail: `${firsts.size} page(s), but no glass row with born_at` };
+  const born = Date.parse(bornAt);
+  const late = [...firsts].filter(([, sent]) => sent > born).map(([role]) => role);
+  const lead = born - Math.max(...firsts.values());
+  return late.length
+    ? { ok: false, detail: `paged after the birth: ${late.join(", ")}` }
+    : { ok: true, detail: `${firsts.size} on-call page(s), the last sent ${secs(lead)} before the glass was born` };
+}
+
 function erSheetCheck(events: readonly Seen[], ctx: RunContext, id: string): Check {
   const door = ofType(events, "incident", id).find((s) => s.ev.incident.t_er_sheet_ms !== null)?.ev.incident.t_er_sheet_ms ?? null;
   const tl = timelineOf(events, id, "er_sheet_written")?.ev.event.latency_s;
@@ -558,6 +577,7 @@ function checksFor(events: readonly Seen[], ctx: RunContext, id: string, issues:
   const firstPage = ofType(events, "page", id)[0];
   return {
     access_before: accessCheck(events, ctx, id, "before"),
+    pages_first: pagesFirstCheck(events, id),
     er_sheet: erSheetCheck(events, ctx, id),
     ack: ack
       ? { ok: true, detail: `${ack.ev.role} acked ${ack.ev.page_id} after ${ack.ev.latency_s} s` }

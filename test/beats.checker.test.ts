@@ -68,6 +68,8 @@ interface FakeOpts {
   mode?: "demo" | "drill";
   /** Answer the scripted edit with 409 busy. */
   refuseEdit?: boolean;
+  /** Page #3 only after the glass is born (an I-14 violation). */
+  lateThirdPage?: boolean;
 }
 
 function fakeDoor(opts: FakeOpts = {}) {
@@ -96,6 +98,7 @@ function fakeDoor(opts: FakeOpts = {}) {
   };
   let n = 0;
   let p = 0;
+  let bornAt: string | null = null;
   const later = (ms: number, f: () => void) => setTimeout(f, ms);
 
   const send = (ev: UiEvent) => {
@@ -121,7 +124,7 @@ function fakeDoor(opts: FakeOpts = {}) {
         host: "sprite",
         state,
         incident_id: ID,
-        born_at: view.opened_at,
+        born_at: bornAt,
         gone_at: state === "gone" ? iso() : null,
         lived_s: state === "gone" ? 41 : null,
         can_read: state === "gone" ? "nothing" : mode === "demo" ? "Demo Family" : "Family Binder",
@@ -190,16 +193,18 @@ function fakeDoor(opts: FakeOpts = {}) {
   /** The scan: pages first (never waiting on the birth), the before probes, then the birth and the ER sheet. */
   const open = () => {
     state("paging");
-    for (const r of ["child_b", "child_a", "spouse"] as const) {
+    for (const r of opts.lateThirdPage ? (["child_b", "child_a"] as const) : (["child_b", "child_a", "spouse"] as const)) {
       page(r, "incident_open");
       timeline("page_sent", { role: r });
     }
     probeBefore();
     later(20, () => {
       view.glass = glass;
+      bornAt = iso();
       state("birthing");
       computer("born");
       computer("locked");
+      if (opts.lateThirdPage) later(5, () => page("spouse", "incident_open"));
     });
     later(40, () => {
       status("er_sheet", backends.shelf === "off" ? "off" : "loading");
@@ -460,7 +465,7 @@ describe("against a fake door", () => {
     const r = byId(out.results);
     expect(notPassing(out.results)).toEqual(["outside_window"]);
     expect(r.outside_window.status).toBe("blocked");
-    for (const id of ["er_sheet", "ack", "rering", "ask_answered", "plan_edit", "logistics_memory", "postmortem", "lessons_kept", "glass_gone", "contract"] as const) expect(r[id].status).toBe("pass");
+    for (const id of ["pages_first", "er_sheet", "ack", "rering", "ask_answered", "plan_edit", "logistics_memory", "postmortem", "lessons_kept", "glass_gone", "contract"] as const) expect(r[id].status).toBe("pass");
     expect(r.er_sheet.detail).toContain("6.4 s after the PIN (door");
     expect(r.access_during).toMatchObject({ required: false, status: "skip", detail: expect.stringContaining("glass 404") });
     expect(r.access_before.detail).toContain('door 0 "laptop: not a Sprite"');
@@ -471,7 +476,7 @@ describe("against a fake door", () => {
     for (const k of ["first_page", "first_ack", "edit_to_on_call_changed", "logistics_seen", "resolve_to_postmortem", "resolve_to_gone"]) expect(out.timings.ms[k]).toBeGreaterThanOrEqual(0);
     expect(out.timings.access_window.seconds).not.toBeNull();
     expect(out.table).toContain("SYNTHETIC");
-    expect(out.table).toContain("FAIL: 10/11 required beats passed");
+    expect(out.table).toContain("FAIL: 11/12 required beats passed");
   });
 
   test("Setup A (Box, shelf push): the door's own 403s, the 200 during, and the local-model answer in Box are required and pass", async () => {
@@ -492,11 +497,12 @@ describe("against a fake door", () => {
     expect(notPassing(out.results)).toEqual(["lessons_superseded", "outside_window"]);
   });
 
-  test("a slow ER sheet, a missing re-ring and an invalid event each fail their beat", async () => {
-    const door = start({ erSheetMs: 16_000, reRing: false, badEvent: true });
+  test("a slow ER sheet, a page after the birth, a missing re-ring and an invalid event each fail their beat", async () => {
+    const door = start({ erSheetMs: 16_000, reRing: false, badEvent: true, lateThirdPage: true });
     const out = await checkOnce(argsFor(door.url), 1, { capMs: 800 });
     const r = byId(out.results);
     expect(r.er_sheet).toMatchObject({ status: "fail", detail: expect.stringContaining("16.0 s") });
+    expect(r.pages_first).toMatchObject({ status: "fail", detail: "paged after the birth: spouse" });
     expect(r.rering).toMatchObject({ status: "fail", detail: "no re-ring or escalation seen" });
     expect(r.contract).toMatchObject({ status: "fail", detail: expect.stringContaining('event "banner"') });
   });
