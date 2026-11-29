@@ -11,11 +11,11 @@ import { join } from "node:path";
 import { Ledger } from "../src/core/ledger.ts";
 import { binderFromSeed } from "../src/glass/boxmount.ts";
 import { erSheetInputFrom, renderErSheet } from "../src/glass/ersheet.ts";
-import { providerBytesOut, startGlass, type GlassHandle, type GlassOptions } from "../src/glass/main.ts";
+import { glassDirs, providerBytesOut, startGlass, type GlassHandle, type GlassOptions } from "../src/glass/main.ts";
 import type { Shelf } from "../src/glass/shelf.ts";
 import { awaitEgressLock } from "../src/glass/selfcheck.ts";
 import { createOutbox, nodeFs } from "../src/shared/airlock-io.ts";
-import { parseEnvelope, PATHS, STATUS_MIN_INTERVAL_MS, type AnyEnvelope, type FakeBoxSeed, type GlassStatus, type IncidentFile } from "../src/shared/contracts.ts";
+import { ENV, parseEnvelope, PATHS, SHM_BUDGET_BYTES, STATUS_MIN_INTERVAL_MS, type AnyEnvelope, type FakeBoxSeed, type GlassStatus, type IncidentFile } from "../src/shared/contracts.ts";
 import { loadIncident, loadSeed, withVersion } from "./fixtures/glass/fixtures.ts";
 import { memoryBox, type MemoryBox } from "./fixtures/glass/memory-box.ts";
 
@@ -303,6 +303,23 @@ describe("I-16: the binder lives in RAM, include-list only", () => {
     const r2 = await rig({ seed, incident: { ...loadIncident(), limits: { ...loadIncident().limits, shm_budget_bytes: essential - 1 } } });
     await r2.glass.done;
     expect(statuses(r2.shm)[0]).toMatchObject({ phase: "failed", error: "binder_too_large" });
+  });
+
+  test("V2P2-05: an incident budget of 64 MiB is clamped to /dev/shm's 32 MiB: a 34 MB binder mounts at most 32 MiB", async () => {
+    // 34 other medical files of 1,000,000 B each (each under the 1 MiB file cap): 34 MB in all, over 32 MiB.
+    let seed = loadSeed();
+    for (let i = 1; i <= 34; i++) seed = withVersion(seed, `medical/p${String(i).padStart(2, "0")}.md`, "x".repeat(1_000_000), "u-mom", "2026-11-29T03:00:00Z");
+    const r = await rig({ seed, incident: { ...loadIncident(), limits: { ...loadIncident().limits, shm_budget_bytes: 64 * 1024 * 1024 } } });
+    const st = await until(() => statuses(r.shm)[0], 20_000);
+    expect(st.phase).toBe("er_sheet");
+    expect(st.binder.bytes).toBeLessThanOrEqual(SHM_BUDGET_BYTES);
+    expect(st.binder.skipped).toBe(1); // 33 fit beside the essential files; the 34th would pass 32 MiB
+  }, 30_000);
+
+  test("V2P2-05: glassDirs: BG_GLASS_ROOT=<d> gives <d> and <d>/shm; unset, PATHS.glass.root and .shm", () => {
+    expect(glassDirs({ BG_GLASS_ROOT: "/tmp/g1" })).toEqual({ root: "/tmp/g1", shm: "/tmp/g1/shm" });
+    expect(glassDirs({})).toEqual({ root: PATHS.glass.root, shm: PATHS.glass.shm });
+    expect(ENV.glassRoot).toBe("BG_GLASS_ROOT");
   });
 
   test("a binder root the glass cannot see → failed/binder_root_missing", async () => {

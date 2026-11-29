@@ -11,6 +11,7 @@ import { closeSync, existsSync, lstatSync, mkdirSync, mkdtempSync, openSync, rea
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ANSWER_NUM_PREDICT, KEEP_ALIVE, localModel, MEDICAL_NUM_PREDICT, MEM_FLOOR_BYTES, PLAN_NOTES_MAX_CHARS, PLAN_NUM_PREDICT, answerSchema, planNotesSchema } from "../src/glass/model.ts";
+import { REGISTRY_LOCK_WAIT_MS } from "../src/glass/selfcheck.ts";
 import { OLLAMA_HOST, OLLAMA_RELEASE, ShelfMismatchError, createShelf, extractTar, fetchRuntime, isElfProgram, joinShelf, keepRuntimeMember, shelfMode } from "../src/glass/shelf.ts";
 import { chunkName, type GlassError, type ModelState, type ShelfFile } from "../src/shared/contracts.ts";
 
@@ -363,6 +364,23 @@ describe("registry-phase: the CPU runtime with no sudo, then the pull", () => {
 });
 
 describe("model settings (docs/facts/model-bench.md)", () => {
+  test("V2P2-04: the measured settings as literals: num_predict 2048/1024/512, notes ≤ 1200, keep_alive 5m, 2 GiB floor, 180 s lock wait", () => {
+    expect({ plan: PLAN_NUM_PREDICT, answer: ANSWER_NUM_PREDICT, medical: MEDICAL_NUM_PREDICT }).toEqual({ plan: 2048, answer: 1024, medical: 512 });
+    expect(PLAN_NOTES_MAX_CHARS).toBe(1200);
+    expect(KEEP_ALIVE).toBe("5m");
+    expect(MEM_FLOOR_BYTES).toBe(2_147_483_648);
+    expect(REGISTRY_LOCK_WAIT_MS).toBe(180_000);
+  });
+
+  test("V2P2-04: a shelf_ready for another model (qwen3:1.7b) leaves the shelf waiting, and no server is spawned", async () => {
+    const root = tmp("glass-shelf-");
+    let spawned = 0;
+    const shelf = createShelf({ backend: "push", modelId: "qwen3:4b-instruct", root, log: () => {}, deps: { fetch: shelfFetch().f, spawn: () => (spawned++, { kill: () => {}, exited: new Promise(() => {}) }) } });
+    await shelf.receive({ backend: "push", model_id: "qwen3:1.7b", embed_model: null, files: [{ path: "runtime/bin/ollama", sha256: "0".repeat(64), bytes: 0, chunks: 0, mode: "0755" }] });
+    await shelf.warm();
+    expect([shelf.state, shelf.model, spawned]).toEqual(["waiting", null, 0]);
+  });
+
   test("schemas declare their keys alphabetically; notes are bounded at 1200", () => {
     const plan = planNotesSchema(["Ben", "Ada"]) as { properties: Record<string, { maxLength?: number; items?: { enum?: string[] } }> };
     expect(Object.keys(plan.properties)).toEqual(["notes", "weekday", "weekend"]);
