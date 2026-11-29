@@ -54,6 +54,7 @@ There are two variants (see `runbook.md`). Every shot in a take comes from the s
 | The computers panel | The door and desk rows as they are | hg-dev is the desk, and it never sleeps |
 | End card | The live URL `bg-door-b642d.sprites.app/drill` | No live URL |
 | Without Box (cutoff 16:00 UTC) | – | Every Box shot carries "simulated: fake Box", and 60–68 s shows the gateway's own 404 words |
+| Box version labels | Real Box stamps each version with the day it was saved, so labels read 29 Nov (the filming day). Mom's added line carries 2026-11-28 in her own words; no caption claims a version date | The fake Box's seed carries the scripted dates |
 
 ## What the video never claims
 
