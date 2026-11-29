@@ -5,13 +5,13 @@ import { tmpdir } from "node:os";
 import { dirname, join, normalize, relative } from "node:path";
 import { ledger, type LedgerRow } from "../src/core/ledger.ts";
 import { opsLessons } from "../src/door/lessons.ts";
-import type { CityIndex } from "../src/desk/city.ts";
+import { pineconeCity, type CityIndex } from "../src/desk/city.ts";
 import { deskConfigs } from "../src/desk/config.ts";
 import { createJev } from "../src/desk/jev-backend.ts";
 import { DeskStore } from "../src/desk/judgments.ts";
 import type { LessonIndex } from "../src/desk/lessons.ts";
 import { deskMetrics } from "../src/desk/metrics.ts";
-import { jevModelId, openDesk, runDeskOnce, sessionNamespaceIssue, type DeskOptions } from "../src/desk/runner.ts";
+import { SETTLE_MAX_TRIES, jevModelId, openDesk, runDeskOnce, sessionNamespaceIssue, type DeskOptions } from "../src/desk/runner.ts";
 import type { RunPort } from "../src/desk/sommelier.ts";
 import type { MetadataValue, PineconeRecord } from "../src/partners/pinecone.ts";
 import { createOutbox, nodeFs } from "../src/shared/airlock-io.ts";
@@ -35,6 +35,7 @@ import { item, runs, store } from "./fixtures/desk/apify.ts";
 import { AT, DEMO_CONFIG, NEEDS, SESSION } from "./fixtures/desk/samples.ts";
 
 const ROOT1 = join(import.meta.dir, "fixtures/desk/root1");
+const HOURS_24H = JSON.stringify({ v: 1, tz: "America/Chicago", days_known: [0, 1, 2, 3, 4, 5, 6], periods: [0, 1, 2, 3, 4, 5, 6].map((d) => [d, 0, 1440]) });
 
 function copyRoot(): string {
   const root = join(mkdtempSync(join(tmpdir(), "desk-run-")), "r1");
@@ -254,7 +255,8 @@ describe("failures stay local", () => {
     };
     const { value: r, rows } = await rowsDuring(() => runDeskOnce({ ...options(root, jev), configs: boom }));
     expect(r.processed.length).toBe(2);
-    expect(rows.some((row) => row.summary.includes("logistics_query failed: config store unavailable"))).toBe(true);
+    // The query is answered in the background after the tick's decisions, so its failure is that job's.
+    expect(rows.some((row) => row.summary === "logistics l-930001-001 failed: config store unavailable")).toBe(true);
     // The verdict after the failing query was applied: its dial_state went out.
     expect(outEnvelopes(root).filter((e) => e.kind === "dial_state").map((e) => e.incident_id)).toEqual(["930001"]);
     rmSync(dirname(root), { recursive: true, force: true });
@@ -582,6 +584,162 @@ describe("slow or refused lookups never hold the decisions", () => {
     const { rows } = await rowsDuring(() => runDeskOnce({ ...options(root, countingJev(join(root, "fixtures/jev"))), fs }));
     expect(outEnvelopes(root).filter((e) => e.kind === "decisions" && e.incident_id === "930007").length).toBe(1);
     expect(rows.filter((r) => /^logistics l-930007-90[23]: answer not written \(refusing to write\)$/.test(r.summary)).length).toBe(2);
+    rmSync(dirname(root), { recursive: true, force: true });
+  });
+
+  test("V3R-02: a city search that stalls past its timeout is sent once more, so the AUTO page's answer comes from memory", async () => {
+    const { root, door } = await freshRoot();
+    await door.write("session", "930009", SESSION);
+    await door.write("needs", "930009", NEEDS);
+    // A fake Pinecone gateway. The first dense pharmacy search answers its normal 2xx after 1.5 s (the D10 stall shape,
+    // here against a 300 ms timeout); every other search answers at once.
+    let densePharmacy = 0;
+    const server = Bun.serve({
+      port: 0,
+      async fetch(req) {
+        const body = (await req.json().catch(() => ({}))) as { query?: { filter?: unknown } };
+        const pharmacy = JSON.stringify(body.query?.filter ?? {}).includes('"pharmacy"');
+        if (pharmacy && new URL(req.url).pathname.includes("/indexes/bg-city-dense/") && ++densePharmacy === 1) await Bun.sleep(1_500);
+        const hits = pharmacy ? [{ _id: "gm-x", _score: 0.9, fields: { name: "Night Owl Pharmacy", source_url: "https://www.google.com/maps/place/?q=place_id:ok", fetched_at: AT, lat: 41.8932, lng: -87.6262, hours_struct: HOURS_24H } }] : [];
+        return Response.json({ result: { hits }, usage: { read_units: 1 } });
+      },
+    });
+    const before = process.env.GATEWAY_PINECONE_BASE;
+    process.env.GATEWAY_PINECONE_BASE = `http://127.0.0.1:${server.port}`;
+    try {
+      const desk = await openDesk({ ...options(root, countingJev(join(root, "fixtures/jev")), pineconeCity("desk", { timeoutMs: 300 })), decideWaitMs: 100 });
+      await desk.tick();
+      await desk.idle();
+      desk.close();
+      const d = (outEnvelopes(root).find((e) => e.kind === "decisions")!.body as { decisions: DecisionRecord[] }).decisions;
+      expect(d.filter((x) => x.query_id).map((x) => `${x.step}:${x.decision}:${x.query_id}`)).toEqual(["pharmacy_lookup:auto:l-930009-902", "parking_info:ask:l-930009-903"]);
+      const answers = outEnvelopes(root).filter((e) => e.kind === "logistics_answer").map((e) => e.body as LogisticsAnswer);
+      expect(answers.map((a) => [a.query_id, a.source, a.answer?.name ?? null]).sort()).toEqual([
+        ["l-930009-902", "memory", "Night Owl Pharmacy"],
+        ["l-930009-903", "none", null],
+      ]);
+      expect(densePharmacy).toBe(2);
+    } finally {
+      if (before === undefined) delete process.env.GATEWAY_PINECONE_BASE;
+      else process.env.GATEWAY_PINECONE_BASE = before;
+      server.stop(true);
+      rmSync(dirname(root), { recursive: true, force: true });
+    }
+  });
+
+  test("V3R-02: when both indexes fail, every query the pages and cards link to still gets an answer, source none", async () => {
+    const { root, door } = await freshRoot();
+    await door.write("session", "930010", SESSION);
+    await door.write("needs", "930010", NEEDS);
+    await door.write("logistics_query", null, { query_id: "l-800001-001", need: "parking", place: "hosp_02", live_ok: false });
+    const down: CityIndex = { search: async () => Promise.reject(new Error("The operation was aborted.")), rerank: async () => ({ order: [], units: 0 }) };
+    const { rows } = await rowsDuring(() => runDeskOnce(options(root, countingJev(join(root, "fixtures/jev")), down)));
+    expect(answersIn(root).map((a) => [a.query_id, a.source]).sort()).toEqual([
+      ["l-800001-001", "none"],
+      ["l-930010-902", "none"],
+      ["l-930010-903", "none"],
+    ]);
+    expect(rows.filter((r) => /^logistics l-\d+-\d+: city memory failed after \d+ ms \(both city indexes failed: dense: The operation was aborted\.; sparse: The operation was aborted\.\); answering none$/.test(r.summary)).length).toBe(3);
+    // Nothing answered, so nothing is billed as a search.
+    expect(outEnvelopes(root).filter((e) => e.kind === "desk_status").at(-1)!.body).toMatchObject({ pinecone: { searches: 0 } });
+    rmSync(dirname(root), { recursive: true, force: true });
+  });
+
+  test("V3R-05: public queries in the same tick as an incident are answered after its decisions, in the background", async () => {
+    const { root, door } = await freshRoot();
+    for (const [i, need] of (["urgent_care", "grocery_24h", "gas_station_24h"] as const).entries()) await door.write("logistics_query", null, { query_id: `l-800002-00${i + 1}`, need, place: "hosp_02", live_ok: false });
+    await door.write("session", "930011", SESSION);
+    await door.write("needs", "930011", NEEDS);
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    const city: CityIndex = {
+      async search(_index, _ns, q) {
+        if (!/pharmacy|parking/.test(q.text)) await gate; // the public queries' searches stall; the plan facts' do not
+        return { hits: [], usage: { readUnits: 1, embedTokens: 0, rerankUnits: 0 }, ms: 1 };
+      },
+      async rerank() {
+        return { order: [], units: 0 };
+      },
+    };
+    const desk = await openDesk(options(root, countingJev(join(root, "fixtures/jev")), city));
+    const timer = setTimeout(release, 1_500); // a tick that awaited the queries inline would take this long
+    const t0 = performance.now();
+    await desk.tick();
+    expect(performance.now() - t0).toBeLessThan(1_000);
+    expect(outEnvelopes(root).some((e) => e.kind === "decisions" && e.incident_id === "930011")).toBe(true);
+    expect(answersIn(root).filter((a) => a.incident_id === null)).toEqual([]);
+    release();
+    clearTimeout(timer);
+    const late = await desk.idle();
+    desk.close();
+    expect(late.filter((n) => n.endsWith("-logistics_answer.json")).length).toBe(3);
+    expect(answersIn(root).filter((a) => a.incident_id === null).map((a) => a.query_id).sort()).toEqual(["l-800002-001", "l-800002-002", "l-800002-003"]);
+    rmSync(dirname(root), { recursive: true, force: true });
+  });
+});
+
+describe("V3R-03: a run that cannot settle yet is read again later, not on every tick", () => {
+  for (const mode of ["running", "unreachable"] as const) {
+    test(`settle ${mode}: 3 reads in 60 s of 500 ms ticks and no desk_status while nothing changes; then one when it settles`, async () => {
+      const { root, door } = await freshRoot();
+      await door.write("logistics_query", null, pharmacyQuery(1));
+      let now = Date.parse(AT);
+      let reads = 0;
+      let over = false;
+      const base = runs({ scraperlink: [item()] });
+      const apify: RunPort = {
+        ...base,
+        async settle(id) {
+          reads++;
+          if (over) return base.settle(id);
+          if (mode === "unreachable") throw new Error("apify GET /v2/actor-runs failed: fetch failed");
+          return { runId: id, status: "RUNNING", previousUsd: 0.00005, finalUsd: 0.00005, adjustmentUsd: 0 };
+        },
+      };
+      const desk = await openDesk({ ...options(root, countingJev(join(root, "fixtures/jev"))), live: { store: store(), runs: apify, upsert: async () => undefined }, now: () => new Date(now) });
+      await desk.tick();
+      await desk.idle();
+      const statuses = () => readdirSync(join(root, "out")).filter((n) => n.endsWith("-desk_status.json")).length;
+      const before = statuses();
+      now += 15_000; // the run is due for settling
+      for (let i = 0; i < 120; i++) {
+        now += 500;
+        await desk.tick();
+        await desk.idle();
+      }
+      // Reads at 15.5 s, 30.5 s and 60.5 s after the run ended (each wait twice the last), none at the other 117 ticks.
+      expect([reads, statuses() - before]).toEqual([3, 0]);
+      over = true;
+      now += 120_000;
+      await desk.tick();
+      await desk.idle();
+      desk.close();
+      expect([reads, statuses() - before]).toEqual([4, 1]);
+      expect(lastStatus(root)).toEqual({ runs: 1, cost_usd: 0.00305 });
+      rmSync(dirname(root), { recursive: true, force: true });
+    });
+  }
+
+  test("after SETTLE_MAX_TRIES reads the booked cost stands, and the desk stops reading", async () => {
+    const { root, door } = await freshRoot();
+    await door.write("logistics_query", null, pharmacyQuery(1));
+    let now = Date.parse(AT);
+    let reads = 0;
+    const apify: RunPort = { ...runs({ scraperlink: [item()] }), settle: async () => (reads++, Promise.reject(new Error("fetch failed"))) };
+    const desk = await openDesk({ ...options(root, countingJev(join(root, "fixtures/jev"))), live: { store: store(), runs: apify, upsert: async () => undefined }, now: () => new Date(now) });
+    await desk.tick();
+    await desk.idle();
+    const { rows } = await rowsDuring(async () => {
+      for (let i = 0; i < 40; i++) {
+        now += 600_000;
+        await desk.tick();
+        await desk.idle();
+      }
+    });
+    desk.close();
+    expect(reads).toBe(SETTLE_MAX_TRIES);
+    expect(rows.some((r) => r.summary === `apify run run1scraperlink: not settled after ${SETTLE_MAX_TRIES} reads (read failed: fetch failed); its booked $0.00005 stands`)).toBe(true);
+    expect(lastStatus(root)).toEqual({ runs: 1, cost_usd: 0.00005 });
     rmSync(dirname(root), { recursive: true, force: true });
   });
 });

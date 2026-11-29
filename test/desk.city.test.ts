@@ -1,6 +1,7 @@
 /** City memory: rrf, open-now in code, and the lookup (RRF over both indexes, rerank only on disagreement). */
 import { describe, expect, test } from "bun:test";
-import { CITY_INDEX, MAX_DISTANCE_M, lookupMemory, margin, rrf, type CityIndex, type MemoryQuery } from "../src/desk/city.ts";
+import { ledger } from "../src/core/ledger.ts";
+import { CITY_INDEX, CityMemoryError, MAX_DISTANCE_M, lookupMemory, margin, rrf, type CityIndex, type MemoryQuery } from "../src/desk/city.ts";
 import { hoursFromStruct, hoursToday, localClock, openAt, openAtLocal } from "../src/desk/hours.ts";
 import type { MetadataValue, SearchQuery, SearchResult } from "../src/partners/pinecone.ts";
 import { validateEnvelope } from "../src/shared/contracts.ts";
@@ -192,5 +193,28 @@ describe("city memory lookup", () => {
   test("margin: runner-up over winner, per list", () => {
     expect(margin({ hits: [{ id: "a", score: 0.5, fields: {} }, { id: "b", score: 0.4835, fields: {} }] })).toBe(0.967);
     expect(margin({ hits: [{ id: "a", score: 0.5, fields: {} }] })).toBeNull();
+  });
+
+  test("one index failing leaves the other to answer alone (no rerank); both failing throws CityMemoryError", async () => {
+    const failing = (bad: ReadonlySet<string>, f = fakeIndex([rec("a"), rec("b")], [rec("b"), rec("a")])): CityIndex & { reranks: () => number } => ({
+      search: (i, ns, q) => (bad.has(i) ? Promise.reject(new Error("The operation was aborted.")) : f.index.search(i, ns, q)),
+      rerank: f.index.rerank,
+      reranks: f.reranks,
+    });
+    const denseDown = failing(new Set([CITY_INDEX.dense]));
+    const rows: string[] = [];
+    const on = (r: { summary: string }) => rows.push(r.summary);
+    ledger().on("row", on);
+    try {
+      const r = await lookupMemory(denseDown, Q);
+      // Sparse alone ranks b first; the indexes cannot disagree with one list, so nothing is reranked.
+      expect([r.answer.source, r.answer.answer?.name, r.searches, r.rerank_units, denseDown.reranks()]).toEqual(["memory", "Pharmacy b", 1, 0, 0]);
+      expect(rows.at(-1)).toBe("city pharmacy_24h in demo: 0+2 hits, dense failed (dense: The operation was aborted.), sparse alone → answer");
+      const both = failing(new Set([CITY_INDEX.dense, CITY_INDEX.sparse]));
+      await expect(lookupMemory(both, Q)).rejects.toBeInstanceOf(CityMemoryError);
+      expect(rows.at(-1)).toMatch(/^city pharmacy_24h in demo: both indexes failed \(dense: The operation was aborted\.; sparse: The operation was aborted\.\)$/);
+    } finally {
+      ledger().off("row", on);
+    }
   });
 });

@@ -14,7 +14,7 @@
  * this file decodes: 2026-04, the newest version in which create-for-model and the Records API are first-class
  * (2026-07 calls them "legacy" and moves new work to the Documents API, which the gateway blocks).
  */
-import { call, sleep, type CallOptions, type CallResult } from "../core/gateway.ts";
+import { call, discover, sleep, type CallOptions, type CallResult } from "../core/gateway.ts";
 import { ledger } from "../core/ledger.ts";
 
 export const PINECONE_PROVIDER = "pinecone";
@@ -55,8 +55,30 @@ export interface Common {
   actor?: string;
   /** Per-attempt limit (gateway default 110 s). A desk lookup passes a short one: D10 measured 9–11 s stalls. */
   timeoutMs?: number;
-  /** Retries after a retryable status (gateway default 3). */
+  /** Retries after a retryable status (gateway default 3), and after a timeout or network error when retryNetwork. */
   retries?: number;
+  /**
+   * Retry after a timeout or a network error (gateway default: GET only, since a POST may have been processed). A
+   * records search is an idempotent read sent as a POST, so the desk's city lookups pass true (D10: one retry).
+   */
+  retryNetwork?: boolean;
+}
+
+let discovering: Promise<unknown> | null = null;
+
+/**
+ * One gateway discovery for every Pinecone caller in this process. core/gateway.ts caches /v1/gateway/list only after
+ * its first call returns, so N parallel first calls each fetch it (MEASURED on hg-dev at 14:02 UTC: 5 at once, 14.7–
+ * 17.8 s each, right after a desk restart). Callers share one fetch instead; a failure is not kept, so the next caller
+ * tries again. The desk also calls this when it starts, so the first incident does not pay for discovery.
+ * With GATEWAY_PINECONE_BASE set (tests), there is nothing to discover.
+ */
+export function warmGateway(): Promise<unknown> {
+  if (process.env[`GATEWAY_${PINECONE_PROVIDER.toUpperCase()}_BASE`]) return Promise.resolve(null);
+  return (discovering ??= discover().catch((err: unknown) => {
+    discovering = null;
+    throw err;
+  }));
 }
 
 /** The response did not match the shape this module decodes. */
@@ -503,7 +525,8 @@ export async function rerank<D extends RerankDocument>(
 // ---------------------------------------------------------------------------------------------
 
 /** Every Pinecone call: through the gateway, versioned, metered. Starter-plan usage within quota costs $0. */
-function pc<T>(path: string, opts: CallOptions & { label: string }): Promise<CallResult<T>> {
+async function pc<T>(path: string, opts: CallOptions & { label: string }): Promise<CallResult<T>> {
+  await warmGateway();
   return call<T>(PINECONE_PROVIDER, path, {
     ...opts,
     actor: opts.actor ?? "pinecone",

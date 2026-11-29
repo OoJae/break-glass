@@ -5,15 +5,20 @@
  * Deciding one incident (BUILD_SPEC §6 row 11): one Jev call, the plan-fact city lookups and the lesson retrieval all run
  * in parallel; the logistics answers are written first (the decisions' logistics_ready pages link to them), then
  * decideStep runs for every step and out/decisions is written. Lookups and lessons get DECIDE_WAIT_MS: after that the
- * desk decides without lessons, and a late answer is written when it comes. A logistics answer that cannot be written
- * is logged and skipped; it never stops the decisions. The Jev reading is stored before any decision is written, so a
- * restart never asks Jev twice, and a decisions envelope already in out/ for an undecided incident (a crash between
- * the write and the store) is adopted rather than sent again.
+ * desk decides without lessons, and a late answer is written when it comes. A city search that stalls is cut off and
+ * sent once more (city.ts); one index can answer alone; and a lookup that still fails answers source "none", so every
+ * query a page links to gets an answer. A logistics answer that cannot be written is logged and skipped; it never stops
+ * the decisions. The Jev reading is stored before any decision is written, so a restart never asks Jev twice, and a
+ * decisions envelope already in out/ for an undecided incident (a crash between the write and the store) is adopted
+ * rather than sent again.
  *
- * Live answers (a live_ok query memory cannot answer) run in the background, one at a time, so a tick never waits on
- * Apify. The slot is booked in desk.db before any run starts and every run Apify accepts is recorded at once, so a
- * failed, timed-out or abandoned run still counts toward the 10-minute limit, the daily limit and the bill. Each run's
- * cost is settled at least SETTLE_AFTER_MS after the desk stopped waiting on it, and only once Apify says it is over.
+ * The door's logistics queries are answered in background jobs started after the tick's incidents are decided, so a
+ * slow lookup never holds a page. Live answers (a live_ok query memory cannot answer) run in the background, one at a
+ * time, so a tick never waits on Apify. The slot is booked in desk.db before any run starts and every run Apify
+ * accepts is recorded at once, so a failed, timed-out or abandoned run still counts toward the 10-minute limit, the
+ * daily limit and the bill. Each run's cost is settled at least SETTLE_AFTER_MS after the desk stopped waiting on it,
+ * and only once Apify says it is over; a run that is not over is read again later, with each wait twice the last.
+ * desk_status is written after a tick that wrote something, and otherwise only when a counter changed.
  *
  * At start the desk registers the label decks in <root>/decks and publishes each changed one as desk_out.deck.
  * Kinds handled: session, needs, roster, verdict, labels, logistics_query, ops_lessons (→ bg-lessons, lessons_stored)
@@ -49,7 +54,7 @@ import {
   type StepId,
 } from "../shared/contracts.ts";
 import { latestAudit } from "./audit.ts";
-import { lookupMemory, type CityIndex } from "./city.ts";
+import { lookupMemory, noAnswer, type CityIndex } from "./city.ts";
 import { domainsOf } from "./config.ts";
 import { loadDecks } from "./decks.ts";
 import { DESK_STEPS, LESSON_STEPS, decideStep, decisionIdOf, effectiveAllowAuto, queryIdOf } from "./dial.ts";
@@ -117,7 +122,9 @@ export async function openDesk(opts: DeskOptions): Promise<Desk> {
   const store = new DeskStore(join(opts.root, "state", "desk.db"));
   const inbox = openDeskInbox({ fs, dir: join(opts.root, "in"), cursor: store.cursor() });
   const { outbox } = await openDeskOutbox({ fs, dir: join(opts.root, "out"), now });
-  const ctx: Ctx = { ...opts, fs, link: opts.link ?? "off", city: opts.city ?? null, lessons: opts.lessons ?? null, live: opts.live ?? null, now, store, outbox, wrote: [], late: [], waiting: new Set(), jobs: new Set(), liveBusy: false, settling: false, statusDirty: false };
+  const ctx: Ctx = { ...opts, fs, link: opts.link ?? "off", city: opts.city ?? null, lessons: opts.lessons ?? null, live: opts.live ?? null, now, store, outbox, wrote: [], late: [], waiting: new Set(), jobs: new Set(), queries: [], lookups: 0, liveBusy: false, settling: false, lastStatus: null };
+  // The counters live in desk.db, so a new process starts where the last desk_status left them.
+  ctx.lastStatus = JSON.stringify(deskStatus(ctx));
   const orphans = store.endOrphanedLiveRuns(now().getTime());
   if (orphans) log("system", `${orphans} live run(s) a previous desk was waiting on: settling them from now`, { runs: orphans });
   const started = await registerDecks(ctx);
@@ -137,14 +144,16 @@ export async function openDesk(opts: DeskOptions): Promise<Desk> {
       for (const a of accepted) await apply(ctx, a.envelope).catch((err: Error) => log("system", `in/${a.name}: ${a.envelope.kind} failed: ${err.message}`, { name: a.name, kind: a.envelope.kind }));
       store.setCursor(inbox.cursor());
       for (const id of store.undecided()) await decideIncident(ctx, id).catch((err: Error) => log("system", `incident ${id}: deciding failed: ${err.message}`, { incident_id: id }));
+      // Queries are answered after the incidents are decided, in the background (a slow lookup never holds a page).
+      for (const { query, incidentId } of ctx.queries.splice(0)) answerQuery(ctx, query, incidentId);
       settleLiveRuns(ctx);
-      if (ctx.wrote.length || ctx.statusDirty) await writeStatus(ctx, ctx.wrote);
+      if (ctx.wrote.length || statusChanged(ctx)) await writeStatus(ctx, ctx.wrote);
       return { processed: accepted.map((a) => a.name), dropped: dropped.map((d) => d.name), wrote: ctx.wrote };
     },
     async idle() {
       while (ctx.jobs.size) await Promise.allSettled([...ctx.jobs]);
       const late = ctx.late.splice(0);
-      if (late.length || ctx.statusDirty) await writeStatus(ctx, late);
+      if (late.length || statusChanged(ctx)) await writeStatus(ctx, late);
       return late;
     },
     close: () => store.close(),
@@ -183,12 +192,16 @@ interface Ctx extends DeskOptions {
   waiting: Set<string>;
   /** Background work in flight. */
   jobs: Set<Promise<void>>;
+  /** Logistics queries applied this tick, answered once its incidents are decided. */
+  queries: Array<{ query: LogisticsQuery; incidentId: string | null }>;
+  /** City lookups in flight: each holds back one rerank unit of the day's budget until it ends. */
+  lookups: number;
   /** A live answer is running (one at a time). */
   liveBusy: boolean;
   /** Settling is running (one pass at a time). */
   settling: boolean;
-  /** Background work changed a counter since desk_status was last written. */
-  statusDirty: boolean;
+  /** The last desk_status body written (JSON), so an unchanged one is not written again. */
+  lastStatus: string | null;
 }
 
 async function apply(ctx: Ctx, env: AnyEnvelope<"desk_in">): Promise<void> {
@@ -221,14 +234,9 @@ async function apply(ctx: Ctx, env: AnyEnvelope<"desk_in">): Promise<void> {
       for (const ns of r.namespaces) await publishDialState(ctx, ns, null);
       return;
     }
-    case "logistics_query": {
-      const ns = namespaceOfQuery(ctx, id);
-      const memory = await lookupAnswer(ctx, env.body, ns, 0);
-      const missed = !memory || memory.source === "none";
-      if (missed && env.body.live_ok && ns && startLive(ctx, env.body, id, ns, memory)) return;
-      if (memory) await writeAnswer(ctx, id, memory, ctx.wrote);
+    case "logistics_query":
+      ctx.queries.push({ query: env.body, incidentId: id });
       return;
-    }
     case "ops_lessons":
       await keepLessons(ctx, id, env.body, at);
       return;
@@ -346,7 +354,7 @@ async function decideIncident(ctx: Ctx, incidentId: string): Promise<void> {
 
   const steps = uncertainSteps(needs, config);
   const wait = ctx.decideWaitMs ?? DECIDE_WAIT_MS;
-  const lookups = planFactQueries(incidentId, needs, config).map((q, i) => lookupAnswer(ctx, q, session.namespace, i));
+  const lookups = planFactQueries(incidentId, needs, config).map((q) => lookupAnswer(ctx, q, session.namespace));
   const [jev, answers, kept] = await Promise.all([
     prior ? Promise.resolve(fromStored(prior, steps)) : askJev(ctx, incidentId, session, needs, steps, at),
     within(Promise.all(lookups), wait, null),
@@ -486,10 +494,26 @@ function namespaceOfQuery(ctx: Ctx, incidentId: string | null): string | null {
 }
 
 /**
- * One lookup in city memory, or null (no city index, a place the namespace's config does not hold, or a failure).
- * `slot` reserves rerank budget for parallel lookups: lookup i may spend only what is left after the i before it.
+ * A logistics query from the door, answered in a background job after the tick's incidents are decided: from memory,
+ * or live when memory has no answer and the query allows it (startLive). The answer always comes, "none" included.
  */
-async function lookupAnswer(ctx: Ctx, q: LogisticsQuery, namespace: string | null, slot: number): Promise<LogisticsAnswer | null> {
+function answerQuery(ctx: Ctx, q: LogisticsQuery, incidentId: string | null): void {
+  background(ctx, `logistics ${q.query_id}`, async () => {
+    const ns = namespaceOfQuery(ctx, incidentId);
+    const memory = await lookupAnswer(ctx, q, ns);
+    const missed = !memory || memory.source === "none";
+    if (missed && q.live_ok && ns && startLive(ctx, q, incidentId, ns, memory)) return;
+    if (memory) await writeAnswer(ctx, incidentId, memory, ctx.late);
+  });
+}
+
+/**
+ * One lookup in city memory. null only when there is nothing to answer for: no city index on this desk, or a place
+ * the namespace's config does not hold. When the search itself fails (both indexes, after their retries), the answer
+ * is source "none", so the page or card that links to the query still hears back (V3R-02).
+ * Each lookup in flight holds back one rerank unit, so parallel lookups never spend past the day's budget.
+ */
+async function lookupAnswer(ctx: Ctx, q: LogisticsQuery, namespace: string | null): Promise<LogisticsAnswer | null> {
   if (!ctx.city) return null;
   const place = namespace ? ctx.configs(namespace)?.places.find((p) => p.id === q.place) : undefined;
   if (!namespace || !place || !new RegExp(PATTERNS.namespace).test(namespace)) {
@@ -497,8 +521,10 @@ async function lookupAnswer(ctx: Ctx, q: LogisticsQuery, namespace: string | nul
     return null;
   }
   const day = `rerank_units_${ctx.now().toISOString().slice(0, 10)}`;
+  const t0 = performance.now();
+  const held = ctx.lookups++;
   try {
-    const r = await lookupMemory(ctx.city, { query_id: q.query_id, need: q.need, place, namespace, now: ctx.now(), rerankBudget: Math.max(0, RERANK_UNITS_PER_DAY - ctx.store.counter(day) - slot) });
+    const r = await lookupMemory(ctx.city, { query_id: q.query_id, need: q.need, place, namespace, now: ctx.now(), rerankBudget: Math.max(0, RERANK_UNITS_PER_DAY - ctx.store.counter(day) - held) });
     ctx.store.bump("pinecone_searches", r.searches);
     if (r.rerank_units) {
       ctx.store.bump(day, r.rerank_units);
@@ -506,8 +532,11 @@ async function lookupAnswer(ctx: Ctx, q: LogisticsQuery, namespace: string | nul
     }
     return r.answer;
   } catch (err) {
-    log("system", `logistics ${q.query_id}: city memory failed (${(err as Error).message.slice(0, 120)})`, { query_id: q.query_id });
-    return null;
+    const answer = noAnswer({ query_id: q.query_id, need: q.need, place, now: ctx.now() }, t0);
+    log("system", `logistics ${q.query_id}: city memory failed after ${answer.latency_ms} ms (${(err as Error).message.slice(0, 120)}); answering none`, { query_id: q.query_id, ms: answer.latency_ms });
+    return answer;
+  } finally {
+    ctx.lookups--;
   }
 }
 
@@ -591,10 +620,16 @@ function trackedRuns(ctx: Ctx, runs: RunPort): RunPort {
   };
 }
 
+/** Settle reads per run before the desk keeps the booked cost (the waits double from SETTLE_AFTER_MS up to 10 min). */
+export const SETTLE_MAX_TRIES = 10;
+const SETTLE_MAX_WAIT_MS = 600_000;
+
 /**
  * Settle each live run's cost once, ≥ SETTLE_AFTER_MS after the desk stopped waiting on it (pay-per-event charges
  * arrive late, MEASURED) and only when Apify says the run is over (a run our wait gave up on may still be going). It
- * runs in the background, one pass at a time, so a slow Apify read never holds a tick.
+ * runs in the background, one pass at a time, so a slow Apify read never holds a tick. A run that is not over yet, or
+ * whose read failed, is tried again later, each wait twice the last (15 s, 30 s, … at most 10 min), not on every tick
+ * (V3R-03); after SETTLE_MAX_TRIES its booked cost stands, and the ledger says so.
  */
 function settleLiveRuns(ctx: Ctx): void {
   const live = ctx.live;
@@ -605,14 +640,23 @@ function settleLiveRuns(ctx: Ctx): void {
   background(ctx, "settling live runs", async () => {
     try {
       for (const r of due) {
+        let why: string;
         try {
           const c = await live.runs.settle(r.run_id);
-          if (!isTerminal(c.status)) continue;
-          ctx.store.settleLiveRun(r.run_id, c.finalUsd);
-          ctx.store.bump("apify_cost_usd", c.finalUsd - r.booked_usd);
+          if (isTerminal(c.status)) {
+            ctx.store.settleLiveRun(r.run_id, c.finalUsd);
+            ctx.store.bump("apify_cost_usd", c.finalUsd - r.booked_usd);
+            continue;
+          }
+          why = `still ${c.status}`;
         } catch (err) {
-          log("system", `apify run ${r.run_id}: not settled yet (${(err as Error).message.slice(0, 120)})`, { run_id: r.run_id });
+          why = `read failed: ${(err as Error).message.slice(0, 120)}`;
         }
+        const tries = ctx.store.deferLiveRun(r.run_id, ctx.now().getTime() + Math.min(SETTLE_AFTER_MS * 2 ** r.tries, SETTLE_MAX_WAIT_MS));
+        if (tries >= SETTLE_MAX_TRIES) {
+          ctx.store.settleLiveRun(r.run_id, r.booked_usd);
+          log("system", `apify run ${r.run_id}: not settled after ${tries} reads (${why}); its booked $${r.booked_usd} stands`, { run_id: r.run_id, tries });
+        } else log("system", `apify run ${r.run_id}: not settled yet (${why}); read ${tries} of ${SETTLE_MAX_TRIES}`, { run_id: r.run_id, tries });
       }
     } finally {
       ctx.settling = false;
@@ -638,20 +682,23 @@ async function writeAnswer(ctx: Ctx, incidentId: string | null, answer: Logistic
   }
 }
 
-/** Run `work` without waiting for it; idle() waits for it. A failure is logged. desk_status is due after it. */
+/** Run `work` without waiting for it; idle() waits for it. A failure is logged. */
 function background(ctx: Ctx, what: string, work: () => Promise<void>): void {
   const job: Promise<void> = work()
     .catch((err: Error) => log("system", `${what} failed: ${err.message.slice(0, 160)}`, {}))
-    .finally(() => {
-      ctx.statusDirty = true;
-      ctx.jobs.delete(job);
-    });
+    .finally(() => ctx.jobs.delete(job));
   ctx.jobs.add(job);
 }
 
+/** A desk_status is due when a counter changed since the last one written; an identical one is never sent again. */
+function statusChanged(ctx: Ctx): boolean {
+  return JSON.stringify(deskStatus(ctx)) !== ctx.lastStatus;
+}
+
 async function writeStatus(ctx: Ctx, into: string[]): Promise<void> {
-  ctx.statusDirty = false;
-  await write(ctx, "desk_status", null, deskStatus(ctx), into);
+  const body = deskStatus(ctx);
+  await write(ctx, "desk_status", null, body, into);
+  ctx.lastStatus = JSON.stringify(body);
 }
 
 /** `p`'s value, or `fallback` if `ms` pass first (the timer is cleared either way; `p` keeps running). */

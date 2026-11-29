@@ -65,11 +65,15 @@ CREATE TABLE IF NOT EXISTS graduation (namespace TEXT NOT NULL, step TEXT NOT NU
 CREATE TABLE IF NOT EXISTS jev_calls (id INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT NOT NULL, incident_id TEXT, backend TEXT NOT NULL, model TEXT NOT NULL, synthetic INTEGER NOT NULL, ms REAL NOT NULL, input_tokens INTEGER NOT NULL, cost_usd REAL NOT NULL, state_hash TEXT NOT NULL, spec_hash TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS counters (name TEXT PRIMARY KEY, value REAL NOT NULL);
 CREATE TABLE IF NOT EXISTS live_slots (at_ms INTEGER NOT NULL);
-CREATE TABLE IF NOT EXISTS apify_live_runs (run_id TEXT PRIMARY KEY, started_ms INTEGER NOT NULL, ended_ms INTEGER, booked_usd REAL NOT NULL DEFAULT 0, final_usd REAL);
+CREATE TABLE IF NOT EXISTS apify_live_runs (run_id TEXT PRIMARY KEY, started_ms INTEGER NOT NULL, ended_ms INTEGER, booked_usd REAL NOT NULL DEFAULT 0, final_usd REAL, next_try_ms INTEGER, tries INTEGER NOT NULL DEFAULT 0);
 `;
 
 /** Columns added after a table first shipped (CREATE TABLE IF NOT EXISTS leaves an older table as it was). */
-const ADDED_COLUMNS: ReadonlyArray<readonly [table: string, column: string, type: string]> = [["deck_items", "content_sha", "TEXT"]];
+const ADDED_COLUMNS: ReadonlyArray<readonly [table: string, column: string, type: string]> = [
+  ["deck_items", "content_sha", "TEXT"],
+  ["apify_live_runs", "next_try_ms", "INTEGER"],
+  ["apify_live_runs", "tries", "INTEGER NOT NULL DEFAULT 0"],
+];
 
 export class DeskStore {
   readonly db: Database;
@@ -305,12 +309,19 @@ export class DeskStore {
   endOrphanedLiveRuns(nowMs: number): number {
     return this.db.query("UPDATE apify_live_runs SET ended_ms = ? WHERE ended_ms IS NULL").run(nowMs).changes;
   }
-  /** Runs not settled yet that ended at least `afterMs` before `nowMs`. */
-  unsettledRuns(nowMs: number, afterMs: number): Array<{ run_id: string; booked_usd: number }> {
-    return this.db.query("SELECT run_id, booked_usd FROM apify_live_runs WHERE final_usd IS NULL AND ended_ms IS NOT NULL AND ended_ms <= ? ORDER BY ended_ms").all(nowMs - afterMs) as Array<{ run_id: string; booked_usd: number }>;
+  /** Runs not settled yet that ended at least `afterMs` before `nowMs` and whose next try (if any) is due. */
+  unsettledRuns(nowMs: number, afterMs: number): Array<{ run_id: string; booked_usd: number; tries: number }> {
+    return this.db
+      .query("SELECT run_id, booked_usd, tries FROM apify_live_runs WHERE final_usd IS NULL AND ended_ms IS NOT NULL AND ended_ms <= ? AND (next_try_ms IS NULL OR next_try_ms <= ?) ORDER BY ended_ms")
+      .all(nowMs - afterMs, nowMs) as Array<{ run_id: string; booked_usd: number; tries: number }>;
   }
   settleLiveRun(runId: string, finalUsd: number): void {
-    this.db.query("UPDATE apify_live_runs SET final_usd = ? WHERE run_id = ?").run(finalUsd, runId);
+    this.db.query("UPDATE apify_live_runs SET final_usd = ?, next_try_ms = NULL WHERE run_id = ?").run(finalUsd, runId);
+  }
+  /** A settle read that could not settle the run (still running, or the read failed): try again at `nextTryMs`. */
+  deferLiveRun(runId: string, nextTryMs: number): number {
+    this.db.query("UPDATE apify_live_runs SET tries = tries + 1, next_try_ms = ? WHERE run_id = ?").run(nextTryMs, runId);
+    return (this.db.query("SELECT tries FROM apify_live_runs WHERE run_id = ?").get(runId) as { tries: number } | null)?.tries ?? 0;
   }
 
   /** Jev calls answered by the fixtures backend (their numbers are never a measurement). */

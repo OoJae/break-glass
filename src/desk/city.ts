@@ -21,10 +21,13 @@ export const RRF_K = 60;
 export const TOP_K = 10;
 export const RERANK_MODEL = "bge-reranker-v2-m3";
 /**
- * Per-request limit on a city search or rerank. Searches are POSTs, so a timeout is not retried; the desk decides
- * without a late answer and writes it when it comes (runner.ts). D10: 9–11 s stalls on 4.3% of gateway calls.
+ * Per-attempt limit on a city search or rerank. D10: 9–11 s stalls on 4.3% of gateway calls, so a stalled search is
+ * cut off and sent once more (CITY_RETRIES): a records search is an idempotent read, even as a POST. The desk decides
+ * after DECIDE_WAIT_MS either way and writes a late answer when it comes (runner.ts).
  */
 export const CITY_TIMEOUT_MS = 4_000;
+/** One retry after a timeout, a network error or a retryable status (D10: "3 s timeout + one retry"). */
+export const CITY_RETRIES = 1;
 export { MAX_DISTANCE_M };
 
 /**
@@ -81,14 +84,22 @@ export interface CityIndex {
   rerank(query: string, documents: readonly string[]): Promise<{ order: number[]; units: number }>;
 }
 
-export function pineconeCity(actor = "desk"): CityIndex {
+/** `timeoutMs` is CITY_TIMEOUT_MS unless a test needs it shorter. */
+export function pineconeCity(actor = "desk", o: { timeoutMs?: number } = {}): CityIndex {
+  const timeoutMs = o.timeoutMs ?? CITY_TIMEOUT_MS;
   return {
-    search: (index, namespace, q) => pineconeSearch(index, namespace, q, { actor, timeoutMs: CITY_TIMEOUT_MS }),
+    search: (index, namespace, q) => pineconeSearch(index, namespace, q, { actor, timeoutMs, retries: CITY_RETRIES, retryNetwork: true }),
+    // A rerank is billed per call and only reorders, so a timed-out one is not sent again: the RRF order stands.
     async rerank(query, documents) {
-      const r = await pineconeRerank(query, [...documents], { model: RERANK_MODEL, actor, timeoutMs: CITY_TIMEOUT_MS });
+      const r = await pineconeRerank(query, [...documents], { model: RERANK_MODEL, actor, timeoutMs });
       return { order: r.results.map((x) => x.index), units: r.rerankUnits };
     },
   };
+}
+
+/** Both city indexes failed for one lookup (after their retries). */
+export class CityMemoryError extends Error {
+  override name = "CityMemoryError";
 }
 
 export interface MemoryQuery {
@@ -109,7 +120,11 @@ export interface MemoryResult {
   rerank_units: number;
 }
 
-/** Look one need up in city memory and build the logistics_answer (source "memory", or "none" with no answer). */
+/**
+ * Look one need up in city memory and build the logistics_answer (source "memory", or "none" with no answer). If one
+ * index fails after its retry, the other answers alone (no fusion, no rerank). Throws CityMemoryError only when both
+ * fail; the desk then answers "none" (runner.ts), so a page that links to the query still gets an answer.
+ */
 export async function lookupMemory(index: CityIndex, q: MemoryQuery): Promise<MemoryResult> {
   if (!NAMESPACE_RE.test(q.namespace)) throw new RangeError(`city namespace "${q.namespace}" is not demo or fam-<id>`);
   const t0 = performance.now();
@@ -117,7 +132,15 @@ export async function lookupMemory(index: CityIndex, q: MemoryQuery): Promise<Me
   if (!spec) return { answer: answerOf(q, null, null, t0), searches: 0, rerank_units: 0 };
   const filter: MetadataFilter = { $and: [{ kind: { $eq: spec.kind } }, { synthetic: { $eq: false } }, { valid_to_ts: { $gte: Math.floor(q.now.getTime() / 1000) } }] };
   const search: SearchQuery = { text: spec.query, topK: TOP_K, filter, fields: FIELDS };
-  const [dense, sparse] = await Promise.all([index.search(CITY_INDEX.dense, q.namespace, search), index.search(CITY_INDEX.sparse, q.namespace, search)]);
+  const settled = await Promise.allSettled([index.search(CITY_INDEX.dense, q.namespace, search), index.search(CITY_INDEX.sparse, q.namespace, search)]);
+  const failed = (["dense", "sparse"] as const).filter((_, i) => settled[i]!.status === "rejected");
+  const why = settled.map((s, i) => (s.status === "rejected" ? `${i ? "sparse" : "dense"}: ${errText(s.reason)}` : null)).filter((x): x is string => x !== null);
+  if (failed.length === 2) {
+    ledger().record({ kind: "memory", actor: "desk", provider: "pinecone", endpoint: "city lookup", ms: performance.now() - t0, summary: `city ${q.need} in ${q.namespace}: both indexes failed (${why.join("; ")})`.slice(0, 240), data: { query_id: q.query_id, need: q.need, namespace: q.namespace, failed, answer_id: null } });
+    throw new CityMemoryError(`both city indexes failed: ${why.join("; ")}`.slice(0, 300));
+  }
+  const none: SearchResult = { hits: [], usage: { readUnits: 0, embedTokens: 0, rerankUnits: 0 }, ms: 0 };
+  const [dense, sparse] = settled.map((s) => (s.status === "fulfilled" ? s.value : none)) as [SearchResult, SearchResult];
   const fields = new Map<string, Readonly<Record<string, MetadataValue>>>();
   for (const h of [...sparse.hits, ...dense.hits]) fields.set(h.id, h.fields);
   let fused = rrf([dense.hits.map((h) => h.id), sparse.hits.map((h) => h.id)]).map((r) => r.id);
@@ -136,17 +159,27 @@ export async function lookupMemory(index: CityIndex, q: MemoryQuery): Promise<Me
     }
   }
   const best = pick(fused.map((id) => candidate(id, fields.get(id) ?? {}, q)).filter((c): c is Candidate => c !== null));
-  const result = { answer: answerOf(q, best, best ? actorOf(best.f) : null, t0), searches: 2, rerank_units: units };
+  const result = { answer: answerOf(q, best, best ? actorOf(best.f) : null, t0), searches: 2 - failed.length, rerank_units: units };
+  const fusion = failed.length ? `${failed[0]} failed (${why[0]}), ${failed[0] === "dense" ? "sparse" : "dense"} alone` : disagree ? { none: "disagreed", done: "disagreed → reranked", failed: "disagreed → rerank failed, RRF order kept" }[rerank] : "agreed";
   ledger().record({
     kind: "memory",
     actor: "desk",
     provider: "pinecone",
     endpoint: "city lookup",
     ms: result.answer.latency_ms,
-    summary: `city ${q.need} in ${q.namespace}: ${dense.hits.length}+${sparse.hits.length} hits, ${disagree ? { none: "disagreed", done: "disagreed → reranked", failed: "disagreed → rerank failed, RRF order kept" }[rerank] : "agreed"} → ${best ? "answer" : "none"}`,
-    data: { query_id: q.query_id, need: q.need, namespace: q.namespace, hits: { dense: dense.hits.length, sparse: sparse.hits.length }, disagree, rerank, rerank_units: units, margin: { dense: margin(dense), sparse: margin(sparse) }, answer_id: best?.id ?? null },
+    summary: `city ${q.need} in ${q.namespace}: ${dense.hits.length}+${sparse.hits.length} hits, ${fusion} → ${best ? "answer" : "none"}`.slice(0, 240),
+    data: { query_id: q.query_id, need: q.need, namespace: q.namespace, hits: { dense: dense.hits.length, sparse: sparse.hits.length }, failed, disagree, rerank, rerank_units: units, margin: { dense: margin(dense), sparse: margin(sparse) }, answer_id: best?.id ?? null },
   });
   return result;
+}
+
+/** The answer when memory could not be searched: source "none", nothing found, and the time spent trying since `t0`. */
+export function noAnswer(q: AnswerQuery, t0: number): LogisticsAnswer {
+  return answerOf(q, null, null, t0);
+}
+
+function errText(e: unknown): string {
+  return (e instanceof Error ? e.message : String(e)).slice(0, 100);
 }
 
 /** The best answer among records already in hand (a live run's validated records), checked as memory's are. */
