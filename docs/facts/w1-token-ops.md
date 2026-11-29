@@ -18,7 +18,7 @@ Measured 2026-11-29, 07:51–08:09 UTC. Nothing here is synthetic.
    - 4 streams (the spec's number) gave only 19.9 MB/s, which fails the rule.
    - At 38.6 MB/s the 2.58 GB shelf takes about 67 s. At 4 streams it would take about 130 s.
 2. **Every Fleet op but fs/rename worked with the restricted token** on a `bgx-glass-d-` glass, at about 0.1–0.4 s door-side (table below).
-   - fs/rename is not shown to work door-side. Its one attempt answered HTTP 500 (`open /dev/shm/bg/probe: no such file or directory`), because the privileges POST just before it had wiped `/dev/shm` (§4). No later door-side rename was tried. The door's airlock writes rename every file, so fs/rename with the token is a pending live check (Setup A). Through the cli transport it works (W1 verifier's live birth, 09:03 UTC).
+   - fs/rename was not shown to work door-side in this run. Its one attempt answered HTTP 500 (`open /dev/shm/bg/probe: no such file or directory`), because the privileges POST just before it had wiped `/dev/shm` (§4). **Shown later (10:53 UTC, w1-setup-b.md §5):** 11 door-side renames with the token into a glass's `/dev/shm/bg/in/`, all HTTP 200 in 95–219 ms.
    - `/v1/usage` is refused (403).
    - The guard refuses checkpoint and non-fixed exec before any request.
 3. **No stall in 288 door-side attempts** (0 timeouts; the one 5xx was that fs/rename 500, an error, not a stall), so whether the 3 s retry helps is still UNTESTED.

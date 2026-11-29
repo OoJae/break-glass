@@ -80,3 +80,25 @@ The ledger keeps a `call` row for every state-changing call and for every read t
 - The desk lease on hg-dev (`/home/sprite/bg-desk/in/.lease.json`) was free at the start of each run and the door
   took it. After run 3 the file read `{"door":"laptop:…/bg-setup-b-9I5xcz/home", …, "until":"2026-11-29T10:36:13.202Z"}`:
   the stopping door handed it back at its stop time, so the next door need not wait out the 90 s.
+
+## 5. The same selftest door-side, with the restricted token (before the card)
+
+`scripts/w1-door-selftest.ts`, bundled on the laptop and run on bg-door in an exec session (not the `door` service),
+10:53:35–10:53:41 UTC, slot A held 10:53:34–10:53:59. One door-token birth. Token transport from
+`/home/sprite/bg-door/secrets/token` (never printed), dev ids, a local desk, the stub glass. Exit 0:
+
+```
+incident 800653: glass bgx-glass-d-800653, PIN → ER sheet 2326 ms
+incident 800653: resolved; GET /v1/sprites/bgx-glass-d-800653 → 404
+```
+
+- Wall time 6.7 s for the whole run. From the laptop afterwards: `sprite api /v1/sprites/bgx-glass-d-800653` →
+  `status=404`; `sprite list`: bg-door, hg-dev.
+- Birth rows: create 302 ms, egress_set 225, egress_readback 190, push 205 (three writes in parallel), service 210;
+  first status and er_sheet 679 and 705 ms after the service PUT.
+- **fs/rename works with the restricted token:** 11 door-side renames into the glass's `/dev/shm/bg/in/` (timeline
+  events and the resolve), every one HTTP 200 in 95–219 ms. This closes the gap in w1-token-ops.md §1.
+- The rest of the path door-side: the access probe "during" (`box_access` exec on the glass, 526 ms) answered 404
+  (no Box connection yet); cpu_stat exec 103 ms; destroy 204 in 288 ms, 404 confirmed 396 ms after the DELETE.
+- No call timed out or was retried (every `call` row has one attempt).
+- The run's ledger and ops.db stay on bg-door under `/home/sprite/bg-door/spike/w1-st/run1/` for review.
