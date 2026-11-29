@@ -267,7 +267,8 @@ export async function startRun(
       maxTotalChargeUsd: caps.maxTotalChargeUsd,
       build: caps.build,
     },
-    // A retried POST could start a second paid run, so a failed start is reported, not retried.
+    // A retried POST after a lost response could start a second paid run. Core retries network
+    // errors regardless of retryOn, so a failed start is reported, never retried.
     retries: 0,
     actor: opts.actor ?? DEFAULT_ACTOR,
     label: `start ${id}`,

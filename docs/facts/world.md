@@ -212,9 +212,12 @@ connector" for another builder. The gateway's upload prefix is `upload/`.
 ---
 
 ## Notes on `src/core` (not changed here)
-- `fetchWithRetry` treats 409 as retryable. For Box, a 409 means `item_name_in_use` (a name conflict),
-  not a transient error, so each conflict costs one extra request and about 0.5 s of backoff. Box
-  mutations therefore pass `retries: 1`. A per-call `retryOn` option in core would remove the waste.
+- By default `fetchWithRetry` retries a 409. For Box a 409 means `item_name_in_use`, a name conflict
+  rather than a transient error. So Box writes pass `retryOn` (added to core in 0f169e7) with the
+  default list minus 409.
+- Core retries **network errors** whatever `retryOn` says. That is why an Apify run start and a Link
+  spend-request create use `retries: 0`: after a lost response, a retry could start a second paid run
+  or put a second request on the human's phone.
 - `call(..., { raw: true })` returns non-2xx responses without throwing. `box.downloadText()` checks
   `res.ok` itself.
 - A "connector refused this route" check (403 + "not supported by the … connector" / "endpoint not

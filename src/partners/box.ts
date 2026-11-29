@@ -32,6 +32,11 @@ const MULTIPART_OVERHEAD_BYTES = 4 * 1024;
 const PAGE = 1000; // Box's maximum page size for folder items
 const ITEM_FIELDS = "type,id,name,etag,sha1,size,file_version,modified_at,modified_by";
 const FILE_FIELDS = `${ITEM_FIELDS},parent,version_number`;
+/**
+ * Statuses worth retrying for Box writes: core's defaults minus 409, because Box uses 409 for
+ * item_name_in_use. A retried upload whose first try landed resolves through that 409 to a new version.
+ */
+const TRANSIENT = [408, 425, 429, 500, 502, 503, 504, 529];
 
 export interface BoxUserRef {
   id: string;
@@ -282,7 +287,7 @@ async function createFolder(parentId: string, name: string, actor: string): Prom
     json: { name, parent: { id: parentId } },
     query: { fields: ITEM_FIELDS },
     allowStatus: [409],
-    retries: 1, // a 409 here is a name conflict, not a transient error
+    retryOn: TRANSIENT, // never retry a 409: for Box it is a name conflict
     actor,
     label: `create folder ${name}`,
     summarize: (p, status) =>
@@ -342,7 +347,7 @@ export async function uploadText(
     headers: { "content-md5": digest }, // Box checks the SHA-1 and rejects a corrupted upload
     query: { fields: FILE_FIELDS },
     allowStatus: [409],
-    retries: 1,
+    retryOn: TRANSIENT,
     actor,
     label: `upload ${name}`,
     summarize: (_p, status) =>
@@ -371,7 +376,7 @@ async function putVersion(
     headers: { "content-md5": digest, ...(opts.ifMatch ? { "if-match": opts.ifMatch } : {}) },
     query: { fields: FILE_FIELDS },
     allowStatus: [412],
-    retries: 1,
+    retryOn: TRANSIENT,
     actor,
     label: `upload new version of ${name}`,
     summarize: (p, status) => {
@@ -481,7 +486,7 @@ export async function moveFile(fileId: string, folderId: string, opts: { actor?:
       json: { parent: { id: boxId(folderId) } },
       query: { fields: FILE_FIELDS },
       allowStatus: [409],
-      retries: 1,
+      retryOn: TRANSIENT,
       actor: opts.actor ?? DEFAULT_ACTOR,
       label: `move Box file ${fileId}`,
       summarize: (p, status) =>

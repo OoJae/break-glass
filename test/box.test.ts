@@ -148,6 +148,7 @@ describe("account and folders", () => {
       errorBody(409, "item_name_in_use", { context_info: { conflicts: [folder("100", "Agent")] } }),
     );
     expect(await ensureFolderPath("Agent")).toBe("100");
+    expect(requests.filter((r) => r.method === "POST")).toHaveLength(1); // a 409 is not retried
   });
 
   test("rejects names Box would refuse", async () => {
@@ -200,6 +201,7 @@ describe("uploadText", () => {
     on("POST", /\/upload\/files\/9002\/content\?/, uploaded("9002", "2"));
     const out = await uploadText("101", "race.md", "hello");
     expect(out).toMatchObject({ created: false, file: { id: "9002", versionNumber: "2" } });
+    expect(requests.filter((r) => r.url.pathname.endsWith("/upload/files/content"))).toHaveLength(1);
   });
 
   test("ifMatch refuses to clobber a file that changed since (412)", async () => {
