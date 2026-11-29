@@ -34,8 +34,9 @@
  *                                     after it the lane takes no event (dropped: the glass would never read it) and no
  *                                     other record (refused).
  * A lane whose outbox could not open (its first list of the glass's in/ failed) opens it again, in a new epoch, for
- * the next record. Records still waiting when the glass goes are not written: events quietly (one log line), the
- * others are refused, so their callers know.
+ * the next record. An event, fake_edit or shelf_ready whose write failed in transit is written again (GLASS_WRITE_TRIES).
+ * Records still waiting when the glass goes are not written: events quietly (one log line), the others are refused, so
+ * their callers know.
  */
 import { createHash } from "node:crypto";
 import { ledger } from "../core/ledger.ts";
@@ -79,6 +80,16 @@ export const DESK_AFTER_WRITE_MS = 60_000;
  * (800950, a 112-file desk out/ on the laptop link): with airlock-io's default of 50, one poll completed in 4 minutes.
  */
 export const INBOX_MAX_PER_POLL = 8;
+/**
+ * A glass_in event, fake_edit or shelf_ready whose write failed in transit is written again, this many times in all,
+ * after GLASS_RETRY_PAUSE_MS (MEASURED live, 800962: 5 of 22 events lost to fs_write timeouts on both attempts). The
+ * glass ignores an event n it already has, and the outbox reuses the seq it never published. A record the airlock
+ * refuses (AirlockWriteError) is never sent again, nor is an event once the resolve is queued (it would only delay it).
+ * question and resolve are not retried here: the /ask route answers its caller, and the resolve flow has its own retry.
+ */
+export const GLASS_WRITE_TRIES = 3;
+export const GLASS_RETRY_PAUSE_MS = 1_000;
+const RETRIED_IN_LANE: ReadonlySet<string> = new Set(["event", "fake_edit", "shelf_ready"]);
 /** How far ahead of the door's clock a status may be dated (the rate is checked on the envelope's own `at`). */
 export const CLOCK_SKEW_MS = 5_000;
 const EMPTY_SHA = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
@@ -111,6 +122,8 @@ export interface CourierDeps {
   now?: () => Date;
   nowMs?: () => number;
   onError?: (where: string, err: unknown) => void;
+  /** The pause before a glass_in record is written again (default GLASS_RETRY_PAUSE_MS; tests pass 0). */
+  retryPauseMs?: number;
 }
 
 export interface Courier {
@@ -161,6 +174,8 @@ function domainsOf(families: readonly (FamilyConfig | null)[]): Partial<Record<D
 interface GlassJob {
   kind: KindOf<"glass_in">;
   body: unknown;
+  /** Writes tried so far (at most GLASS_WRITE_TRIES for the kinds in RETRIED_IN_LANE). */
+  tries: number;
   done(err?: unknown): void;
 }
 /** One glass's glass_in writes, one at a time (see the header). */
@@ -328,15 +343,35 @@ export function createCourier(deps: CourierDeps): Courier {
     if (job.kind !== "question") record("glass_in", { kind: job.kind, seq: w.seq, bytes: w.bytes, sha256: bodySha(job.body), body: job.body }, "pass", [], ops.incident(incidentId));
   }
 
-  /** Write a lane's records one at a time until it is empty or detached. */
+  /** A failed write of this job goes again (see GLASS_WRITE_TRIES): a transport failure, not a refusal, while it may still matter. */
+  const writeAgain = (lane: GlassLane, job: GlassJob, err: unknown) =>
+    RETRIED_IN_LANE.has(job.kind) && !(err instanceof AirlockWriteError) && job.tries < GLASS_WRITE_TRIES && !(job.kind === "event" && lane.resolving);
+
+  /**
+   * Write a lane's records one at a time until it is empty or detached. A record whose write failed in transit goes
+   * back to the head of its queue and is tried again after a pause (a fake_edit that arrives meanwhile still goes first).
+   */
   async function drainGlass(incidentId: string, lane: GlassLane): Promise<void> {
     if (lane.draining) return;
     lane.draining = true;
     try {
       while (glassLanes.get(incidentId) === lane) {
-        const job = lane.first.shift() ?? lane.inOrder.shift();
+        const queue = lane.first.length ? lane.first : lane.inOrder;
+        const job = queue.shift();
         if (!job) return;
-        await writeGlassJob(incidentId, lane, job).then(() => job.done(), (err: unknown) => job.done(err ?? new Error("glass_in write failed")));
+        job.tries++;
+        try {
+          await writeGlassJob(incidentId, lane, job);
+          job.done();
+        } catch (err) {
+          if (!writeAgain(lane, job, err) || glassLanes.get(incidentId) !== lane) {
+            job.done(err ?? new Error("glass_in write failed"));
+            continue;
+          }
+          deps.onError?.(`glass_in ${job.kind} of ${incidentId} (try ${job.tries} of ${GLASS_WRITE_TRIES}, sent again)`, err);
+          queue.unshift(job);
+          await Bun.sleep(deps.retryPauseMs ?? GLASS_RETRY_PAUSE_MS);
+        }
       }
     } finally {
       lane.draining = false;
@@ -439,7 +474,7 @@ export function createCourier(deps: CourierDeps): Courier {
       if (lane.resolving && kind !== "resolve") throw new Error(`${kind} not written: the glass of ${incidentId} is resolving`);
       if (kind === "resolve") lane.resolving = true;
       await new Promise<void>((resolve, reject) => {
-        (kind === "event" || kind === "resolve" ? lane.inOrder : lane.first).push({ kind, body, done: (err) => (err === undefined ? resolve() : reject(err)) });
+        (kind === "event" || kind === "resolve" ? lane.inOrder : lane.first).push({ kind, body, tries: 0, done: (err) => (err === undefined ? resolve() : reject(err)) });
         void drainGlass(incidentId, lane);
       });
     },

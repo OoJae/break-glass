@@ -125,6 +125,7 @@ function setup(mode: IncidentMode = "demo", o: { deskFs?: SpriteFs | null; onGla
     handlers,
     now: () => new Date(nowMs),
     nowMs: () => nowMs,
+    retryPauseMs: 0,
   });
   const live = () => ops.incident(row.incident_id) as IncidentRow;
   const glassOut = () => createOutbox({ fs: glassFs, dir: OUT, direction: "glass_out", epoch: newEpoch(T0.getTime(), () => 0.1), now: () => new Date(nowMs) });
@@ -328,7 +329,7 @@ describe("glass_in lanes and desk writes", () => {
     expect((await s.glassIn()).slice(-2)).toEqual(["resolve", "resolve"]);
   });
 
-  test("V2R-03: an outbox that could not open (its list of in/ failed) opens again; only a record written while it was down fails", async () => {
+  test("V2R-03: an outbox that could not open (its list of in/ failed) opens again; a record written while it was down goes on its next try", async () => {
     let failures = 2;
     const s = setup("demo", {
       wrapGlass: (fs) => ({
@@ -344,11 +345,52 @@ describe("glass_in lanes and desk writes", () => {
     });
     const id = s.row.incident_id;
     s.courier.attachGlass(id, `bgx-glass-d-${id}`);
-    await expect(s.courier.writeGlass(id, "event", event(1))).rejects.toThrow(/no answer/);
+    await s.courier.writeGlass(id, "event", event(1));
     await s.courier.writeGlass(id, "event", event(2));
     await s.courier.writeGlass(id, "fake_edit", { edit_id: "ada_first_tonight" });
     await s.courier.writeGlass(id, "resolve", { by: null, reason: "resolved" });
-    expect(await s.glassIn()).toEqual(["event#2", "fake_edit", "resolve"]);
+    expect(await s.glassIn()).toEqual(["event#1", "event#2", "fake_edit", "resolve"]);
+    expect(s.errors.filter((e) => e.includes("sent again"))).toEqual([`glass_in event of ${id} (try 1 of 3, sent again): GET /v1/sprites/x/fs/list: no answer within 5000 ms`]);
+  });
+
+  test("an event whose write fails in transit is sent again (3 tries in all) and keeps its place; a fake_edit is sent again too", async () => {
+    let failing = 0;
+    const s = setup("demo", {
+      wrapGlass: (fs) => ({ ...fs, write: async (p, d, o) => (p.startsWith(`${PATHS.glass.in}/`) && failing > 0 ? (failing--, Promise.reject(new Error("PUT …/fs/write: no answer within 3000 ms"))) : fs.write(p, d, o)) }),
+    });
+    const id = s.row.incident_id;
+    s.courier.attachGlass(id, `bgx-glass-d-${id}`);
+    await s.courier.writeGlass(id, "event", event(1));
+    failing = 2;
+    const second = s.courier.writeGlass(id, "event", event(2));
+    const third = s.courier.writeGlass(id, "event", event(3));
+    await Promise.all([second, third]);
+    expect(await s.glassIn()).toEqual(["event#1", "event#2", "event#3"]);
+    failing = 1;
+    await s.courier.writeGlass(id, "fake_edit", { edit_id: "ada_first_tonight" });
+    expect((await s.glassIn()).at(-1)).toBe("fake_edit");
+    // Three failed tries in a row: the event is given up (its caller logs it) and the next one still goes.
+    failing = 3;
+    await expect(s.courier.writeGlass(id, "event", event(4))).rejects.toThrow(/no answer/);
+    await s.courier.writeGlass(id, "event", event(5));
+    expect((await s.glassIn()).slice(-1)).toEqual(["event#5"]);
+  });
+
+  test("a record the airlock refuses is not sent again, and once the resolve is queued a failed event is not retried", async () => {
+    let failing = 0;
+    const s = setup("demo", {
+      wrapGlass: (fs) => ({ ...fs, write: async (p, d, o) => (p.startsWith(`${PATHS.glass.in}/`) && failing > 0 ? (failing--, Promise.reject(new Error("PUT …/fs/write: no answer within 3000 ms"))) : fs.write(p, d, o)) }),
+    });
+    const id = s.row.incident_id;
+    s.courier.attachGlass(id, `bgx-glass-d-${id}`);
+    await expect(s.courier.writeGlass(id, "event", { n: 0, type: "glass_born", at: T0.toISOString() })).rejects.toThrow(/refusing to write event/);
+    expect(s.errors.filter((e) => e.includes("sent again"))).toEqual([]);
+    failing = 1;
+    const ev = s.courier.writeGlass(id, "event", event(1)).then(() => "written", (err: unknown) => (err as Error).message);
+    const resolve = s.courier.writeGlass(id, "resolve", { by: "child_b", reason: "resolved" });
+    expect(await ev).toMatch(/no answer/);
+    await resolve;
+    expect(await s.glassIn()).toEqual(["resolve"]);
   });
 
   test("V2R-08: when the glass goes, waiting events are dropped quietly and waiting control records are refused", async () => {
