@@ -93,10 +93,15 @@ async function stopService(fleet: Fleet, t: AppTarget): Promise<void> {
   }
 }
 
-/** Stop (a missing service is fine), then PUT: PUT defines and starts, and a re-PUT of a running service changes nothing. */
+/**
+ * Stop, PUT the definition, then start. A PUT starts a service only when it defines it for the first time: MEASURED on
+ * bg-door 10:31-10:35 UTC, a PUT over a stopped `door` updated it and left it stopped (serviceStatus caught it).
+ * Start on a running service is a no-op (§4.1).
+ */
 async function restart(fleet: Fleet, t: AppTarget): Promise<void> {
   await stopService(fleet, t);
   await fleet.putService(t.sprite, t.service, t.def);
+  await fleet.startService(t.sprite, t.service);
 }
 
 /** What the Sprite should hold: sha256 of the bundle and of each file (null: the file must not exist). */

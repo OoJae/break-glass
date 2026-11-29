@@ -58,6 +58,12 @@ describe("deployApp", () => {
     expect(puts.every((c) => isHardened(c.ctx.def!))).toBe(true);
   });
 
+  test("every restart is stop, PUT, then start: a PUT over a stopped service leaves it stopped (MEASURED on bg-door)", async () => {
+    const fleet = deskWithOld();
+    await deployApp(fleet, TARGET, enc("NEW"), quiet);
+    expect(fleet.calls.filter((c) => c.op.startsWith("service_")).map((c) => c.op)).toEqual(["service_stop", "service_put", "service_start"]);
+  });
+
   test("a PUT that throws rolls back too: the previous bundle is restored and restarted", async () => {
     const fleet = deskWithOld({ failOps: { service_put: 1 } });
     const r = await deployApp(fleet, TARGET, enc("NEW"), quiet);
