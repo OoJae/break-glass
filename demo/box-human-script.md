@@ -89,9 +89,12 @@ anyone films:
    ```
 
    The connection id is the `demo=` one in `BG_BOX_CONNECTIONS`. It prints the account that made each version in the
-   table above, then one id per person. It exits 0 only if every
-   version came from the account the table names, each person used one account, and nobody shared one. Its last two
-   lines are the commands for steps 2 and 3, with the ids filled in.
+   table above, then one id per person. It exits 0 when each person's versions came from one account, no two people
+   share an account, and none came from the agent account. It cannot see whose account is whose, only what each one is
+   called, so read the lines before you use the ids: each person's line must show their own account (Ben Demo, Ada
+   Demo, Linda Demo). An account with another name gets a warning, not an error. Swapped browser profiles look just
+   like that, and with swapped ids the glass would credit Ada's edit to Ben. Its last two lines are the commands for
+   steps 2 and 3, with the ids filled in.
 2. Setup A (bg-door): deploy the door with the ids. W5 writes them into bg-door's `secrets/family.demo.json`:
 
    ```bash

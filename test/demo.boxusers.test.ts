@@ -142,7 +142,7 @@ describe("reading the ids from real Box after the human script", () => {
 
   test("no folder shared with the agent account: nothing else is read", async () => {
     const box = createFakeBox({ seed: { ...realBoxSeed(), root: "Family Binder" } });
-    expect(await readAuthorIds(box, seed, family)).toEqual({ ids: new Map(), versions: [], problems: ['Box has no "Demo Family" folder shared with this account'] });
+    expect(await readAuthorIds(box, seed, family)).toEqual({ ids: new Map(), versions: [], problems: ['Box has no "Demo Family" folder shared with this account'], warnings: [] });
   });
 });
 
@@ -160,7 +160,8 @@ describe("box-ids and box-family", () => {
       print: p.print,
     });
     expect([code, connections]).toEqual([0, ["conn-box-demo1"]]);
-    expect(p.out).toContain(`plan.md v3: Ada Demo (${ADA}); the script: Ada`);
+    expect(p.out).toContain(`plan.md v3: Ada Demo (${ADA}); the script: Ada ("Ada Demo")`);
+    expect(p.out.filter((l) => l.startsWith("warning: "))).toEqual([]);
     expect(p.out.filter((l) => / \((child_b|child_a|spouse)\): /.test(l))).toEqual([`Ben (child_b): ${BEN} (Ben Demo)`, `Ada (child_a): ${ADA} (Ada Demo)`, `Mom (spouse): ${MOM} (Linda Demo)`]);
     expect(p.out.slice(-2)).toEqual([
       `ok. Setup A: ./break-glass deploy door --prod --box gateway --box-users child_b=${BEN},child_a=${ADA},spouse=${MOM}`,
@@ -173,6 +174,35 @@ describe("box-ids and box-family", () => {
     };
     expect(await boxIdsCli(["--connection", "conn-box-demo1"], { seed, family, boxFor: unreachable, print: down.print })).toBe(1);
     expect(down.out).toEqual(["problem: Box could not be read: gateway answered 403"]);
+  });
+
+  test("box-ids cannot see whose account is whose: swapped browser profiles pass with swapped ids, but each person whose account has another name gets a warning", async () => {
+    // Ben's steps were uploaded from Ada's account and Ada's step from Ben's; the accounts keep their own names.
+    const flip = (id: string) => (id === BEN ? ADA : id === ADA ? BEN : id);
+    const swapped = realBoxSeed((s) => {
+      s.files = s.files.map((f) => ({ ...f, versions: f.versions.map((v) => ({ ...v, by: flip(v.by) })) }));
+      s.edits = s.edits.map((e) => ({ ...e, by: flip(e.by) }));
+    });
+    const r = await readAuthorIds(createFakeBox({ seed: swapped }), seed, family);
+    expect([r.problems, r.ids.get("child_b")?.id, r.ids.get("child_a")?.id]).toEqual([[], ADA, BEN]);
+    expect(r.warnings).toEqual([
+      `Ben's uploads came from "Ada Demo", the account the script gives Ada: if two browser profiles were swapped, these ids are swapped too`,
+      `Ada's uploads came from "Ben Demo", the account the script gives Ben: if two browser profiles were swapped, these ids are swapped too`,
+    ]);
+    const p = lines();
+    expect(await boxIdsCli(["--connection", "conn-box-demo1"], { seed, family, boxFor: async () => createFakeBox({ seed: swapped }), print: p.print })).toBe(0);
+    expect(p.out).toContain(`plan.md v3: Ben Demo (${BEN}); the script: Ada ("Ada Demo")`);
+    expect(p.out.filter((l) => l.startsWith("warning: "))).toEqual([...r.warnings.map((w) => `warning: ${w}.`), "warning: 2 person(s) above uploaded from an account with another name than the script gives it. Read each person's line before you use these ids."]);
+    // The commands still come last, after the warnings.
+    expect(p.out.at(-2)).toStartWith("ok. Setup A: ");
+    expect(p.out.at(-1)).toStartWith("Setup B: ");
+
+    // An account named otherwise (not anyone else's name): a warning to check it, still not an error.
+    const renamed = await readAuthorIds(createFakeBox({ seed: realBoxSeed((s) => void (s.users = s.users.map((u) => (u.id === MOM ? { ...u, name: "Linda D." } : u)))) }), seed, family);
+    expect([renamed.problems, renamed.warnings]).toEqual([[], [`Mom's uploads came from "Linda D.", not "Linda Demo" as the script names that account: check that it is Mom's own`]]);
+    // The script's names in another case or spacing are the same name.
+    const spaced = await readAuthorIds(createFakeBox({ seed: realBoxSeed((s) => void (s.users = s.users.map((u) => (u.id === BEN ? { ...u, name: " ben  demo " } : u)))) }), seed, family);
+    expect(spaced.warnings).toEqual([]);
   });
 
   test("box-family writes the gateway Demo Family, which check-family accepts; fake ids or unknown people are refused", () => {
@@ -200,5 +230,15 @@ describe("demo/box-human-script.md", () => {
     for (const s of ["box-ids --connection", "--box-users child_b=", "box-family Ben=", "check-family", "--box gateway", "BG_DEMO_FAMILY="]) expect({ s, found: script.includes(s) }).toEqual({ s, found: true });
     expect(script.indexOf("box-ids --connection")).toBeGreaterThan(script.indexOf("| 10 | Mom |"));
     expect(script.indexOf("box-ids --connection")).toBeLessThan(script.indexOf("## On camera"));
+  });
+
+  test("it claims only what box-ids checks, and has the reader match each person's line to the account names it gives", () => {
+    const script = readFileSync(join(DEMO_DIR, "box-human-script.md"), "utf8").replace(/\s+/g, " ");
+    // box-ids sees ids and names, never whose account is whose: it cannot check that a version came from the right person.
+    expect(script).not.toContain("came from the account the table names");
+    expect(script).toContain("each person's versions came from one account, no two people share an account, and none came from the agent account");
+    expect(script).toContain("read the lines before you use the ids");
+    // The names the reader must see are the ones the script tells them to give the accounts, which box-ids warns against.
+    for (const u of seed.users) expect({ name: u.name, named: script.includes(`**${u.name}**`), checked: script.split("read the lines before you use the ids")[1]!.includes(u.name) }).toEqual({ name: u.name, named: true, checked: true });
   });
 });

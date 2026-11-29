@@ -52,7 +52,21 @@ export interface AuthorIds {
   ids: Map<RoleId, BoxUserRef>;
   versions: AuthorVersion[];
   problems: string[];
+  /**
+   * People whose account is not called what the script names it. Box shows ids and names only, never whose account is
+   * whose, so swapped browser profiles give swapped ids that pass every check: the names are the only sign of it.
+   */
+  warnings: string[];
 }
+
+/** The name demo/box-human-script.md gives each on-call person's account ("Ben Demo"): the seed user the family names. */
+export function scriptAccountNames(seed: FakeBoxSeed, family: FamilyConfig): Map<RoleId, string> {
+  const nameOf = new Map(seed.users.map((u) => [u.id, u.name]));
+  return new Map(family.roster.flatMap((m) => (m.box_user_id !== null && nameOf.has(m.box_user_id) ? [[m.role, nameOf.get(m.box_user_id)!] as const] : [])));
+}
+
+/** Box account names as people type them: case and spacing do not matter. */
+const sameName = (a: string, b: string) => a.trim().replace(/\s+/g, " ").toLowerCase() === b.trim().replace(/\s+/g, " ").toLowerCase();
 
 /** A file under the root by its binder path ("medical/dad.md"), or null. Names match the way Box's do. */
 async function fileAt(box: BoxPort, rootId: string, path: string): Promise<BoxEntry | null> {
@@ -73,11 +87,12 @@ async function fileAt(box: BoxPort, rootId: string, path: string): Promise<BoxEn
  * After demo/box-human-script.md: each person's Box user id, from the version history of the files they uploaded. The
  * seed holds the script's order (version k of plan.md is by Ada, …), so a file's versions are matched by position, and
  * only when Box has exactly the script's number of them. Every one of a person's versions must carry the same account,
- * no two people may share one, and none may be the agent account.
+ * no two people may share one, and none may be the agent account. Whose account is whose cannot be checked: an account
+ * whose name is not the one the script gives it is only a warning (people may name their accounts otherwise).
  * `family` is the committed Demo Family: its box_user_ids say which seed user is which person.
  */
 export async function readAuthorIds(box: BoxPort, seed: FakeBoxSeed, family: FamilyConfig): Promise<AuthorIds> {
-  const out: AuthorIds = { ids: new Map(), versions: [], problems: [] };
+  const out: AuthorIds = { ids: new Map(), versions: [], problems: [], warnings: [] };
   const roleOf = new Map(family.roster.flatMap((m) => (m.box_user_id === null ? [] : [[m.box_user_id, m.role] as const])));
   const nameOf = new Map(family.roster.map((m) => [m.role, m.display_name]));
   const root = await box.findRoot(seed.root);
@@ -128,6 +143,18 @@ export async function readAuthorIds(box: BoxPort, seed: FakeBoxSeed, family: Fam
     for (const role of shared) out.ids.delete(role);
   }
   for (const m of family.roster) if (m.rank !== null && !out.ids.has(m.role) && !named.has(m.role)) problem(`no Box user id was found for ${m.display_name} (${m.role})`, m.role);
+  const scriptName = scriptAccountNames(seed, family);
+  for (const m of family.roster) {
+    const u = out.ids.get(m.role);
+    const want = scriptName.get(m.role);
+    if (!u || !want || sameName(u.name, want)) continue;
+    const other = family.roster.find((x) => x.role !== m.role && scriptName.has(x.role) && sameName(scriptName.get(x.role)!, u.name));
+    out.warnings.push(
+      other
+        ? `${m.display_name}'s uploads came from "${u.name}", the account the script gives ${other.display_name}: if two browser profiles were swapped, these ids are swapped too`
+        : `${m.display_name}'s uploads came from "${u.name}", not "${want}" as the script names that account: check that it is ${m.display_name}'s own`,
+    );
+  }
   return out;
 }
 
@@ -205,7 +232,9 @@ export async function boxIdsCli(args: readonly string[], deps: { seed: FakeBoxSe
     return 1;
   }
   const nameOf = new Map(deps.family.roster.map((m) => [m.role, m.display_name]));
-  for (const v of r.versions) print(`${v.path} v${v.version}: ${v.by ? `${v.by.name} (${v.by.id})` : "unknown"}; the script: ${nameOf.get(v.role)}`);
+  const scriptName = scriptAccountNames(deps.seed, deps.family);
+  const account = (role: RoleId) => (scriptName.has(role) ? ` ("${scriptName.get(role)}")` : "");
+  for (const v of r.versions) print(`${v.path} v${v.version}: ${v.by ? `${v.by.name} (${v.by.id})` : "unknown"}; the script: ${nameOf.get(v.role)}${account(v.role)}`);
   // Roster order (Ben, Ada, Mom), whatever order the files named them in.
   const found = deps.family.roster.flatMap((m) => (r.ids.has(m.role) ? [{ role: m.role, name: m.display_name, user: r.ids.get(m.role)! }] : []));
   for (const f of found) print(`${f.name} (${f.role}): ${f.user.id} (${f.user.name})`);
@@ -214,6 +243,9 @@ export async function boxIdsCli(args: readonly string[], deps: { seed: FakeBoxSe
     print(`${r.problems.length} problem(s). Fix the uploads (demo/box-human-script.md) and run this again.`);
     return 1;
   }
+  // Not an error: people may name their accounts otherwise. But only a person can tell whose account is whose.
+  for (const w of r.warnings) print(`warning: ${w}.`);
+  if (r.warnings.length) print(`warning: ${r.warnings.length} person(s) above uploaded from an account with another name than the script gives it. Read each person's line before you use these ids.`);
   print(`ok. Setup A: ./break-glass deploy door --prod --box gateway --box-users ${found.map((f) => `${f.role}=${f.user.id}`).join(",")}`);
   print(`Setup B: bun run src/demo/seed.ts box-family ${found.map((f) => `${f.name}=${f.user.id}`).join(" ")} > <file outside the repo>`);
   return 0;
