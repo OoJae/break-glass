@@ -300,3 +300,35 @@ describe("inference", () => {
     expect(seen).toHaveLength(0);
   });
 });
+
+describe("gateway discovery", () => {
+  test("parallel first calls share one /v1/gateway/list fetch, and a search after a timeout is retried when asked", async () => {
+    // A fresh process, so core/gateway.ts's discovery cache is empty (the state right after a desk restart).
+    const script = `
+      let lists = 0;
+      let searches = 0;
+      globalThis.fetch = async (input, init) => {
+        const url = String(typeof input === "string" ? input : input.url);
+        const reply = (body) => new Response(JSON.stringify(body), { headers: { "content-type": "application/json" } });
+        if (url.endsWith("/v1/gateway/list")) {
+          lists++;
+          await Bun.sleep(50);
+          return reply({ available: [], connections: [{ id: "c1", provider: "pinecone", gateway_base_url: "http://gateway.test/v1/gateway/pinecone/c1" }] });
+        }
+        if (++searches === 6) {
+          // The 6th search stalls past its 200 ms timeout; with retryNetwork the same search is sent once more.
+          await new Promise((_, reject) => init.signal.addEventListener("abort", () => reject(new DOMException("The operation was aborted.", "AbortError"))));
+        }
+        return reply({ result: { hits: [] }, usage: { read_units: 1 } });
+      };
+      const { search } = await import(${JSON.stringify(join(import.meta.dir, "../src/partners/pinecone.ts"))});
+      await Promise.all(Array.from({ length: 5 }, () => search("bg-city-dense", "demo", { text: "q", topK: 1 })));
+      const retried = await search("bg-city-dense", "demo", { text: "q", topK: 1 }, { timeoutMs: 200, retries: 1, retryNetwork: true }).then(() => "answered", (e) => e.message);
+      console.log(JSON.stringify({ lists, searches, retried }));
+    `;
+    const p = Bun.spawn([process.execPath, "-e", script], { env: { ...process.env, GATEWAY_PINECONE_BASE: "", AGENT_HOME: mkdtempSync(join(tmpdir(), "pinecone-discover-")) }, stdout: "pipe", stderr: "pipe" });
+    const [out, err] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text()]);
+    expect([await p.exited, err.trim().split("\n").at(-1) ?? ""]).toEqual([0, ""]);
+    expect(JSON.parse(out.trim().split("\n").at(-1)!)).toEqual({ lists: 1, searches: 7, retried: "answered" });
+  });
+});
