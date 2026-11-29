@@ -8,6 +8,10 @@ the door's Pushover calls for a family's incident are public ledger rows (counts
 
 ---
 
+Try it live: https://bg-door-b642d.sprites.app/drill (demo PIN 4242). A real Sprite is created for your demo, reads a
+made-up family's binder from real Box, and is deleted when you tap Resolve. One demo runs at a time, 12 an hour. The
+site: https://bg-door-b642d.sprites.app/home.
+
 Start with README.md: its table links each claim to the code, a test and a measurement.
 
 Break Glass is three kinds of Sprite. The door checks the PIN, pages the family and creates one glass per incident. It
