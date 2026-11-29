@@ -8,10 +8,14 @@ import { bundleCommand } from "./bundle.ts";
 import { connectorsCommand } from "./connectors.ts";
 import { deployCommand } from "./deploy-cmd.ts";
 import { initCommand } from "./init.ts";
+import { labelLinksCommand } from "./labels.ts";
 import { cliAgentHome, processIo, type CliIo, type Command } from "./io.ts";
 import { reapCommand } from "./reap.ts";
 import { reportCommand } from "./report.ts";
+import { soakCommand } from "./soak.ts";
 import { statusCommand } from "./status.ts";
+import { usageCommand } from "./usage.ts";
+import { verifyAccessCommand } from "./verify.ts";
 
 /** Flags that take no value. Every other --flag takes one. */
 const BOOLEAN_FLAGS: ReadonlySet<string> = new Set(["dev", "prod", "force", "push", "help", "from-desk", "card", "no-deploy"]);
@@ -24,6 +28,10 @@ export const COMMANDS: Readonly<Record<string, Command>> = {
   report: reportCommand,
   status: statusCommand,
   reap: reapCommand,
+  "verify-access": verifyAccessCommand,
+  usage: usageCommand,
+  "label-links": labelLinksCommand,
+  soak: soakCommand,
   connectors: connectorsCommand,
 };
 

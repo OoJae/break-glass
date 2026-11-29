@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { accessLines, devAccessRows, findGlass } from "../src/cli/access.ts";
+import { accessLines, accessRows, CLEAR, findGlass } from "../src/cli/access.ts";
 import { main } from "../src/cli/main.ts";
 import { reap, reapPlan } from "../src/cli/reap.ts";
 import { roleOf, spriteLines } from "../src/cli/status.ts";
@@ -91,7 +91,7 @@ describe("access --dev", () => {
   test("with an incident, the latest birth attempt of its glass is probed too", async () => {
     const fleet = fakeFleet({ sprites: [sprite("hg-dev"), sprite("bgx-glass-d-800123"), sprite("bgx-glass-d-800123-2"), sprite("bgx-glass-d-800999")], exec: desk404 });
     expect(await findGlass(fleet, "800123")).toBe("bgx-glass-d-800123-2");
-    const rows = await devAccessRows(fleet, { incident: "800123", phase: null, boxConnections: "binder=AbCdEfGh12345678,demo=ZyXwVuTs87654321", now: () => NOW });
+    const rows = await accessRows(fleet, { mode: "dev", incident: "800123", phase: null, boxConnections: "binder=AbCdEfGh12345678,demo=ZyXwVuTs87654321", now: () => NOW });
     expect(rows.map((r) => [r.caller, r.sprite, r.status, r.phase])).toEqual([
       ["door", null, 0, "during"],
       ["desk", "hg-dev", 404, "during"],
@@ -104,12 +104,46 @@ describe("access --dev", () => {
 
   test("an incident whose glass is gone says so", async () => {
     const fleet = fakeFleet({ sprites: [sprite("hg-dev")], exec: desk404 });
-    const rows = await devAccessRows(fleet, { incident: "800123", phase: "after", boxConnections: undefined, now: () => NOW });
+    const rows = await accessRows(fleet, { mode: "dev", incident: "800123", phase: "after", boxConnections: undefined, now: () => NOW });
     expect(accessLines(rows, "800123").at(-1)).toBe("glass  no bgx-glass-?-800123 Sprite (not born yet, or deleted)");
   });
 
+  test("Setup A: the door row is box_access run on bg-door itself; bgx-desk before the card says it needs the card", async () => {
+    const refused = `{"error":"sprite name must start with 'bgx-glass-'"}`;
+    const fleet = fakeFleet({
+      sprites: [sprite("bg-door"), sprite("hg-dev"), sprite("bgx-glass-d-1300")],
+      exec: (name, argv, env) => {
+        expect(argv).toEqual(FIXED_COMMANDS.box_access.argv);
+        expect(env).toEqual({ BG_BOX_CONN: "AbCdEfGh12345678" });
+        return execOk(name === "bg-door" ? `status=403\n${refused}\n` : 'status=200\n"name":"Break Glass Agent"\n');
+      },
+    });
+    const rows = await accessRows(fleet, { mode: "prod", incident: "1300", phase: null, boxConnections: "binder=AbCdEfGh12345678,demo=AbCdEfGh12345678", now: () => NOW });
+    expect(rows.map((r) => [r.caller, r.sprite, r.status, r.body])).toEqual([
+      ["door", "bg-door", 403, refused],
+      ["desk", "bgx-desk", 0, "no bgx-desk Sprite yet (it needs the card)"],
+      ["glass", "bgx-glass-d-1300", 200, "Break Glass Agent"],
+    ]);
+    expect(fleet.calls.some((c) => c.op === "exec" && c.name === "hg-dev")).toBe(false);
+    for (const r of rows) expect(validateApi("AccessRow", r)).toEqual([]);
+  });
+
+  test("--every redraws the frame in place, like watch", async () => {
+    let frames = 0;
+    const io = memIo({}, {
+      fleet: fakeFleet({ sprites: [sprite("hg-dev")], exec: desk404 }),
+      now: NOW,
+      sleep: async () => {
+        if (++frames === 2) throw new Error("stop");
+      },
+    });
+    expect(await main(["access", "--dev", "--every", "1"], io)).toBe(1);
+    expect(io.lines.length).toBe(2);
+    expect(io.lines.every((l) => l.startsWith(CLEAR))).toBe(true);
+  });
+
   test("bad flags are usage errors", async () => {
-    expect(await main(["access", "--prod"], memIo())).toBe(2);
+    expect(await main(["access"], memIo())).toBe(2);
     expect(await main(["access", "--dev", "--incident", "12"], memIo())).toBe(2);
     expect(await main(["access", "--dev", "--phase", "later"], memIo())).toBe(2);
   });
