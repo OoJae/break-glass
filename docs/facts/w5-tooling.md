@@ -11,6 +11,9 @@ Measured by W5 from the laptop and on hg-dev. Each line says where it ran.
 
 - Same working tree both times. `Bun.build({target: "bun", minify: true})` output carries no absolute path, so the
   sha256 depends on the sources only. On these two versions, it does not depend on the Bun version either.
+- Repeated at 08:09 UTC on one fixed snapshot (a `git archive` of HEAD 4beb96f), built on both machines: 97,071 B, sha256
+  `e954bc59bccb613453e406a3863277ccab3c86cda587b0d2e25e80a39121fdcd` on each. A build from a live working tree can
+  differ only because someone edited the sources between the two builds.
 - The glass bundle is 9.2% of its 1 MiB limit (§6 step 4.4).
 - `import.meta.url` is left for run time, so `new URL("./public/", import.meta.url)` in `src/ui/server.ts` resolves next
   to `dist/door.js`. That is why the door bundle carries `dist/public`.
