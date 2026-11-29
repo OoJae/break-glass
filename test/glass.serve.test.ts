@@ -11,7 +11,8 @@ import { join } from "node:path";
 import { Ledger } from "../src/core/ledger.ts";
 import { binderFromSeed } from "../src/glass/boxmount.ts";
 import { erSheetInputFrom, renderErSheet } from "../src/glass/ersheet.ts";
-import { providerBytesOut, startGlass, type GlassHandle } from "../src/glass/main.ts";
+import { providerBytesOut, startGlass, type GlassHandle, type GlassOptions } from "../src/glass/main.ts";
+import type { Shelf } from "../src/glass/shelf.ts";
 import { awaitEgressLock } from "../src/glass/selfcheck.ts";
 import { parseEnvelope, PATHS, STATUS_MIN_INTERVAL_MS, type AnyEnvelope, type FakeBoxSeed, type GlassStatus, type IncidentFile } from "../src/shared/contracts.ts";
 import { loadIncident, loadSeed, withVersion } from "./fixtures/glass/fixtures.ts";
@@ -36,7 +37,9 @@ interface Rig {
   ledger: Ledger;
 }
 const freshLedger = () => new Ledger(join(mkdtempSync(join(tmpdir(), "glass-ledger-")), "ledger.db"));
-async function rig(opts: { seed?: FakeBoxSeed; incident?: unknown; resolves?: (h: string) => Promise<boolean>; clockMs?: number; ledger?: Ledger; bundlePath?: string } = {}): Promise<Rig> {
+async function rig(
+  opts: { seed?: FakeBoxSeed; incident?: unknown; resolves?: (h: string) => Promise<boolean>; clockMs?: number; ledger?: Ledger; bundlePath?: string; shelf?: GlassOptions["shelf"] } = {},
+): Promise<Rig> {
   const shm = mkdtempSync(join(tmpdir(), "glass-shm-"));
   const root = mkdtempSync(join(tmpdir(), "glass-root-"));
   mkdirSync(join(shm, "in"), { recursive: true });
@@ -56,6 +59,7 @@ async function rig(opts: { seed?: FakeBoxSeed; incident?: unknown; resolves?: (h
     hold: () => ({ release: async () => void hold.released++ }),
     ledger,
     ...(opts.bundlePath ? { bundlePath: opts.bundlePath } : {}),
+    ...(opts.shelf ? { shelf: opts.shelf } : {}),
   });
   handles.push(glass);
   return { shm, root, box, hold, clock, glass, ledger };
@@ -137,19 +141,42 @@ describe("I-3: the binder gate", () => {
   });
 });
 
-describe("I-3 in registry-phase (demo only): the gate waits for the door's lock", () => {
-  test("the binder stays unread while the names resolve, and is read once the lock lands", async () => {
+describe("I-3 in registry-phase (demo only): pull first, then the gate waits for the door's lock", () => {
+  /** A shelf that records when it pulled, and ends the pull in `loading` as a real one does. */
+  const pulling = (log: string[]): GlassOptions["shelf"] => (o) => {
+    let state: Shelf["state"] = "waiting";
+    return {
+      get state() {
+        return state;
+      },
+      model: null,
+      pull: async () => {
+        log.push("pull");
+        state = "loading";
+        o.onChange?.(state);
+      },
+      receive: async () => {},
+      warm: async () => void log.push("warm"),
+      stop: async () => {},
+    };
+  };
+
+  test("the model is pulled before any Box call; one status (self_check, model loading) tells the door to lock; the binder is read after", async () => {
     let locked = false;
-    const r = await rig({ incident: { ...loadIncident(), shelf: { ...loadIncident().shelf, backend: "registry-phase" } }, resolves: async () => !locked });
+    const log: string[] = [];
+    const r = await rig({ incident: { ...loadIncident(), shelf: { ...loadIncident().shelf, backend: "registry-phase" } }, resolves: async () => !locked, shelf: pulling(log) });
+    await until(() => statuses(r.shm).length);
+    expect(statuses(r.shm)).toEqual([expect.objectContaining({ phase: "self_check", egress_ok: null, model: "loading", model_id: "qwen3:4b-instruct" })]);
+    expect(log).toEqual(["pull", "warm"]);
     await Bun.sleep(1_500);
     expect(r.box.calls).toEqual([]);
-    expect(outbox(r.shm)).toEqual([]);
     expect(r.glass.phase).toBe("self_check");
     locked = true;
-    await until(() => statuses(r.shm).length);
-    expect(statuses(r.shm)[0]).toMatchObject({ phase: "er_sheet", egress_ok: true });
-    expect(statuses(r.shm)[0]!.timings_ms.self_check!).toBeGreaterThanOrEqual(1_000);
-  });
+    await until(() => statuses(r.shm).length >= 2, 6_000);
+    expect(statuses(r.shm)[1]).toMatchObject({ phase: "er_sheet", egress_ok: true });
+    expect(statuses(r.shm)[1]!.timings_ms.self_check!).toBeGreaterThanOrEqual(1_000);
+    expect(r.box.calls[0]).toBe("findRoot");
+  }, 10_000);
 
   test("awaitEgressLock gives up after waitMs and reports what still resolves", async () => {
     const t0 = performance.now();

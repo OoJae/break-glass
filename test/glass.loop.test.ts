@@ -1,0 +1,304 @@
+/**
+ * Step 8, the glass's loop (src/glass/loop.ts through startGlass), offline: the Ada beat on W6's fake Box
+ * (applyEdit("ada_first_tonight") → roster plan_edit with edited_by child_a within one poll), model_proposal for a
+ * prose-only change (never plan_edit), one Box file per timeline event, question → answers/qNN.md → answer_ready, and
+ * resolve → postmortem (+ review) → postmortem_ready with box_writes_outside_window. SYNTHETIC data only.
+ */
+import { afterEach, describe, expect, test } from "bun:test";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { Ledger } from "../src/core/ledger.ts";
+import { createFakeBox } from "../src/demo/fakebox.ts";
+import { startGlass, type GlassHandle } from "../src/glass/main.ts";
+import type { GlassModel } from "../src/glass/model.ts";
+import type { Shelf, ShelfOptions } from "../src/glass/shelf.ts";
+import { createOutbox, nodeFs } from "../src/shared/airlock-io.ts";
+import {
+  parseEnvelope,
+  renderEventText,
+  type AnyEnvelope,
+  type BodiesByDirection,
+  type BoxPort,
+  type FakeBoxSeed,
+  type GlassStatus,
+  type IncidentFile,
+  type KindOf,
+  type ModelState,
+  type RosterBody,
+  type TimelineEvent,
+} from "../src/shared/contracts.ts";
+import { eventContext } from "../src/glass/timeline.ts";
+import { current, loadIncident, loadSeed, withVersion } from "./fixtures/glass/fixtures.ts";
+import { memoryBox, type MemoryBox } from "./fixtures/glass/memory-box.ts";
+
+const OPENED = Date.parse(loadIncident().opened_at);
+const handles: GlassHandle[] = [];
+afterEach(async () => {
+  await Promise.all(handles.splice(0).map((h) => h.stop()));
+});
+
+const demoSeed = (): FakeBoxSeed => JSON.parse(readFileSync(join(import.meta.dir, "..", "demo", "binder.seed.json"), "utf8")) as FakeBoxSeed;
+
+/** A shelf whose model is a stub: ready at once, or off. */
+function stubShelf(model: GlassModel | null): (o: ShelfOptions) => Shelf {
+  return (o) => {
+    let state: ModelState = model ? "ready" : "off";
+    const set = (s: ModelState) => {
+      state = s;
+      o.onChange?.(s);
+    };
+    return {
+      get state() {
+        return state;
+      },
+      get model() {
+        return state === "ready" ? model : null;
+      },
+      pull: async () => set("loading"),
+      receive: async () => set("loading"),
+      warm: async () => set(model ? "ready" : "failed"),
+      stop: async () => {},
+    };
+  };
+}
+
+interface Rig {
+  shm: string;
+  glass: GlassHandle;
+  hold: { released: number };
+  clock: { ms: number };
+  /** Write a glass_in record the way the door does (airlock-io). */
+  send<K extends KindOf<"glass_in">>(kind: K, body: BodiesByDirection["glass_in"][K]): Promise<void>;
+}
+async function rig(box: BoxPort, opts: { incident?: IncidentFile; model?: GlassModel | null; binderPollMs?: number } = {}): Promise<Rig> {
+  const shm = mkdtempSync(join(tmpdir(), "glass-loop-shm-"));
+  mkdirSync(join(shm, "in"), { recursive: true });
+  const incident = opts.incident ?? loadIncident();
+  writeFileSync(join(shm, "in", "incident.json"), JSON.stringify(incident));
+  const hold = { released: 0 };
+  const clock = { ms: OPENED + 5_000 };
+  const inbox = await createOutbox({ fs: nodeFs(), dir: join(shm, "in"), direction: "glass_in", now: () => new Date(clock.ms) });
+  const glass = await startGlass({
+    shm,
+    root: mkdtempSync(join(tmpdir(), "glass-loop-root-")),
+    box,
+    resolves: async () => false,
+    now: () => new Date(clock.ms),
+    pollMs: 20,
+    binderPollMs: opts.binderPollMs ?? 60_000,
+    hold: () => ({ release: async () => void hold.released++ }),
+    ledger: new Ledger(join(mkdtempSync(join(tmpdir(), "glass-loop-ledger-")), "ledger.db")),
+    shelf: stubShelf(opts.model ?? null),
+  });
+  handles.push(glass);
+  return {
+    shm,
+    glass,
+    hold,
+    clock,
+    send: async (kind, body) => {
+      await inbox.write(kind, incident.incident_id, body);
+    },
+  };
+}
+
+function outbox(shm: string): AnyEnvelope<"glass_out">[] {
+  const dir = join(shm, "out");
+  if (!existsSync(dir)) return [];
+  return readdirSync(dir)
+    .filter((n) => n.endsWith(".json"))
+    .sort()
+    .map((n) => {
+      const r = parseEnvelope("glass_out", readFileSync(join(dir, n)), n);
+      if (!r.ok) throw new Error(`${n}: ${r.issues.join("; ")}`);
+      return r.value;
+    });
+}
+const rosters = (shm: string): RosterBody[] => outbox(shm).flatMap((e) => (e.kind === "roster" ? [e.body] : []));
+const statuses = (shm: string): GlassStatus[] => outbox(shm).flatMap((e) => (e.kind === "status" ? [e.body] : []));
+async function until<T>(get: () => T | undefined | null | false, timeoutMs = 4_000): Promise<T> {
+  const t0 = performance.now();
+  for (;;) {
+    const v = get();
+    if (v) return v;
+    if (performance.now() - t0 > timeoutMs) throw new Error("timed out");
+    await Bun.sleep(10);
+  }
+}
+const ready = (shm: string) => until(() => rosters(shm).length >= 1);
+
+/** A model stub that records what it was asked. */
+function stubModel(answers: { order?: { weekday: string[]; weekend: string[] }; answer?: string; cites?: string[] } = {}) {
+  const asked: string[] = [];
+  const model: GlassModel = {
+    id: "qwen3:4b-instruct",
+    compilePlan: async (_text, roster) => {
+      asked.push(`plan:${roster.join(",")}`);
+      return { notes: "worked it out", weekday: answers.order?.weekday ?? [], weekend: answers.order?.weekend ?? [] };
+    },
+    answer: async (question, files) => {
+      asked.push(`answer:${question}:${files.map((f) => f.path).join(",")}`);
+      return { answer: answers.answer ?? "Apixaban 5 mg twice a day.", cites: answers.cites ?? ["records/dad.record.md"] };
+    },
+    draft: async () => {
+      throw new Error("not used here");
+    },
+  };
+  return { model, asked };
+}
+
+describe("the Ada beat: a structured plan.md edit → roster plan_edit within one poll, no model in the loop", () => {
+  test("applyEdit('ada_first_tonight') on W6's fake Box → roster plan_edit, edited_by child_a, Ada #1", async () => {
+    const box = createFakeBox({ seed: demoSeed(), persistDir: null, clock: () => new Date(OPENED + 5_000) });
+    const r = await rig(box, { binderPollMs: 60_000 }); // the periodic poll is far away: only the edit's own poll can see it
+    await ready(r.shm);
+    expect(rosters(r.shm)[0]).toMatchObject({ source: "initial", on_call: ["child_b", "child_a", "spouse"], plan_version: 5, edited_by: "child_b" });
+    const t0 = performance.now();
+    await r.send("fake_edit", { edit_id: "ada_first_tonight" });
+    const edit = await until(() => rosters(r.shm).find((b) => b.source === "plan_edit"));
+    expect(performance.now() - t0).toBeLessThan(1_000);
+    expect(edit).toEqual({ on_call: ["child_a", "child_b", "spouse"], plan_version: 6, changed_by: "human", source: "plan_edit", edited_by: "child_a" });
+    expect(rosters(r.shm).map((b) => b.source)).toEqual(["initial", "plan_edit"]);
+  });
+
+  test("a human edit in Box (no fake edit) is seen by the next binder poll", async () => {
+    const box = memoryBox(loadSeed(), () => new Date(OPENED + 5_000));
+    const r = await rig(box, { binderPollMs: 300 });
+    await ready(r.shm);
+    const plan = current(loadSeed(), "plan.md").replace("1. Ben — child_b\n2. Ada — child_a", "1. Ada — child_a\n2. Ben — child_b");
+    const t0 = performance.now();
+    box.humanWrite("plan.md", plan, "u-ada");
+    const edit = await until(() => rosters(r.shm).find((b) => b.source === "plan_edit"));
+    expect(performance.now() - t0).toBeLessThan(300 + 500);
+    expect(edit).toMatchObject({ on_call: ["child_a", "child_b", "spouse"], edited_by: "child_a", changed_by: "human", plan_version: 3 });
+  });
+
+  test("a fake edit the incident does not allow is ignored, and nothing is written", async () => {
+    const box = createFakeBox({ seed: demoSeed(), persistDir: null, clock: () => new Date(OPENED + 5_000) });
+    const r = await rig(box, { incident: { ...loadIncident(), fake_edits: [] } });
+    await ready(r.shm);
+    await r.send("fake_edit", { edit_id: "ada_first_tonight" });
+    await Bun.sleep(300);
+    expect(rosters(r.shm).map((b) => b.source)).toEqual(["initial"]);
+    expect(box.snapshot().files.find((f) => f.path === "plan.md")!.versions.length).toBe(5);
+  });
+});
+
+describe("model_proposal: a prose-only change with the model ready", () => {
+  test("the model's order goes out as model_proposal, never plan_edit, and only when it differs", async () => {
+    const box = memoryBox(loadSeed(), () => new Date(OPENED + 5_000));
+    // Tonight (Sat 2026-11-28, Chicago) is a weekend: the weekend list is the one used.
+    const { model, asked } = stubModel({ order: { weekday: ["Ben", "Ada", "Mom"], weekend: ["Ada", "Ben", "Mom"] } });
+    const r = await rig(box, { model, binderPollMs: 200 });
+    await ready(r.shm);
+    const prose = `${current(loadSeed(), "plan.md")}\nTonight Ada goes first, she is five minutes away. (Ada)\n`;
+    box.humanWrite("plan.md", prose, "u-ada");
+    const proposal = await until(() => rosters(r.shm).find((b) => b.source === "model_proposal"));
+    expect(proposal).toEqual({ on_call: ["child_a", "child_b", "spouse"], plan_version: 3, changed_by: "human", source: "model_proposal", edited_by: "child_a" });
+    expect(asked[0]).toBe("plan:Ben,Ada,Mom,Aunt Rosa");
+    await Bun.sleep(500);
+    expect(rosters(r.shm).some((b) => b.source === "plan_edit")).toBe(false);
+  });
+
+  test("with the model off, a prose-only change sends nothing; a model that agrees with the adopted order sends nothing", async () => {
+    for (const model of [null, stubModel({ order: { weekday: [], weekend: ["Ben", "Ada", "Mom"] } }).model]) {
+      const box = memoryBox(loadSeed(), () => new Date(OPENED + 5_000));
+      const r = await rig(box, { model, binderPollMs: 100 });
+      await ready(r.shm);
+      box.humanWrite("plan.md", `${current(loadSeed(), "plan.md")}\nNothing changes tonight.\n`, "u-mom");
+      await Bun.sleep(600);
+      expect(rosters(r.shm).map((b) => b.source)).toEqual(["initial"]);
+    }
+  });
+});
+
+describe("the timeline: one Box file per event", () => {
+  test("each event becomes Incidents/<id>/NNN-<type>.md with front matter and renderEventText; a repeated n is not rewritten", async () => {
+    const box = memoryBox(loadSeed(), () => new Date(OPENED + 5_000));
+    const r = await rig(box);
+    await ready(r.shm);
+    const evs: TimelineEvent[] = [
+      { n: 1, type: "incident_opened", at: "2026-11-29T04:07:00Z" },
+      { n: 2, type: "page_sent", at: "2026-11-29T04:07:01Z", role: "child_b" },
+      { n: 3, type: "page_acked", at: "2026-11-29T04:07:42Z", role: "child_b", latency_s: 41 },
+    ];
+    for (const ev of evs) await r.send("event", ev);
+    await r.send("event", evs[2]!);
+    await until(() => box.paths().filter((p) => /^Incidents\/920001\/\d{3}-/.test(p)).length >= 3);
+    await Bun.sleep(200);
+    const files = box.paths().filter((p) => /^Incidents\/920001\/\d{3}-/.test(p));
+    expect(files).toEqual(["Incidents/920001/001-incident-opened.md", "Incidents/920001/002-page-sent.md", "Incidents/920001/003-page-acked.md"]);
+    for (const p of files) expect(box.versionsOf(p).length).toBe(1);
+    const acked = box.versionsOf("Incidents/920001/003-page-acked.md")[0]!.content;
+    expect(acked).toBe(`---\nevent: 3\ntype: page_acked\nat: 2026-11-29T04:07:42Z\nrole: child_b\nlatency_s: 41\n---\n${renderEventText(evs[2]!, eventContext(loadIncident()))}\n`);
+    expect(acked).toContain("22:07:42 · Ben acknowledged after 41 s.");
+  });
+});
+
+describe("Ask the binder: question → answers/qNN.md → answer_ready", () => {
+  test("with the model ready: the answer file has the question verbatim, the answer, its sources and the caveat", async () => {
+    const box = memoryBox(loadSeed(), () => new Date(OPENED + 5_000));
+    const { model, asked } = stubModel({ answer: "Apixaban 5 mg, twice a day.", cites: ["records/dad.record.md", "medical/dad.md"] });
+    const r = await rig(box, { model });
+    await ready(r.shm);
+    await r.send("question", { q_id: "q01", text: "Does Dad take a blood thinner?", asked_by: "child_a" });
+    const a = await until(() => outbox(r.shm).find((e) => e.kind === "answer_ready"));
+    expect(a.kind === "answer_ready" && a.body).toMatchObject({ q_id: "q01", ok: true, model_id: "qwen3:4b-instruct", cited_files: 2, version: 1, box_file_id: null, error: null });
+    const text = box.versionsOf("Incidents/920001/answers/q01.md")[0]!.content;
+    expect(text).toContain("question_id: q01\n");
+    expect(text).toContain("model: qwen3:4b-instruct\n");
+    expect(text).toContain("cites: [records/dad.record.md, medical/dad.md]\n");
+    expect(text).toContain("Q: Does Dad take a blood thinner?\n");
+    expect(text).toContain("A: Apixaban 5 mg, twice a day.\n");
+    expect(text).toContain("Sources: records/dad.record.md v1 · medical/dad.md v2\n");
+    expect(text).toContain("Answered by a local model on a computer with no internet. Check the sources.\n");
+    expect(asked).toEqual(["answer:Does Dad take a blood thinner?:plan.md,records/dad.record.md,medical/dad.md"]);
+  });
+
+  test("with the model off: answer_ready ok false (answer_failed), and nothing is written to Box", async () => {
+    const box = memoryBox(loadSeed(), () => new Date(OPENED + 5_000));
+    const r = await rig(box);
+    await ready(r.shm);
+    await r.send("question", { q_id: "q02", text: "Where is the blue folder?", asked_by: null });
+    const a = await until(() => outbox(r.shm).find((e) => e.kind === "answer_ready"));
+    expect(a.kind === "answer_ready" && a.body).toMatchObject({ q_id: "q02", ok: false, version: null, box_file_id: null, error: "answer_failed" });
+    expect(box.paths().some((p) => p.includes("/answers/"))).toBe(false);
+  });
+});
+
+describe("resolve → postmortem (+ review) → postmortem_ready", () => {
+  test("a demo writes postmortem.md and Drills/<id>/review.md, reports 0 writes outside the window, then resolved, wiped, released", async () => {
+    const box = memoryBox(loadSeed(), () => new Date(OPENED + 5_000));
+    const r = await rig(box);
+    await ready(r.shm);
+    await r.send("event", { n: 1, type: "incident_opened", at: "2026-11-29T04:07:00Z" });
+    await r.send("event", { n: 2, type: "er_sheet_written", at: "2026-11-29T04:07:06Z", latency_s: 6 });
+    await r.send("event", { n: 3, type: "page_acked", at: "2026-11-29T04:07:42Z", role: "child_b", latency_s: 41 });
+    await r.send("resolve", { by: "child_b", reason: "resolved" });
+    await r.glass.done;
+    const ready_ = outbox(r.shm).find((e) => e.kind === "postmortem_ready");
+    expect(ready_?.kind === "postmortem_ready" && ready_.body).toEqual({ ok: true, files: ["postmortem", "review"], box_writes_total: 6, box_writes_outside_window: 0, error: null });
+    expect(statuses(r.shm).map((s) => s.phase).slice(-2)).toEqual(["resolving", "resolved"]);
+    const pm = box.versionsOf("Incidents/920001/postmortem.md")[0]!.content;
+    expect(pm).toContain("generated_by: bgx-glass-d-920001 · deterministic summary · no model\n");
+    expect(pm).toContain("- ER sheet: written 6 s after the scan.\n");
+    expect(pm).toContain("- First acknowledgement: Ben after 41 s.\n");
+    expect(pm).toContain("- 22:07:42 · Ben acknowledged after 41 s.\n");
+    expect(box.versionsOf("Drills/920001/review.md")[0]!.content).toContain("# Drill review · 920001");
+    expect(readdirSync(r.shm)).toEqual(["out"]);
+    expect(r.hold.released).toBe(1);
+    expect(r.glass.phase).toBe("resolved");
+  }, 15_000); // er_sheet, steady, resolving and resolved are at least 2.1 s apart
+
+  test("an agent file under Incidents/<id>/ dated before opened_at is counted; a real incident writes no review", async () => {
+    const seed = withVersion(loadSeed(), "Incidents/920001/000-stale.md", "planted by this test", "u-agent", "2026-11-29T03:00:00Z");
+    const real: IncidentFile = { ...loadIncident(), mode: "real", sprite: "bgx-glass-r-920001", box: { ...loadIncident().box, root: "Family Binder" }, fake_edits: [], limits: { ...loadIncident().limits, max_age_s: 3600 } };
+    const r = await rig(memoryBox({ ...seed, root: "Family Binder" }, () => new Date(OPENED + 5_000)), { incident: real });
+    await ready(r.shm);
+    await r.send("resolve", { by: null, reason: "resolved" });
+    await r.glass.done;
+    const ready_ = outbox(r.shm).find((e) => e.kind === "postmortem_ready");
+    expect(ready_?.kind === "postmortem_ready" && ready_.body).toMatchObject({ ok: true, files: ["postmortem"], box_writes_outside_window: 1 });
+  }, 15_000);
+});

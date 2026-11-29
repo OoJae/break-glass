@@ -7,8 +7,11 @@
  * A file that does not fit is skipped and counted, except the files the ER sheet stands on (plan.md and the subject's
  * medical file, record and verified copy): if one of those does not fit, the mount fails with binder_too_large rather
  * than render a sheet that silently lacks it.
+ *
+ * remountBinder() is the 5 s re-poll (BUILD_SPEC §3.6): it lists the same folders again, reuses the text of every file
+ * whose id, etag, version and sha1 are unchanged, downloads only the rest, and removes mirror files that are gone.
  */
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { mapLimit } from "../core/util.ts";
 import { MIRROR_FILE_MAX_BYTES, binderPathMounted, type BinderRoot, type BoxEntry, type BoxPort, type FakeBoxSeed, type GlassError } from "../shared/contracts.ts";
@@ -42,6 +45,7 @@ export class MountError extends Error {
 }
 
 export interface MountOptions {
+  /** The binder root to find (the first mount). A re-poll passes `previous` and reuses its root id. */
   root: BinderRoot;
   /** The RAM directory the mirror goes to (PATHS.glass.binder). */
   dir: string;
@@ -60,6 +64,19 @@ export function essentialPaths(person: string): string[] {
 export async function mountBinder(box: BoxPort, opts: MountOptions): Promise<MountedBinder> {
   const root = await box.findRoot(opts.root);
   if (!root) throw new MountError("binder_root_missing", `the Box folder "${opts.root}" is not shared with this glass`);
+  return (await mountFrom(box, root.id, opts, null)).binder;
+}
+
+/** A re-poll of a mounted binder: what is there now, and the paths whose content changed (added, edited or gone). */
+export async function remountBinder(box: BoxPort, previous: MountedBinder, opts: MountOptions): Promise<{ binder: MountedBinder; changed: string[] }> {
+  const { binder, reused } = await mountFrom(box, previous.rootId, opts, previous);
+  for (const path of previous.files.keys()) if (!binder.files.has(path)) await rm(join(opts.dir, path), { force: true });
+  const changed = [...new Set([...binder.files.keys(), ...previous.files.keys()])].filter((p) => !reused.has(p)).sort();
+  return { binder, changed };
+}
+
+async function mountFrom(box: BoxPort, rootId: string, opts: MountOptions, previous: MountedBinder | null): Promise<{ binder: MountedBinder; reused: Set<string> }> {
+  const root = { id: rootId };
   const listed = await listMountable(box, root.id);
   const order = [...listed.keys()].sort((a, b) => rank(a, opts.essential) - rank(b, opts.essential) || (a < b ? -1 : a > b ? 1 : 0));
 
@@ -75,8 +92,13 @@ export async function mountBinder(box: BoxPort, opts: MountOptions): Promise<Mou
   });
 
   const files = new Map<string, MountedFile>();
+  const reused = new Set<string>();
   let bytes = 0;
-  const texts = await mapLimit(wanted, DOWNLOADS_IN_PARALLEL, (path) => box.readText(listed.get(path)!.id));
+  const unchanged = (path: string) => {
+    const before = previous?.files.get(path);
+    return before && sameVersion(before.entry, listed.get(path)!) ? before : null;
+  };
+  const texts = await mapLimit(wanted, DOWNLOADS_IN_PARALLEL, async (path) => unchanged(path)?.text ?? box.readText(listed.get(path)!.id));
   for (const [i, path] of wanted.entries()) {
     opts.signal?.throwIfAborted();
     const text = texts[i]!;
@@ -85,11 +107,17 @@ export async function mountBinder(box: BoxPort, opts: MountOptions): Promise<Mou
       skip(path, skipped, opts.essential);
       continue;
     }
-    await writeMirror(opts.dir, path, text);
+    if (unchanged(path)) reused.add(path);
+    else await writeMirror(opts.dir, path, text);
     files.set(path, { entry: listed.get(path)!, text });
     bytes += n;
   }
-  return { rootId: root.id, files, skipped: skipped.sort(), bytes };
+  return { binder: { rootId: root.id, files, skipped: skipped.sort(), bytes }, reused };
+}
+
+/** The same file at the same version: nothing to download again. */
+function sameVersion(a: BoxEntry, b: BoxEntry): boolean {
+  return a.id === b.id && a.etag === b.etag && a.version_number === b.version_number && a.sha1 === b.sha1 && a.size === b.size;
 }
 
 /** Every mounted-kind file under the root, walking only MOUNT_DIRS. */
