@@ -16,8 +16,9 @@
  * Required beats: the access window (403 before, 200 during, 403 after) needs the Box connector, so it is required
  * when /health says box=gateway; Setup A also requires the door's own 403. The local-model answer is required when
  * the shelf is not off. "Lessons superseded" is required on the second run (--runs 2). The proof buttons of the
- * 68-76 s shot are shown but never required. Everything else is required in every run. The postmortem and box_writes_outside_window come from the `postmortem` UI event (or
- * IncidentView.postmortem after a reload), kept and superseded from the `lessons` UI event.
+ * 68-76 s shot are shown but never required. Everything else is required in every run. The postmortem and
+ * box_writes_outside_window come from the `postmortem` UI event (or IncidentView.postmortem after a reload), kept and
+ * superseded from the `lessons` UI event.
  *
  * A /health that fails its schema, or backends that contradict --setup, fail the run before anything is driven. A
  * dropped event stream is reopened with the same token and backfilled from GET /api/incidents/:id; the gap is noted.
