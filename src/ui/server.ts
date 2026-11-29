@@ -1,27 +1,88 @@
 /**
- * Live dashboard served from the Sprite (https://<sprite>-<org>.sprites.app).
+ * The door's HTTP front (W4): static pages, the SSE streams and the ledger routes. The door (W1) mounts its JSON
+ * routes through `extraRoutes` and says who is watching a stream through `viewer` (it verifies the tokens).
  *
- *   GET  /               → the app page (src/ui/public/index.html)
- *   GET  /events         → Server-Sent Events: every ledger row as it happens (+ app events)
- *   GET  /api/ledger     → recent ledger rows (safe summaries only — no secrets, no raw payloads)
- *   GET  /api/totals     → per-provider calls / cost / bytes that left the VM
- *   GET  /api/verify     → re-derives the ledger hash chain
+ *   GET /drill /phone/:token /label/:token /a/:token /q/:token /i/:token   static pages. A GET never changes state (I-33)
+ *   GET /events               SSE: public UiEvents and public ledger rows; ?token= adds that incident (viewer hook)
+ *   GET /phone/:token/events  SSE: only audience phone:<id>
+ *   GET /api/ledger           recent ledger rows, never a {family} row (I-27)
+ *   GET /api/totals           per-provider calls, cost and bytes out
+ *   GET /api/verify           re-derives the ledger hash chain
  *
- * Champion-specific routes are mounted via `extraRoutes`. Everything here must be safe to make
- * public: summaries are written to be shown, and nothing echoes env, files, or tokens.
+ * emit(type, payload, audience = "public") validates the event (validateUiEvent) and delivers it only to the streams
+ * where audienceReaches(audience, viewer). An invalid event is dropped, so a page copy that carries a link (PageView.text
+ * rejects "://", I-26) never reaches a stream.
  */
 import { ledger, type LedgerRow } from "../core/ledger.ts";
-import { EventEmitter } from "node:events";
+import { audienceReaches, validateUiEvent, type UiAudience, type UiEventType, type UiViewer } from "../shared/contracts.ts";
 
-export const appBus = new EventEmitter(); // app-level events (e.g. "phase", "vote") for the UI
-appBus.setMaxListeners(1000);
-
-type Handler = (req: Request, url: URL) => Response | Promise<Response> | undefined | Promise<Response | undefined>;
+type Handler = (req: Request, url: URL) => Response | undefined | Promise<Response | undefined>;
+/** Resolves who is asking from the request (the door verifies ?token= or the phone token in the path). null = the public. */
+export type ViewerHook = (req: Request, url: URL) => UiViewer | null | Promise<UiViewer | null>;
+export interface ServerOptions {
+  port?: number;
+  extraRoutes?: Handler[];
+  viewer?: ViewerHook;
+}
 
 const PUBLIC_DIR = new URL("./public/", import.meta.url).pathname;
+const SSE_PING_MS = 15_000;
+const AUDIENCE_RE = /^(public|incident:[0-9]{4,6}|phone:ph-[0-9a-z]{4,12})$/;
 
+/** Static pages served by the door (API_ROUTES owner W4). The token stays in the path; the page reads it from location. */
+const PAGES: ReadonlyArray<{ re: RegExp; file: string }> = [
+  { re: /^\/drill$/, file: "drill.html" },
+  { re: /^\/phone\/[^/]+$/, file: "phone.html" },
+  { re: /^\/label\/[^/]+$/, file: "label.html" },
+  { re: /^\/a\/[^/]+$/, file: "ack.html" },
+  { re: /^\/q\/[^/]+$/, file: "verdict.html" },
+  { re: /^\/i\/[^/]+$/, file: "info.html" },
+];
+const PHONE_EVENTS_RE = /^\/phone\/[^/]+\/events$/;
+
+/** No inline script or style, nothing from another origin. Pages carry tokens in their URL, so no Referer ever leaves. */
+const SECURITY_HEADERS: Readonly<Record<string, string>> = {
+  "referrer-policy": "no-referrer",
+  "x-content-type-options": "nosniff",
+  "content-security-policy":
+    "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
+};
+
+/** The page file for a static alias, or null. */
+export function pageFor(pathname: string): string | null {
+  return PAGES.find((p) => p.re.test(pathname))?.file ?? null;
+}
+
+interface Delivery {
+  audience: UiAudience;
+  event: { type: UiEventType; t: number } & Record<string, unknown>;
+}
+const subscribers = new Set<(d: Delivery) => void>();
+
+/**
+ * Send a UI event (data = {type, t, ...payload}) to every stream its audience reaches. Returns false, and sends nothing,
+ * when the event fails validateUiEvent or the audience is malformed.
+ */
+export function emit(type: UiEventType, payload: Record<string, unknown> = {}, audience: UiAudience = "public"): boolean {
+  const t = Date.now();
+  const event = Object.assign({ type, t }, payload, { type, t });
+  const checked = validateUiEvent(event);
+  if (!checked.ok || !AUDIENCE_RE.test(audience)) {
+    const why = checked.ok ? `audience ${JSON.stringify(audience)} is malformed` : checked.issues.slice(0, 3).join("; ");
+    console.error(`ui: dropped the ${type} event: ${why}`);
+    return false;
+  }
+  for (const deliver of subscribers) deliver({ audience, event });
+  return true;
+}
+
+/** A row whose payload is scoped to a real or drill incident (ledgerData("family", …)). It never leaves ledger.db (I-27). */
+export function isFamilyRow(r: Pick<LedgerRow, "data">): boolean {
+  return r.data !== null && typeof r.data === "object" && Object.hasOwn(r.data, "family");
+}
+
+/** What a public route may show of a ledger row: the summary and the `data.public` payload, never other data. */
 function publicRow(r: LedgerRow) {
-  // Strip hash internals down to short ids; never ship `data` blobs wholesale unless marked public.
   const data = (r.data && typeof r.data === "object" && (r.data as Record<string, unknown>).public) ?? null;
   return {
     id: r.id,
@@ -40,55 +101,64 @@ function publicRow(r: LedgerRow) {
   };
 }
 
-export function startServer({ port = Number(process.env.PORT ?? 8080), extraRoutes = [] as Handler[] } = {}) {
-  const L = ledger();
-  const server = Bun.serve({
-    port,
-    idleTimeout: 255,
-    async fetch(req) {
-      const url = new URL(req.url);
-      for (const h of extraRoutes) {
-        const res = await h(req, url);
-        if (res) return res;
-      }
-      if (url.pathname === "/events") return sse(req);
-      if (url.pathname === "/api/ledger") {
-        const limit = Math.min(Number(url.searchParams.get("limit") ?? 300), 2000);
-        return Response.json(L.recent(limit).map(publicRow));
-      }
-      if (url.pathname === "/api/totals") return Response.json(L.totals(url.searchParams.get("since") ?? undefined));
-      if (url.pathname === "/api/verify") return Response.json(L.verifyChain());
-      // static files (no directory traversal)
-      const path = url.pathname === "/" ? "index.html" : url.pathname.slice(1);
-      if (!/^[\w./-]+$/.test(path) || path.includes("..")) return new Response("not found", { status: 404 });
-      const file = Bun.file(PUBLIC_DIR + path);
-      if (await file.exists()) return new Response(file);
-      return new Response("not found", { status: 404 });
-    },
-  });
+function apiError(status: number, error: "not_found" | "forbidden"): Response {
+  return Response.json({ error }, { status, headers: SECURITY_HEADERS });
+}
 
-  function sse(req: Request): Response {
+function intParam(url: URL, name: string, fallback: number, max: number): number {
+  const n = Number(url.searchParams.get(name) ?? fallback);
+  return Number.isInteger(n) && n >= 1 ? Math.min(n, max) : fallback;
+}
+
+async function staticFile(path: string, html: boolean): Promise<Response | null> {
+  if (!/^[\w./-]+$/.test(path) || path.split("/").some((seg) => seg === "" || seg.startsWith("."))) return null;
+  const file = Bun.file(PUBLIC_DIR + path);
+  if (!(await file.exists())) return null;
+  const headers = { ...SECURITY_HEADERS, "cache-control": html ? "no-store" : "no-cache" };
+  return new Response(file, { headers });
+}
+
+export function startServer({ port = Number(process.env.PORT ?? 8080), extraRoutes = [], viewer }: ServerOptions = {}) {
+  const L = ledger();
+
+  async function viewerOf(req: Request, url: URL): Promise<UiViewer> {
+    if (!viewer) return {};
+    try {
+      return (await viewer(req, url)) ?? {};
+    } catch (err) {
+      console.error(`ui: viewer hook failed (${(err as Error).name}); serving the public stream`);
+      return {};
+    }
+  }
+
+  function sse(req: Request, who: UiViewer, ledgerRows: boolean): Response {
+    const enc = new TextEncoder();
     let cleanup = () => {};
-    const stream = new ReadableStream({
+    const stream = new ReadableStream<Uint8Array>({
       start(ctrl) {
-        const enc = new TextEncoder();
-        const send = (event: string, data: unknown) => {
+        const write = (chunk: string) => {
           try {
-            ctrl.enqueue(enc.encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`));
+            ctrl.enqueue(enc.encode(chunk));
           } catch {
             cleanup();
           }
         };
-        const onRow = (r: LedgerRow) => send("row", publicRow(r));
-        const onApp = (e: { type: string; [k: string]: unknown }) => send(e.type, e);
-        L.on("row", onRow);
-        appBus.on("event", onApp);
-        const ping = setInterval(() => send("ping", { t: Date.now() }), 15_000);
-        send("hello", { totals: L.totals() });
+        const send = (name: string, data: unknown) => write(`event: ${name}\ndata: ${JSON.stringify(data)}\n\n`);
+        const onEvent = ({ audience, event }: Delivery) => {
+          if (audienceReaches(audience, who)) send(event.type, event);
+        };
+        const onRow = (r: LedgerRow) => {
+          if (!isFamilyRow(r)) send("row", publicRow(r));
+        };
+        subscribers.add(onEvent);
+        if (ledgerRows) L.on("row", onRow);
+        const ping = setInterval(() => write(": ping\n\n"), SSE_PING_MS);
+        write("retry: 2000\n\n");
+        send("hello", { t: Date.now(), incident_id: who.incident_id ?? null, phone_id: who.phone_id ?? null });
         cleanup = () => {
           clearInterval(ping);
+          subscribers.delete(onEvent);
           L.off("row", onRow);
-          appBus.off("event", onApp);
         };
         req.signal.addEventListener("abort", () => {
           cleanup();
@@ -104,14 +174,42 @@ export function startServer({ port = Number(process.env.PORT ?? 8080), extraRout
       },
     });
     return new Response(stream, {
-      headers: { "content-type": "text/event-stream", "cache-control": "no-cache", connection: "keep-alive" },
+      headers: { ...SECURITY_HEADERS, "content-type": "text/event-stream", "cache-control": "no-cache", connection: "keep-alive" },
     });
   }
 
-  return server;
-}
+  async function core(req: Request, url: URL): Promise<Response> {
+    const path = url.pathname;
+    const isApi = path.startsWith("/api/");
+    if (req.method !== "GET" && req.method !== "HEAD") return isApi ? apiError(404, "not_found") : new Response("not found", { status: 404 });
+    if (path === "/events") return sse(req, await viewerOf(req, url), true);
+    if (PHONE_EVENTS_RE.test(path)) {
+      const who = await viewerOf(req, url);
+      return who.phone_id ? sse(req, { phone_id: who.phone_id }, false) : apiError(403, "forbidden");
+    }
+    if (path === "/api/ledger") {
+      const rows = L.recent(intParam(url, "limit", 300, 2000)).filter((r) => !isFamilyRow(r));
+      return Response.json(rows.map(publicRow), { headers: SECURITY_HEADERS });
+    }
+    if (path === "/api/totals") return Response.json(L.totals(url.searchParams.get("since") ?? undefined), { headers: SECURITY_HEADERS });
+    if (path === "/api/verify") return Response.json(L.verifyChain(), { headers: SECURITY_HEADERS });
+    if (isApi) return apiError(404, "not_found");
+    if (path === "/") return new Response(null, { status: 302, headers: { ...SECURITY_HEADERS, location: "/drill" } });
+    const page = pageFor(path);
+    const res = page ? await staticFile(page, true) : await staticFile(path.slice(1), path.endsWith(".html"));
+    return res ?? new Response("not found", { status: 404, headers: SECURITY_HEADERS });
+  }
 
-/** Emit an app-level event to every connected dashboard. */
-export function emit(type: string, payload: Record<string, unknown> = {}) {
-  appBus.emit("event", { type, ...payload, t: Date.now() });
+  return Bun.serve({
+    port,
+    idleTimeout: 255,
+    async fetch(req) {
+      const url = new URL(req.url);
+      for (const h of extraRoutes) {
+        const res = await h(req, url);
+        if (res) return res;
+      }
+      return core(req, url);
+    },
+  });
 }
