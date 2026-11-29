@@ -342,7 +342,7 @@ function Pane(scene, mode) {
       const r = s.rot * t;
       s.node.style.transform = `translate3d(${x.toFixed(1)}px,${y.toFixed(1)}px,${z.toFixed(1)}px) rotate3d(${s.ax.toFixed(3)},${s.ay.toFixed(3)},${s.az.toFixed(3)},${r.toFixed(1)}deg)`;
       // An edge shows once its shard moves; until then the crack overlay draws the only lines.
-      s.edge.style.opacity = Math.min(1, t * 7).toFixed(3);
+      s.edge.style.opacity = Math.min(1, t * (mode === "open" ? 7 : 3)).toFixed(3);
       const o = 1 - seg(t, 0.58, 0.94);
       s.node.style.opacity = o.toFixed(3);
       s.node.style.visibility = o <= 0.001 ? "hidden" : "visible";

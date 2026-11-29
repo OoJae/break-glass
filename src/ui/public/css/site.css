@@ -401,6 +401,11 @@ code, kbd, samp { font-family: var(--font-mono); font-size: 0.86em; letter-spaci
 .glasscard.is-deleted .glasscard__live { display: none; }
 .glasscard.is-deleted .glasscard__gone { display: block; }
 .glasscard.is-deleted .glasscard__dot { background: var(--graphite); box-shadow: none; }
+@container (max-width: 330px) {
+  .glasscard { left: 5%; right: 5%; padding: 4cqw 4.2cqw; }
+  .glasscard .hide-narrow { display: none; }
+  .glasscard__facts div { grid-template-columns: 4.8em 1fr; gap: 0.6em; }
+}
 
 /* The pane: one intact sheet until the strike, then Voronoi shards built by js/site.js. */
 .pane {
