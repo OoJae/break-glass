@@ -7,14 +7,14 @@
  *   GET /events               SSE: public UiEvents and public ledger rows; ?token= adds that incident (viewer hook)
  *   GET /phone/:token/events  SSE: only audience phone:<id>
  *   GET /api/ledger           recent ledger rows, never a {family} row (I-27)
- *   GET /api/totals           per-provider calls, cost and bytes out
+ *   GET /api/totals           per-provider calls, cost and bytes out, over public rows only (I-27)
  *   GET /api/verify           re-derives the ledger hash chain
  *
  * emit(type, payload, audience = "public") validates the event (validateUiEvent) and delivers it only to the streams
  * where audienceReaches(audience, viewer). An invalid event is dropped, so a page copy that carries a link (PageView.text
  * rejects "://", I-26) never reaches a stream.
  */
-import { ledger, type LedgerRow } from "../core/ledger.ts";
+import { ledger, type Ledger, type LedgerRow } from "../core/ledger.ts";
 import { audienceReaches, validateUiEvent, type UiAudience, type UiEventType, type UiViewer } from "../shared/contracts.ts";
 
 type Handler = (req: Request, url: URL) => Response | undefined | Promise<Response | undefined>;
@@ -100,6 +100,27 @@ function publicRow(r: LedgerRow) {
     hash: r.hash.slice(0, 12),
     data,
   };
+}
+
+/**
+ * Ledger.totals() over public rows only: the cost and bytes of a {family} row never reach a public route (I-27), so the
+ * totals cannot show that a real or drill incident is running.
+ */
+function publicTotals(L: Ledger, since: string | null) {
+  const q = L.db.query(
+    `SELECT provider, COUNT(*) AS calls, SUM(cost_usd) AS costUsd, SUM(bytes_out) AS bytesOut, SUM(bytes_in) AS bytesIn, AVG(ms) AS avgMs
+     FROM events WHERE kind = 'call' AND json_type(data, '$.family') IS NULL${since ? " AND ts >= ?" : ""}
+     GROUP BY provider ORDER BY costUsd DESC`,
+  );
+  const rows = (since ? q.all(since) : q.all()) as Array<Record<string, number | string | null>>;
+  return rows.map((r) => ({
+    provider: String(r.provider),
+    calls: Number(r.calls),
+    costUsd: Number(r.costUsd ?? 0),
+    bytesOut: Number(r.bytesOut ?? 0),
+    bytesIn: Number(r.bytesIn ?? 0),
+    avgMs: Math.round(Number(r.avgMs ?? 0)),
+  }));
 }
 
 function apiError(status: number, error: "not_found" | "forbidden"): Response {
@@ -192,7 +213,7 @@ export function startServer({ port = Number(process.env.PORT ?? 8080), extraRout
       const rows = L.recent(intParam(url, "limit", 300, 2000)).filter((r) => !isFamilyRow(r));
       return Response.json(rows.map(publicRow), { headers: SECURITY_HEADERS });
     }
-    if (path === "/api/totals") return Response.json(L.totals(url.searchParams.get("since") ?? undefined), { headers: SECURITY_HEADERS });
+    if (path === "/api/totals") return Response.json(publicTotals(L, url.searchParams.get("since")), { headers: SECURITY_HEADERS });
     if (path === "/api/verify") return Response.json(L.verifyChain(), { headers: SECURITY_HEADERS });
     if (isApi) return apiError(404, "not_found");
     // The fridge card's QR opens the door's root with the capability in the fragment (/#c=…): the scan page, once it exists.

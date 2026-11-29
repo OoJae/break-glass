@@ -149,6 +149,16 @@ describe("ledger rows", () => {
     expect(JSON.stringify(rows)).not.toContain('"family"');
   });
 
+  test("/api/totals counts public call rows only", async () => {
+    ledger().record({ kind: "call", actor: "door", summary: "family call", provider: "w4-test", costUsd: 0.5, bytesOut: 100, data: { family: { incident_id: "1207" } } });
+    ledger().record({ kind: "call", actor: "door", summary: "public call", provider: "w4-test", costUsd: 0.25, bytesOut: 40, data: { public: { incident_id: "800123" } } });
+    ledger().record({ kind: "call", actor: "door", summary: "plain call", provider: "w4-test", costUsd: 0.25, bytesOut: 10 });
+    const totals = (await (await fetch(`${base}/api/totals`)).json()) as Array<{ provider: string; calls: number; costUsd: number; bytesOut: number }>;
+    expect(totals.find((t) => t.provider === "w4-test")).toMatchObject({ calls: 2, costUsd: 0.5, bytesOut: 50 });
+    const later = (await (await fetch(`${base}/api/totals?since=2999-01-01T00:00:00Z`)).json()) as unknown[];
+    expect(later).toEqual([]);
+  });
+
   test("phone streams carry no ledger rows", async () => {
     const phone = await open(`/phone/${PHONE_TOKEN}/events`);
     ledger().record({ kind: "system", actor: "door", summary: "boot" });
