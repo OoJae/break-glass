@@ -1,6 +1,6 @@
 {
   "v": 1,
-  "generated_at": "2026-11-29T10:53:31.325Z",
+  "generated_at": "2026-11-29T12:17:23.204Z",
   "metrics_path": "scratch/metrics-dev-live/metrics.json",
   "metrics_generated_at": "2026-11-29T10:44:55.998Z",
   "metrics_git_sha": "463242b1f01228d4dc8a75185994a58e24c48273",
@@ -56,7 +56,7 @@
       "id": "er_sheet",
       "from_s": 13,
       "to_s": 16,
-      "text": "PIN to ER sheet: 14.9 s (median of 2 births). Only this computer can open the binder. (simulated: fake Box)",
+      "text": "PIN to ER sheet: 14.9 s (median of 2 births). Only a computer named bgx-glass-… can open the binder. (simulated: fake Box)",
       "sources": [
         {
           "key": "m1.pin_to_er_sheet_s",
@@ -186,7 +186,7 @@
       "id": "resolve",
       "from_s": 90,
       "to_s": 100,
-      "text": "Resolved and deleted: 2 of 2 glasses read 404 afterwards. 0 Box writes fell outside the access window.",
+      "text": "Resolved and deleted: 2 of 2 glasses read 404 afterwards. 0 Box writes fell outside the access window. (simulated: fake Box)",
       "sources": [
         {
           "key": "m1.confirmed_404",

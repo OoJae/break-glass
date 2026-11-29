@@ -50,13 +50,13 @@ export const CAPTIONS: readonly CaptionSpec[] = [
     text: { A: "The door creates one computer for this incident. Its token can only touch bgx- names.", B: "The laptop door creates one computer for this incident, through sprite api." },
   },
   { id: "pages", from_s: 9, to_s: 13, text: "Everyone on call is paged before the computer exists. PIN to first page: {m1.pin_to_first_page_s:p50} s (median of {m1.pin_to_first_page_s:n})." },
-  { id: "er_sheet", from_s: 13, to_s: 16, text: "PIN to ER sheet: {m1.pin_to_er_sheet_s:p50} s (median of {m1.pin_to_er_sheet_s:n} births). Only this computer can open the binder.", fakeBoxLabel: SIMULATED },
+  { id: "er_sheet", from_s: 13, to_s: 16, text: "PIN to ER sheet: {m1.pin_to_er_sheet_s:p50} s (median of {m1.pin_to_er_sheet_s:n} births). Only a computer named bgx-glass-… can open the binder.", fakeBoxLabel: SIMULATED },
   { id: "unedited", from_s: 16, to_s: 22, text: "Unedited." },
   { id: "er_sheet_code", from_s: 22, to_s: 28, text: "Put together by code from records the family checked. No model wrote this page.", fakeBoxLabel: SIMULATED },
   { id: "decisions", from_s: 28, to_s: 36, text: "It acts alone only on steps the family allows, and only when the plan already answers or the step has graduated. When unsure, it asks." },
   { id: "logistics", from_s: 36, to_s: 44, text: "{m8.search_from_memory_s:p50} s from memory, {m7.live_run_s:p50} s live." },
   { id: "plan_edit", from_s: 44, to_s: 52, text: "Ada's edit to plan.md makes her #1, and the door pages her. No model is in that loop.", fakeBoxLabel: " (simulated edit: fake Box)" },
-  { id: "model_answer", from_s: 52, to_s: 60, text: "A local model wrote this answer, on a computer that has no internet.", needsShelf: true },
+  { id: "model_answer", from_s: 52, to_s: 60, text: "A local model wrote this answer, on a computer that has no internet.", fakeBoxLabel: SIMULATED, needsShelf: true },
   {
     id: "access",
     from_s: 60,
@@ -74,8 +74,14 @@ export const CAPTIONS: readonly CaptionSpec[] = [
       fake: NUMBERS,
     },
   },
-  { id: "resolve", from_s: 90, to_s: 100, text: "Resolved and deleted: {m1.confirmed_404:value} of {m1.births:value} glasses read 404 afterwards. {m2.box_writes_outside_window:value} Box writes fell outside the access window." },
-  { id: "family_drills", from_s: 110, to_s: 120, text: "{m12.drills:value} family drills. Page to ack: {m12.ack_latency_s:p50} s (median).", needsFamily: true },
+  {
+    id: "resolve",
+    from_s: 90,
+    to_s: 100,
+    text: "Resolved and deleted: {m1.confirmed_404:value} of {m1.births:value} glasses read 404 afterwards. {m2.box_writes_outside_window:value} Box writes fell outside the access window.",
+    fakeBoxLabel: SIMULATED,
+  },
+  { id: "family_drills", from_s: 110, to_s: 120, text: "Family drills: {m12.drills:value}. Page to ack: {m12.ack_latency_s:p50} s (median).", needsFamily: true },
 ];
 
 /**
@@ -165,14 +171,15 @@ export interface Problem {
 }
 
 /**
- * Fill every caption shown in this take. A placeholder that cannot be filled is a problem, and its text shows
- * ⟨missing key:field⟩. A synthetic record is a problem unless `allowSynthetic`, which marks the caption SYNTHETIC.
+ * Fill every caption shown in this take (CAPTIONS unless a list is given). A placeholder that cannot be filled is a
+ * problem, and its text shows ⟨missing key:field⟩. A synthetic record is a problem unless `allowSynthetic`, which marks
+ * the caption SYNTHETIC. A caption that makes a NEVER_CLAIM claim is always a problem.
  */
-export function fillCaptions(report: MetricsReport, v: Variant, o: { allowSynthetic: boolean }): { captions: FilledCaption[]; problems: Problem[] } {
+export function fillCaptions(report: MetricsReport, v: Variant, o: { allowSynthetic: boolean }, list: readonly CaptionSpec[] = CAPTIONS): { captions: FilledCaption[]; problems: Problem[] } {
   const byKey = new Map(report.records.map((r) => [r.key, r]));
   const captions: FilledCaption[] = [];
   const problems: Problem[] = [];
-  for (const c of CAPTIONS) {
+  for (const c of list) {
     const raw = textFor(c, v);
     if (raw === null) continue;
     for (const n of NEVER_CLAIM) if (n.re.test(raw)) problems.push({ caption: c.id, placeholder: "", why: "never claim", detail: n.why });
@@ -321,7 +328,8 @@ export function readMetrics(path: string): { ok: true; report: MetricsReport } |
   return checked.ok ? { ok: true, report: checked.value } : { ok: false, error: `${path} is not a MetricsReport: ${checked.issues.slice(0, 3).join("; ")}` };
 }
 
-export function captionsMain(argv: readonly string[], now = new Date()): number {
+/** The command. `list` is the caption list, so a test can show that a forbidden caption is never written. */
+export function captionsMain(argv: readonly string[], now = new Date(), list: readonly CaptionSpec[] = CAPTIONS): number {
   const parsed = parseCaptionArgs(argv);
   if (!parsed.ok) {
     console.error(`${parsed.error}\n${CAPTIONS_USAGE}`);
@@ -333,7 +341,7 @@ export function captionsMain(argv: readonly string[], now = new Date()): number 
     console.error(read.error);
     return 2;
   }
-  const filled = fillCaptions(read.report, a.variant, { allowSynthetic: a.allowSynthetic });
+  const filled = fillCaptions(read.report, a.variant, { allowSynthetic: a.allowSynthetic }, list);
   const blocking = filled.problems.filter((p) => !(a.draft && (p.why === "missing key" || p.why === "null field")));
   for (const p of filled.problems) console.error(`${blocking.includes(p) ? "refused" : "draft gap"} · ${p.caption}: ${p.placeholder || "text"} · ${p.why}: ${p.detail}`);
   if (blocking.length) {

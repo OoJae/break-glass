@@ -51,7 +51,8 @@ The Demo Family people are made up. Variant 2 needs the family's consent before 
    mocked, and its shots carry the "simulated" label.
 5. **Phones.** Charged, sound on, Do Not Disturb off, a long screen lock. On-page and joined phones: tap "arm" and keep
    the page open.
-6. **Screens.** Terminal 1: `watch -n1 sprite list`. Terminal 2: free, for `./break-glass access --incident <id>`.
+6. **Screens.** Terminal 1: `watch -n1 sprite list`. Terminal 2: free, for `./break-glass access --dev --every 1 --incident <id>`
+   (Setup A: `--prod` instead of `--dev`).
    Browser: `/drill`. Start the laptop's screen recording.
 7. **Setup B only, before the desk's disclosure probe:** the shared hg-dev cleanup (W7). It removes every builder's
    `~/dev-*/demo` and `~/dev-*/test/fixtures/binders`, so no synthetic medical file sits on the desk's machine.
@@ -71,9 +72,9 @@ clock. In the four live Setup B runs (`docs/facts/w7-beats.md`) the ER sheet cam
 | T+0–60 s | Ada, Mom | Wait. Do not ack yet | – |
 | T+5–15 s | everyone | Wait for the ER sheet. Camera on the Box app (with the fake Box: the `render` output, see `shots.md`) | `er_sheet` |
 | T+15–20 s | Ben | The ASK arrives. He opens it and taps Yes on the confirm page (variant 1: Yes on his on-page phone) | `ask_answered` |
-| T+25 s | Operator | `./break-glass access --incident <id>` in terminal 2, beside `watch -n1 sprite list` | `access_before`, `access_during` |
+| T+25 s | Operator | `./break-glass access --dev --every 1 --incident <id>` in terminal 2 (Setup A: `--prod`), beside `watch -n1 sprite list` | `access_before`, `access_during` |
 | T+30 s | Ada, or the Operator | Real Box: Ada opens `plan.md` in Box's web editor, moves herself to the top of "On call", and saves once. Variant 1 with the fake Box: the Operator presses the scripted edit on `/drill` | `plan_edit` |
-| T+30–37 s | Ada | Her phone rings: "you're now #1". She acks it | `plan_edit` |
+| T+30–37 s | Ada | Her phone rings: "you're now #1". She acks it. Watching, the checker times this from the door's fake_edit crossing (fake Box); with real Box it checks who was paged, but cannot time the save | `plan_edit` |
 | T+40 s | Operator | The logistics card: a 24-hour pharmacy near Northwestern Memorial | `logistics_memory` |
 | T+60–70 s | Mom | The door rings her again. Now she acks | `rering` |
 | T+70 s | Operator | The proof buttons: `dns_example`, `dns_registry`, `env_keys`, `box_delete_refused`, `gateway_list`, `ollama_ps` | – |

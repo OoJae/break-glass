@@ -19,6 +19,7 @@ import {
   textFor,
   type CaptionBox,
   type CaptionSetup,
+  type CaptionSpec,
   type Variant,
 } from "../scripts/captions.ts";
 import type { MetricRecord, MetricsReport } from "../src/shared/contracts.ts";
@@ -60,7 +61,8 @@ describe("filling", () => {
       expect(c.text).not.toMatch(/[{}⟨⟩]/);
       expect(c.sources.length).toBe(placeholders(textFor(CAPTIONS.find((x) => x.id === c.id)!, FULL)!).length);
     }
-    expect(captions.find((c) => c.id === "er_sheet")!.text).toBe("PIN to ER sheet: 3.0 s (median of 7 births). Only this computer can open the binder.");
+    expect(captions.find((c) => c.id === "er_sheet")!.text).toBe("PIN to ER sheet: 3.0 s (median of 7 births). Only a computer named bgx-glass-… can open the binder.");
+    expect(captions.find((c) => c.id === "family_drills")!.text).toBe("Family drills: 3. Page to ack: 3.0 s (median).");
   });
   test("a missing key or a null field is a problem, and the text shows the gap", () => {
     const records = report().records.filter((r) => r.key !== "m7.live_run_s").map((r) => (r.key === "m1.pin_to_er_sheet_s" ? { ...r, p50: null } : r));
@@ -90,12 +92,20 @@ describe("filling", () => {
     expect(b.find((c) => c.id === "birth")!.text).toContain("laptop door");
     expect(b.find((c) => c.id === "access")!.text).toContain("answers 404 to every caller");
     expect(b.find((c) => c.id === "plan_edit")!.text).toEndWith("(simulated edit: fake Box)");
+    expect(b.find((c) => c.id === "resolve")!.text).toEndWith("Box writes fell outside the access window. (simulated: fake Box)");
     expect(b.find((c) => c.id === "numbers")!.text).not.toContain("refused, 200, refused");
     const a = ids(FULL);
     expect(a.find((c) => c.id === "birth")!.text).toContain("bgx- names");
     expect(a.find((c) => c.id === "access")!.text).toContain("the glass gets 200");
     expect(a.find((c) => c.id === "er_sheet")!.text).not.toContain("simulated");
     expect(a.find((c) => c.id === "numbers")!.text).toContain("3 of 7 incidents read refused, 200, refused.");
+  });
+  test("with the fake Box, every caption that names Box says it is simulated, or that Box is not connected", () => {
+    for (const v of ALL.filter((x) => x.box === "fake")) {
+      for (const c of fillCaptions(report(), v, { allowSynthetic: false }).captions) {
+        if (/\bBox\b/.test(c.text)) expect({ id: c.id, text: c.text }).toEqual({ id: c.id, text: expect.stringMatching(/simulated|Box is not connected/) });
+      }
+    }
   });
 });
 
@@ -144,6 +154,17 @@ describe("the shot list", () => {
       expect({ id: n.id, from: c.from_s, to: c.to_s }).toEqual(n);
     }
   });
+  test("every shot that shows Box names what a take without Box shows, and its caption is labeled simulated with the fake Box", () => {
+    const boxShots = timelineRows.filter((r) => /\bBox\b/.test(r.source));
+    expect(boxShots.map((r) => r.from)).toEqual([13, 22, 44, 52, 90]);
+    for (const r of boxShots) {
+      expect({ from: r.from, source: r.source }).toEqual({ from: r.from, source: expect.stringMatching(/Without Box|With the fake Box/) });
+      for (const id of [...r.caption.matchAll(/`([a-z_]+)`/g)].map((m) => m[1]!)) {
+        const text = textFor(CAPTIONS.find((x) => x.id === id)!, { setup: "B", box: "fake", shelf: true, family: true });
+        expect({ id, text }).toEqual({ id, text: expect.stringContaining("simulated") });
+      }
+    }
+  });
   test("cites only testids the /drill page has", () => {
     const page = readFileSync("src/ui/public/drill.html", "utf8");
     const have = new Set([...page.matchAll(/data-testid="([a-z_-]+)"/g)].map((m) => m[1]!));
@@ -190,6 +211,17 @@ describe("the command", () => {
     expect(captionsMain(["--metrics", metrics, "--draft", "yes", "--json", out.json, "--md", out.md])).toBe(1);
     expect(JSON.parse(readFileSync(out.json, "utf8"))).toMatchObject({ draft: true, missing: [expect.stringContaining("m8.search_from_memory_s")] });
     expect(readFileSync(out.md, "utf8")).toContain("**DRAFT, not for the edit.**");
+  });
+  test("a caption that makes a forbidden claim is refused and nothing is written, even with --draft", () => {
+    const d = dir();
+    const metrics = write(d, report());
+    const bad: CaptionSpec[] = [...CAPTIONS, { id: "bad", from_s: 0, to_s: 1, text: "Memory caps keep the glass small." }];
+    expect(fillCaptions(report(), FULL, { allowSynthetic: false }, bad).problems).toEqual([{ caption: "bad", placeholder: "", why: "never claim", detail: "the memory policy is accepted but not enforced" }]);
+    for (const draft of ["no", "yes"]) {
+      const out = { json: join(d, `c-${draft}.json`), md: join(d, `c-${draft}.md`) };
+      expect(captionsMain(["--metrics", metrics, "--draft", draft, "--json", out.json, "--md", out.md], new Date(AT), bad)).toBe(1);
+      expect([existsSync(out.json), existsSync(out.md)]).toEqual([false, false]);
+    }
   });
   test("bad arguments, a missing file or a file that is not a MetricsReport: exit 2", () => {
     const d = dir();
