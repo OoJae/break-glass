@@ -207,8 +207,9 @@ describe("shelf.js: fetch, check and lay out the shelf", () => {
     const root = tmp();
     mkdirSync(join(root, "bin"));
     mkdirSync(join(root, "lib/ollama/cuda_v12"), { recursive: true });
-    writeFileSync(join(root, "bin/ollama"), "#!/bin/sh\necho ollama\n");
-    writeFileSync(join(root, "lib/ollama/libggml-base.so"), "BASE");
+    writeFileSync(join(root, "bin/ollama"), "#!/bin/sh\necho ollama\n", { mode: 0o755 });
+    writeFileSync(join(root, "lib/ollama/llama-server"), "RUNNER", { mode: 0o755 });
+    writeFileSync(join(root, "lib/ollama/libggml-base.so"), "BASE", { mode: 0o644 });
     symlinkSync("libggml-base.so", join(root, "lib/ollama/libggml-base.so.0"));
     writeFileSync(join(root, "lib/ollama/cuda_v12/libcublas.so.12"), "GPU");
     const tarPath = join(tmp(), "rt.tar");
@@ -240,7 +241,13 @@ describe("shelf.js: fetch, check and lay out the shelf", () => {
       "runtime/bin/ollama",
       "runtime/lib/ollama/libggml-base.so",
       "runtime/lib/ollama/libggml-base.so.0",
+      "runtime/lib/ollama/llama-server",
     ]);
+    // the archive's executable bit is kept: the runner Ollama starts for every model must be 0755 (W2, 14:40 UTC)
+    const mode = (p: string) => m.files.find((f) => f.path === p)?.mode;
+    expect([mode("runtime/bin/ollama"), mode("runtime/lib/ollama/llama-server"), mode("runtime/lib/ollama/libggml-base.so")]).toEqual(["0755", "0755", "0644"]);
+    expect(m.files.filter((f) => f.path.startsWith("models/")).every((f) => f.mode === "0644")).toBe(true);
+    expect(statSync(join(shelf, "runtime/lib/ollama/llama-server")).mode & 0o777).toBe(0o755);
     expect(existsSync(join(shelf, "runtime/lib/ollama/cuda_v12/libcublas.so.12"))).toBe(false);
     expect(lstatSync(join(shelf, "runtime/lib/ollama/libggml-base.so.0")).isFile()).toBe(true);
     expect(statSync(join(shelf, "runtime/bin/ollama")).mode & 0o777).toBe(0o755);

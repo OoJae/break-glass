@@ -96,13 +96,18 @@ async function sha256File(path: string): Promise<string> {
   return hash.digest("hex");
 }
 
-/** The manifest's files: bin/ollama is executable, everything else is read. Known sha256s (the blobs) are not hashed again. */
+/**
+ * The manifest's files. A runtime file keeps the archive's executable bit (bin/ollama, and lib/ollama/llama-server,
+ * the runner Ollama 0.40.19 starts for every model: as 0644 every chat failed with "fork/exec … permission denied",
+ * MEASURED by W2 at 14:40 UTC). Everything else is read only (0644). Known sha256s (the blobs) are not hashed again.
+ */
 export async function shelfFiles(dir: string, known: ReadonlyMap<string, string>): Promise<ShelfFile[]> {
   const files: ShelfFile[] = [];
   for (const path of await walk(dir)) {
     if (path === "manifest.json") continue;
-    const bytes = (await stat(join(dir, path))).size;
-    const mode = path === "runtime/bin/ollama" ? "0755" : "0644";
+    const st = await stat(join(dir, path));
+    const bytes = st.size;
+    const mode = path.startsWith("runtime/") && (st.mode & 0o111) !== 0 ? "0755" : "0644";
     files.push({ path, sha256: known.get(path) ?? (await sha256File(join(dir, path))), bytes, chunks: chunkCount(bytes), mode });
     await chmod(join(dir, path), Number.parseInt(mode, 8));
   }
