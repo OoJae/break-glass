@@ -4,12 +4,15 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, 
 import { tmpdir } from "node:os";
 import { dirname, join, normalize, relative } from "node:path";
 import { ledger, type LedgerRow } from "../src/core/ledger.ts";
+import { opsLessons } from "../src/door/lessons.ts";
 import type { CityIndex } from "../src/desk/city.ts";
 import { deskConfigs } from "../src/desk/config.ts";
 import { createJev } from "../src/desk/jev-backend.ts";
 import { DeskStore } from "../src/desk/judgments.ts";
 import type { LessonIndex } from "../src/desk/lessons.ts";
+import { deskMetrics } from "../src/desk/metrics.ts";
 import { jevModelId, openDesk, runDeskOnce, sessionNamespaceIssue, type DeskOptions } from "../src/desk/runner.ts";
+import type { RunPort } from "../src/desk/sommelier.ts";
 import type { MetadataValue, PineconeRecord } from "../src/partners/pinecone.ts";
 import { createOutbox, nodeFs } from "../src/shared/airlock-io.ts";
 import {
@@ -22,7 +25,11 @@ import {
   type DeckBody,
   type JevPort,
   type LessonsStored,
+  type LogisticsAnswer,
   type NeedsBody,
+  type PageView,
+  type RoleId,
+  type SpriteFs,
 } from "../src/shared/contracts.ts";
 import { item, runs, store } from "./fixtures/desk/apify.ts";
 import { AT, DEMO_CONFIG, NEEDS, SESSION } from "./fixtures/desk/samples.ts";
@@ -394,12 +401,14 @@ describe("live answers", () => {
     const opts = { ...options(root, countingJev(join(root, "fixtures/jev"))), live, now: () => new Date(now) };
     await runDeskOnce(opts);
     const answers = outEnvelopes(root).filter((e) => e.kind === "logistics_answer").map((e) => e.body as { query_id: string; source: string; actor: string | null; candidates: unknown[]; cost_usd: number; answer: { name: string } | null });
-    expect(answers.map((a) => [a.query_id, a.source])).toEqual([
+    // The live answer runs in the background, so its place among the tick's writes depends on timing.
+    expect(answers.map((a) => [a.query_id, a.source]).sort()).toEqual([
       ["l-800001-001", "live"],
-      ["l-800001-002", "none"], // one live run per 10 minutes
+      ["l-800001-002", "none"], // one live answer at a time, one per 10 minutes
       ["l-800001-003", "none"], // page facts come from the prep, never live here
     ]);
-    expect([answers[0]!.actor, answers[0]!.answer!.name, answers[0]!.candidates.length, answers[0]!.cost_usd]).toEqual(["scraperlink/google-maps-scraper", "Night Owl Pharmacy", 3, 0.00005]);
+    const liveAnswer = answers.find((a) => a.query_id === "l-800001-001")!;
+    expect([liveAnswer.actor, liveAnswer.answer!.name, liveAnswer.candidates.length, liveAnswer.cost_usd]).toEqual(["scraperlink/google-maps-scraper", "Night Owl Pharmacy", 3, 0.00005]);
     expect(kept).toEqual([
       ["bg-city-dense", "demo", 1],
       ["bg-city-sparse", "demo", 1],
@@ -414,6 +423,231 @@ describe("live answers", () => {
     await runDeskOnce(opts);
     const status = outEnvelopes(root).filter((e) => e.kind === "desk_status").at(-1)!.body as { apify: { runs: number; cost_usd: number } };
     expect(status.apify).toEqual({ runs: 1, cost_usd: 0.00305 });
+    rmSync(dirname(root), { recursive: true, force: true });
+  });
+});
+
+/** The fixture runs, with each wait taking `ms` of real time and then calling `after` (to move the desk clock). */
+function slowRuns(base: ReturnType<typeof runs>, opts: { ms?: number; after?: () => void }): RunPort {
+  return {
+    ...base,
+    async wait(id, timeoutMs) {
+      if (opts.ms) await Bun.sleep(opts.ms);
+      opts.after?.();
+      return base.wait(id, timeoutMs);
+    },
+  };
+}
+
+/** A root with an empty in/ and a door writer for it (epoch from the real clock, so a later writer sorts after it). */
+async function freshRoot() {
+  const root = copyRoot();
+  rmSync(join(root, "in"), { recursive: true, force: true });
+  return { root, door: await createOutbox({ fs: nodeFs(), dir: join(root, "in"), direction: "desk_in", epoch: newEpoch(Date.now()), now: () => new Date(AT) }) };
+}
+
+const pharmacyQuery = (n: number) => ({ query_id: `l-800001-00${n}`, need: "pharmacy_24h" as const, place: "hosp_02", live_ok: true });
+
+function answersIn(root: string): Array<{ query_id: string; source: string; incident_id: string | null }> {
+  return outEnvelopes(root)
+    .filter((e) => e.kind === "logistics_answer")
+    .map((e) => ({ query_id: (e.body as LogisticsAnswer).query_id, source: (e.body as LogisticsAnswer).source, incident_id: e.incident_id }));
+}
+
+function lastStatus(root: string): { runs: number; cost_usd: number } {
+  return (outEnvelopes(root).filter((e) => e.kind === "desk_status").at(-1)!.body as { apify: { runs: number; cost_usd: number } }).apify;
+}
+
+describe("live answers run in the background, and every run is booked", () => {
+  test("an incident in the same tick as a live_ok query is decided before the run ends; the live answer follows", async () => {
+    const { root, door } = await freshRoot();
+    await door.write("logistics_query", null, pharmacyQuery(1));
+    await door.write("session", "930005", SESSION);
+    await door.write("needs", "930005", NEEDS);
+    const live = { store: store(), runs: slowRuns(runs({ scraperlink: [item()] }), { ms: 1500 }), upsert: async () => undefined };
+    const desk = await openDesk({ ...options(root, countingJev(join(root, "fixtures/jev"))), live });
+    const t0 = performance.now();
+    await desk.tick();
+    const tickMs = performance.now() - t0;
+    expect(tickMs).toBeLessThan(1000);
+    expect(outEnvelopes(root).some((e) => e.kind === "decisions" && e.incident_id === "930005")).toBe(true);
+    expect(answersIn(root).filter((a) => a.incident_id === null)).toEqual([]);
+    const late = await desk.idle();
+    desk.close();
+    expect(late.filter((n) => n.endsWith("-logistics_answer.json")).length).toBe(1);
+    expect(answersIn(root).filter((a) => a.incident_id === null)).toEqual([{ query_id: "l-800001-001", source: "live", incident_id: null }]);
+    rmSync(dirname(root), { recursive: true, force: true });
+  });
+
+  test("when every attempt fails, both runs are counted and settled, and the booked slot holds the limit across a restart", async () => {
+    const { root, door } = await freshRoot();
+    await door.write("logistics_query", null, pharmacyQuery(1));
+    await door.write("logistics_query", null, pharmacyQuery(2));
+    const apify = runs({}, new Set(["scraperlink", "compass"]));
+    let now = Date.parse(AT);
+    const opts = { ...options(root, countingJev(join(root, "fixtures/jev"))), live: { store: store(), runs: apify, upsert: async () => undefined }, now: () => new Date(now) };
+    await runDeskOnce(opts);
+    expect(apify.started.map((s) => s.actor)).toEqual(["scraperlink/google-maps-scraper", "compass/google-maps-extractor"]);
+    expect(answersIn(root).map((a) => [a.query_id, a.source]).sort()).toEqual([
+      ["l-800001-001", "none"],
+      ["l-800001-002", "none"], // a live answer was already running
+    ]);
+    expect(lastStatus(root)).toEqual({ runs: 2, cost_usd: 0 });
+    now += 60_000; // a restarted desk, a minute later
+    const later = await createOutbox({ fs: nodeFs(), dir: join(root, "in"), direction: "desk_in", epoch: newEpoch(Date.now() + 120_000), now: () => new Date(AT) });
+    await later.write("logistics_query", null, pharmacyQuery(3));
+    const { rows } = await rowsDuring(() => runDeskOnce(opts));
+    expect(apify.started.length).toBe(2);
+    expect(rows.some((r) => r.summary.startsWith("logistics l-800001-003: not run live (a live answer started 60 s ago"))).toBe(true);
+    expect(apify.settled.sort()).toEqual(["run1scraperlink", "run2compass"]);
+    expect(lastStatus(root)).toEqual({ runs: 2, cost_usd: 0.0061 });
+    rmSync(dirname(root), { recursive: true, force: true });
+  });
+
+  test("a good run whose records cannot be kept still answers live, and the next query waits for the window", async () => {
+    const { root, door } = await freshRoot();
+    await door.write("logistics_query", null, pharmacyQuery(1));
+    await door.write("logistics_query", null, pharmacyQuery(2));
+    const apify = runs({ scraperlink: [item()] });
+    const live = { store: store(), runs: apify, upsert: async () => Promise.reject(new Error("pinecone 503")) };
+    const { rows } = await rowsDuring(() => runDeskOnce({ ...options(root, countingJev(join(root, "fixtures/jev"))), live }));
+    expect(apify.started.length).toBe(1);
+    expect(answersIn(root).map((a) => [a.query_id, a.source]).sort()).toEqual([
+      ["l-800001-001", "live"],
+      ["l-800001-002", "none"],
+    ]);
+    expect(rows.some((r) => r.summary.includes("1 live record(s) not kept in city memory (pinecone 503)"))).toBe(true);
+    rmSync(dirname(root), { recursive: true, force: true });
+  });
+
+  test("a run's cost is settled at least 15 s after the run ended, not after it started", async () => {
+    const { root, door } = await freshRoot();
+    await door.write("logistics_query", null, pharmacyQuery(1));
+    const t0 = Date.parse(AT);
+    let now = t0;
+    const apify = runs({ scraperlink: [item()] });
+    const live = { store: store(), runs: slowRuns(apify, { after: () => (now += 20_000) }), upsert: async () => undefined };
+    const opts = { ...options(root, countingJev(join(root, "fixtures/jev"))), live, now: () => new Date(now) };
+    await runDeskOnce(opts); // the run took 20 s on the desk clock
+    expect([now - t0, apify.settled.length]).toEqual([20_000, 0]);
+    now = t0 + 34_000; // 14 s after it ended
+    await runDeskOnce(opts);
+    expect(apify.settled).toEqual([]);
+    now = t0 + 35_000; // 15 s after it ended
+    await runDeskOnce(opts);
+    expect(apify.settled).toEqual(["run1scraperlink"]);
+    expect(lastStatus(root)).toEqual({ runs: 1, cost_usd: 0.00305 });
+    rmSync(dirname(root), { recursive: true, force: true });
+  });
+});
+
+describe("slow or refused lookups never hold the decisions", () => {
+  test("a stalled city search and lessons index: decided after the wait, without lessons; the late answers follow", async () => {
+    const { root, door } = await freshRoot();
+    await door.write("session", "930006", SESSION);
+    await door.write("needs", "930006", NEEDS);
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    const stalled: CityIndex = {
+      async search() {
+        await gate;
+        return { hits: [], usage: { readUnits: 0, embedTokens: 0, rerankUnits: 0 }, ms: 1 };
+      },
+      async rerank() {
+        return { order: [], units: 0 };
+      },
+    };
+    const lessons: LessonIndex = { existing: async () => new Set(), upsert: async () => undefined, find: () => new Promise(() => undefined) };
+    const desk = await openDesk({ ...options(root, countingJev(join(root, "fixtures/jev")), stalled), lessons, decideWaitMs: 100 });
+    const t0 = performance.now();
+    const { rows } = await rowsDuring(() => desk.tick());
+    expect(performance.now() - t0).toBeLessThan(1000);
+    expect(outEnvelopes(root).map((e) => e.kind)).toContain("decisions");
+    expect(answersIn(root)).toEqual([]);
+    expect(rows.some((r) => r.summary === "incident 930006: lessons not back after 100 ms; deciding without them")).toBe(true);
+    release();
+    const late = await desk.idle();
+    desk.close();
+    expect(late.filter((n) => n.endsWith("-logistics_answer.json")).length).toBe(2);
+    expect(answersIn(root).map((a) => a.query_id).sort()).toEqual(["l-930006-902", "l-930006-903"]);
+    rmSync(dirname(root), { recursive: true, force: true });
+  });
+
+  test("a logistics answer the outbox cannot write is logged and skipped; the decisions are still written", async () => {
+    const { root, door } = await freshRoot();
+    await door.write("session", "930007", SESSION);
+    await door.write("needs", "930007", NEEDS);
+    const base = nodeFs();
+    const fs: SpriteFs = { ...base, write: (path, data, o) => (path.includes("-logistics_answer.json") ? Promise.reject(new Error("refusing to write")) : base.write(path, data, o)) };
+    const { rows } = await rowsDuring(() => runDeskOnce({ ...options(root, countingJev(join(root, "fixtures/jev"))), fs }));
+    expect(outEnvelopes(root).filter((e) => e.kind === "decisions" && e.incident_id === "930007").length).toBe(1);
+    expect(rows.filter((r) => /^logistics l-930007-90[23]: answer not written \(refusing to write\)$/.test(r.summary)).length).toBe(2);
+    rmSync(dirname(root), { recursive: true, force: true });
+  });
+});
+
+describe("what the desk publishes as measured", () => {
+  test("a recorded Jev answer replayed by the fixtures backend is not a measurement", async () => {
+    const root = copyRoot();
+    const dir = join(root, "fixtures/jev");
+    for (const name of readdirSync(dir)) {
+      const fx = JSON.parse(readFileSync(join(dir, name), "utf8")) as Record<string, unknown>;
+      writeFileSync(join(dir, name), JSON.stringify({ ...fx, model: "jev-1.14.0", synthetic: false, usage: { inputTokens: 900, outputTokens: 40 } }));
+    }
+    await runDeskOnce(options(root, createJev("fixtures", { fixturesDir: dir })));
+    const db = new DeskStore(join(root, "state", "desk.db"));
+    const summary = db.jevSummary();
+    const synthetic = db.syntheticJevCalls();
+    db.close();
+    expect([summary.calls, synthetic, summary.p50_ms, summary.p95_ms]).toEqual([1, 1, null, null]);
+    const m = deskMetrics({ jev: { ...summary, synthetic_calls: synthetic }, lookups_ms: [], audit: null, prep: [], probes: null, now: new Date(AT) });
+    expect(m.records.find((r) => r.key === "m6.jev_calls")).toMatchObject({ synthetic: true, p50: null, note: "1 of 1 calls answered by fixtures (generated or replayed, not measured)" });
+    rmSync(dirname(root), { recursive: true, force: true });
+  });
+});
+
+describe("the lessons the door sends change the next decision", () => {
+  test("opsLessons from a bad night: the roles that did not answer get a backup, cited; declined asks change nothing", async () => {
+    const root = copyRoot();
+    const jev = countingJev(join(root, "fixtures/jev"));
+    const lessons = memLessons();
+    await runDeskOnce({ ...options(root, jev, null), lessons });
+    const page = (role: RoleId, acked: boolean, escalated: boolean, i: number): PageView => ({
+      page_id: `p-930001-00${i}`,
+      incident_id: "930001",
+      role,
+      template_id: "incident_open",
+      text: "DEMO DRILL",
+      backend: "webphones",
+      priority: 0,
+      drill: true,
+      sent_at: AT,
+      acked_at: acked ? AT : null,
+      escalated,
+    });
+    const asks = (["parking_info", "tell_employer"] as const).map((step, i) => ({ decision_id: `d-930001-00${i + 3}`, incident_id: "930001", step, to_role: "child_b" as RoleId, page_id: `p-930001-01${i}`, verdict: i ? ("no" as const) : null, decision: {} as DecisionRecord }));
+    const fromDoor = opsLessons({ pages: [page("child_b", false, true, 1), page("child_a", true, false, 2)], asks, onCall: ["child_b", "child_a", "spouse"], failedRoles: [], ackLatencyS: new Map([["p-930001-002", 30]]) });
+    expect(fromDoor.map((l) => `${l.step}:${l.role}:${l.issue}:${l.fix}`)).toEqual([
+      "page_on_call:child_b:no_ack:page_next_first",
+      "page_on_call:child_b:escalated:page_next_first",
+      "parking_info:child_b:ask_timeout:ask_earlier",
+      "tell_employer:child_b:ask_declined:none",
+    ]);
+    const door = await doorWriter(root);
+    await door.write("ops_lessons", "930001", { lessons: fromDoor });
+    await door.write("session", "930008", SESSION);
+    await door.write("needs", "930008", NEEDS);
+    await runDeskOnce({ ...options(root, jev, null), lessons });
+    const d = (outEnvelopes(root).find((e) => e.kind === "decisions" && e.incident_id === "930008")!.body as { decisions: DecisionRecord[] }).decisions;
+    const by = (step: string) => d.find((x) => x.step === step)!;
+    // pharmacy_lookup runs alone (plan fact): child_b (#1) did not answer, so the next on call who did (child_a) gets it too.
+    expect(by("pharmacy_lookup")).toMatchObject({ decision: "auto", to: ["child_b", "child_a"], lesson_ids: ["lesson:page_on_call:child_b:no_ack", "lesson:page_on_call:child_b:escalated"] });
+    expect(by("parking_info")).toMatchObject({ decision: "ask", on_yes: { to: ["child_b", "child_a"] } });
+    expect(by("parking_info").lesson_ids).toEqual(["lesson:parking_info:child_b:ask_timeout", "lesson:page_on_call:child_b:no_ack", "lesson:page_on_call:child_b:escalated"]);
+    expect(by("tell_employer").on_yes!.to).toEqual(["child_b", "child_a"]);
+    expect(by("tell_employer").lesson_ids).not.toContain("lesson:tell_employer:child_b:ask_declined");
+    // notify_relative pages the aunt, about whom there is no lesson: unchanged.
+    expect(by("notify_relative")).toMatchObject({ lesson_ids: [] });
     rmSync(dirname(root), { recursive: true, force: true });
   });
 });
@@ -442,6 +676,13 @@ describe("decks, lessons and dial_state replays", () => {
     const last = states.at(-1)!.body as { namespace: string; steps: Array<{ step: string; n: number; graduated_at: string | null }> };
     expect(last.namespace).toBe("demo");
     expect(last.steps.find((s) => s.step === "notify_relative")).toMatchObject({ n: 35, graduated_at: AT });
+    // deck-01 rebuilt under the same ids with other nights: those labels judged other content, so graduation goes.
+    const rebuilt: DeckBody = { ...jevDeck, items: items.map((it) => ({ ...it, state: { ...it.state, local_time: "03:30" } })) };
+    writeFileSync(join(root, "decks", "deck-01.json"), JSON.stringify(rebuilt));
+    const { rows: rebuiltRows } = await rowsDuring(() => runDeskOnce(options(root, jev, null)));
+    expect(rebuiltRows.some((row) => row.summary === "deck deck-01 rebuilt: 35 label(s) of items whose content changed no longer count")).toBe(true);
+    const after = outEnvelopes(root).filter((e) => e.kind === "dial_state").at(-1)!.body as typeof last;
+    expect(after.steps.find((s) => s.step === "notify_relative")).toMatchObject({ n: 0, graduated_at: null });
     rmSync(dirname(root), { recursive: true, force: true });
   });
 

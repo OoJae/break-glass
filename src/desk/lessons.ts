@@ -4,8 +4,9 @@
  *
  * A lesson is keyed by `lesson:<step>:<role|any>:<issue>`, so a newer lesson about the same step, role and issue
  * re-upserts the same record: it supersedes the old one, and lessons_stored counts it. Before each incident the desk
- * retrieves the lessons for tonight's steps (a filtered search) and decideStep applies their fix codes (add_backup,
- * demote_step) and cites the ones that changed a decision.
+ * retrieves the lessons for tonight's steps and for paging (page_on_call: the door's ack lessons about each on-call
+ * role), and decideStep applies their fix codes (dial.ts: backups for roles that did not answer, demote_step) and
+ * cites the ones that changed a decision.
  */
 import { ensureIndex, fetchRecords, search, upsertRecords, type MetadataValue, type PineconeRecord } from "../partners/pinecone.ts";
 import { FIX_CODES, ISSUE_CODES, PATTERNS, ROLE_IDS, STEP_IDS, type FixCode, type IssueCode, type OpsLesson, type OpsLessonsBody, type RoleId, type StepId } from "../shared/contracts.ts";
@@ -22,6 +23,8 @@ export interface Lesson {
 }
 
 export const LESSONS_INDEX = "bg-lessons";
+/** Per-request limit on bg-lessons calls; the desk also stops waiting on lessons after DECIDE_WAIT_MS (runner.ts). */
+export const LESSONS_TIMEOUT_MS = 4_000;
 /** Most lessons one retrieval returns (9 steps × a few roles × 8 issues stays well below it in practice). */
 export const LESSONS_TOP_K = 64;
 
@@ -48,24 +51,25 @@ export interface LessonIndex {
 
 /** bg-lessons through the gateway. The index is created on first use (create-for-model, llama-text-embed-v2). */
 export function pineconeLessons(actor = "desk"): LessonIndex {
+  const opts = { actor, timeoutMs: LESSONS_TIMEOUT_MS };
   let ready: Promise<unknown> | null = null;
   const ensure = () =>
-    (ready ??= ensureIndex(LESSONS_INDEX, { model: "llama-text-embed-v2", fieldMap: { text: "text" }, tags: { owner: "hacksgiving", app: "break-glass", purpose: "lessons" } }, { actor }).catch((err) => {
+    (ready ??= ensureIndex(LESSONS_INDEX, { model: "llama-text-embed-v2", fieldMap: { text: "text" }, tags: { owner: "hacksgiving", app: "break-glass", purpose: "lessons" } }, opts).catch((err) => {
       ready = null;
       throw err;
     }));
   return {
     async existing(namespace, ids) {
       await ensure();
-      return new Set((await fetchRecords(LESSONS_INDEX, namespace, ids, { actor })).records.keys());
+      return new Set((await fetchRecords(LESSONS_INDEX, namespace, ids, opts)).records.keys());
     },
     async upsert(namespace, records) {
       await ensure();
-      await upsertRecords(LESSONS_INDEX, namespace, records, { actor });
+      await upsertRecords(LESSONS_INDEX, namespace, records, opts);
     },
     async find(namespace, steps) {
       await ensure();
-      const r = await search(LESSONS_INDEX, namespace, { text: `lessons for ${steps.join(", ")}`, topK: LESSONS_TOP_K, filter: { step: { $in: [...steps] } }, fields: ["step", "role", "issue", "fix", "strength"] }, { actor });
+      const r = await search(LESSONS_INDEX, namespace, { text: `lessons for ${steps.join(", ")}`, topK: LESSONS_TOP_K, filter: { step: { $in: [...steps] } }, fields: ["step", "role", "issue", "fix", "strength"] }, opts);
       return r.hits.map((h) => ({ ...h.fields, _id: h.id }));
     },
   };

@@ -168,6 +168,16 @@ describe("city memory lookup", () => {
     expect(MAX_DISTANCE_M).toBe(2000);
   });
 
+  test("a record whose source URL is longer than an answer can carry (300) is never an answer", async () => {
+    const long = rec("long", { source_url: `https://www.google.com/maps/search/${"a".repeat(270)}` });
+    expect(String(long.fields.source_url).length).toBe(305);
+    const f = fakeIndex([long], [long]);
+    const r = await lookupMemory(f.index, Q);
+    expect([r.answer.source, r.answer.answer]).toEqual(["none", null]);
+    const ok = await lookupMemory(fakeIndex([rec("short")], [rec("short")]).index, Q);
+    expect(ok.answer.answer?.source_url).toBe("https://www.google.com/maps/place/short");
+  });
+
   test("an empty namespace answers none; needs city memory does not hold answer none without a search; spike namespaces are refused", async () => {
     const f = fakeIndex([], []);
     expect((await lookupMemory(f.index, Q)).answer.source).toBe("none");

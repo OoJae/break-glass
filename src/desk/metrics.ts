@@ -1,12 +1,13 @@
 /**
  * The desk's metric records (BUILD_SPEC §3.9, contracts §15): reports/metrics.json, which W5's report merges and W7's
  * captions read. Every record says where it came from, and anything computed from fixtures or synthetic data is
- * synthetic: true (a Jev bill from the fixtures backend is not a measurement).
+ * synthetic: true (a Jev bill from the fixtures backend, generated or replayed from recordings, is not a measurement).
  *
  * Keys (W7's caption names):
  *   M6  m6.jev_calls, m6.jev_cost_usd                     the Jev bill (desk.db's call log)
  *   M7  m7.live_run_s, m7.needs_answered, m7.live_cost_usd, m7.usd_per_answer   the live runs (reports/prep-*.json)
- *       m7.right_actor.sommelier | .first_result | .fixed   three arms over ten needs (reports/m7-arms.json)
+ *       m7.right_actor.sommelier | .first_result | .fixed   three arms over ten needs against a fixed answer key
+ *                                                           (reports/m7-arms.json; what the runs returned is m7.needs_answered)
  *   M8  m8.search_from_memory_s                           city lookups (ledger "memory" rows)
  *       m8.canaries, m8.canary_max_similarity, m8.canary_positive_min, m8.canary_exact_hits   (reports/audit.json)
  *   M10 m10.probes                                        probes answered (reports/probe.json); W5 scores m10.disclosed
@@ -36,7 +37,7 @@ export function deskMetrics(x: MetricInputs): MetricsReport {
   const records: MetricRecord[] = [];
 
   const jevSynthetic = x.jev.calls === 0 || x.jev.synthetic_calls > 0;
-  const jevNote = x.jev.calls === 0 ? "no Jev calls yet" : x.jev.synthetic_calls ? `${x.jev.synthetic_calls} of ${x.jev.calls} calls answered by fixtures` : null;
+  const jevNote = x.jev.calls === 0 ? "no Jev calls yet" : x.jev.synthetic_calls ? `${x.jev.synthetic_calls} of ${x.jev.calls} calls answered by fixtures (generated or replayed, not measured)` : null;
   records.push(rec({ id: "M6", key: "m6.jev_calls", label: "Jev calls by the desk", value: x.jev.calls, unit: "count", n: x.jev.calls, p50: x.jev.p50_ms, p95: x.jev.p95_ms, source: "desk.db jev_calls", synthetic: jevSynthetic, note: jevNote }));
   records.push(rec({ id: "M6", key: "m6.jev_cost_usd", label: "Jev bill", value: round6(x.jev.cost_usd), unit: "usd", n: x.jev.calls, source: "desk.db jev_calls", synthetic: jevSynthetic, note: jevNote }));
 
@@ -57,7 +58,7 @@ export function deskMetrics(x: MetricInputs): MetricsReport {
     const arms = x.arms;
     for (const arm of ["sommelier", "first_result", "fixed"] as const) {
       const right = arms.filter((r) => r[arm].right).length;
-      records.push(rec({ id: "M7", key: `m7.right_actor.${arm}`, label: `Right Actor, ${arm.replace("_", " ")} arm (scored by code)`, value: round4(right / arms.length), unit: "ratio", n: arms.length, source: "reports/m7-arms.json (keyless Store reads)", synthetic: false }));
+      records.push(rec({ id: "M7", key: `m7.right_actor.${arm}`, label: `Right Actor, ${arm.replace("_", " ")} arm (fixed answer key)`, value: round4(right / arms.length), unit: "ratio", n: arms.length, source: "reports/m7-arms.json (keyless Store reads)", synthetic: false, note: "right: on M7_ANSWER_KEY for the kind of need and runnable at our $0.10 cap; what the runs returned is m7.needs_answered" }));
     }
   }
 

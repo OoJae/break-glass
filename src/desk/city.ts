@@ -14,12 +14,17 @@ import { ledger } from "../core/ledger.ts";
 import { rerank as pineconeRerank, search as pineconeSearch, type MetadataFilter, type MetadataValue, type SearchQuery, type SearchResult } from "../partners/pinecone.ts";
 import { PATTERNS, TEXT_PATTERNS, displayText, type LogisticsAnswer, type NeedKind, type Place } from "../shared/contracts.ts";
 import { hoursFromStruct, hoursToday, openAt, type Hours } from "./hours.ts";
-import { MAX_DISTANCE_M, haversineM } from "./places.ts";
+import { MAX_DISTANCE_M, MAX_SOURCE_URL, haversineM } from "./places.ts";
 
 export const CITY_INDEX = { dense: "bg-city-dense", sparse: "bg-city-sparse" } as const;
 export const RRF_K = 60;
 export const TOP_K = 10;
 export const RERANK_MODEL = "bge-reranker-v2-m3";
+/**
+ * Per-request limit on a city search or rerank. Searches are POSTs, so a timeout is not retried; the desk decides
+ * without a late answer and writes it when it comes (runner.ts). D10: 9–11 s stalls on 4.3% of gateway calls.
+ */
+export const CITY_TIMEOUT_MS = 4_000;
 export { MAX_DISTANCE_M };
 
 /**
@@ -78,9 +83,9 @@ export interface CityIndex {
 
 export function pineconeCity(actor = "desk"): CityIndex {
   return {
-    search: (index, namespace, q) => pineconeSearch(index, namespace, q, { actor }),
+    search: (index, namespace, q) => pineconeSearch(index, namespace, q, { actor, timeoutMs: CITY_TIMEOUT_MS }),
     async rerank(query, documents) {
-      const r = await pineconeRerank(query, [...documents], { model: RERANK_MODEL, actor });
+      const r = await pineconeRerank(query, [...documents], { model: RERANK_MODEL, actor, timeoutMs: CITY_TIMEOUT_MS });
       return { order: r.results.map((x) => x.index), units: r.rerankUnits };
     },
   };
@@ -170,13 +175,15 @@ interface Candidate {
 }
 
 /**
- * A record becomes a candidate only if it is usable as typed display data: a name, an https source, a fetch time, not
- * flagged closed, and a known distance within MAX_DISTANCE_M of the place (from both coordinates, else the record's
- * distance_m; unknown distance is not an answer). For a pharmacy, the counter's hours win.
+ * A record becomes a candidate only if it is usable as typed display data: a name, an https source the answer can
+ * carry (at most MAX_SOURCE_URL characters), a fetch time, not flagged closed, and a known distance within
+ * MAX_DISTANCE_M of the place (from both coordinates, else the record's distance_m; unknown distance is not an
+ * answer). For a pharmacy, the counter's hours win.
  */
 function candidate(id: string, f: Readonly<Record<string, MetadataValue>>, q: AnswerQuery): Candidate | null {
   const fetchedAt = iso(f.fetched_at);
-  if (typeof f.name !== "string" || !f.name.trim() || typeof f.source_url !== "string" || !HTTPS_RE.test(f.source_url) || !fetchedAt || f.closed_flag === true) return null;
+  const url = f.source_url;
+  if (typeof f.name !== "string" || !f.name.trim() || typeof url !== "string" || url.length > MAX_SOURCE_URL || !HTTPS_RE.test(url) || !fetchedAt || f.closed_flag === true) return null;
   const distanceKm = distanceKmOf(f, q.place);
   if (distanceKm === null || distanceKm * 1000 > MAX_DISTANCE_M) return null;
   const counter = q.need === "pharmacy_24h" && typeof f.pharmacy_hours_struct === "string" ? hoursFromStruct(f.pharmacy_hours_struct) : null;

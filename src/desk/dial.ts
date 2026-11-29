@@ -8,7 +8,10 @@
  *  - Jev (one call per incident, see questions.ts): only the genuinely uncertain calls, read through the bands
  *      p < lo → skip · lo ≤ p ≤ hi → ASK · hi < p < τ → ASK · p ≥ τ → AUTO only if graduated
  *    (T2 also needs DIAL.t2MinDrills drill verdicts of yes; T3 and TM never run AUTO).
- *  - lessons: a kept lesson's fix is applied before deciding and cited in lesson_ids when it changed the record.
+ *  - lessons: a kept lesson's fix is applied before deciding and cited in lesson_ids when it changed the record. The
+ *    door's lessons (src/door/lessons.ts) are about roles that did not answer: its ack lessons (step page_on_call:
+ *    no_ack, escalated, page_failed) and unanswered ASKs (ask_timeout). A role that did not answer gets a backup on
+ *    the pages the desk sends it (applyLessons); a demote_step lesson keeps a graduated step asking.
  */
 import {
   DIAL,
@@ -18,6 +21,8 @@ import {
   type DecisionRecord,
   type DeskConfig,
   type DialStep,
+  type FixCode,
+  type IssueCode,
   type LinkBackend,
   type NeedKind,
   type NeedsBody,
@@ -63,7 +68,13 @@ export const DESK_STEPS: readonly StepId[] = [
   "hotel_for_relative",
 ];
 
+/** The steps whose lessons decideStep reads: the desk's own, and the door's paging lessons (about roles, any step). */
+export const LESSON_STEPS: readonly StepId[] = [...DESK_STEPS, "page_on_call"];
+
 const ABILITY_FOR: Partial<Record<StepId, Ability>> = { pet_care: "pets", school_pickup: "school", overnight_bag: "overnight_bag" };
+/** Issues that say the role did not answer, and the fixes that ask for someone else as well. */
+const UNANSWERED: ReadonlySet<IssueCode> = new Set<IssueCode>(["no_ack", "escalated", "page_failed", "ask_timeout"]);
+const BACKUP_FIXES: ReadonlySet<FixCode> = new Set<FixCode>(["add_backup", "page_next_first", "ask_earlier"]);
 const NEED_FOR: Partial<Record<StepId, NeedKind>> = { pharmacy_lookup: "pharmacy_24h", parking_info: "parking" };
 
 export function decisionIdOf(incidentId: string, step: StepId): string {
@@ -254,22 +265,51 @@ function helperFor(step: StepId, input: DialInput): RoleId {
 }
 
 /**
- * add_backup: a lesson about a recipient (or about the step, role "any") adds that recipient's backup to `to`: the first
- * role in DeskConfig.roles not already paged and not on_call[0], preferring relatives who are not on call.
+ * Backups from lessons. A lesson counts for a step when it is about that step or about paging (page_on_call), its
+ * issue says the role did not answer (UNANSWERED) and its fix asks for someone else as well (BACKUP_FIXES). It changes
+ * the action when its role is one of the action's own recipients (role "any": the first one): that recipient's backup
+ * joins `to` once, and every lesson that asked for it is cited. ask_declined (fix none) and slow_ack (page_earlier)
+ * change nothing: the role did answer. Backups are never chained: a backup's own lessons add nobody.
  */
 function applyLessons(step: StepId, action: Action, input: DialInput): Action {
-  const first = input.needs.on_call[0]!;
+  const relevant = [...lessonsOf(step, input.lessons), ...lessonsOf("page_on_call", input.lessons)].filter((l) => UNANSWERED.has(l.issue) && BACKUP_FIXES.has(l.fix));
   const to = [...action.to];
   const cited: string[] = [];
-  for (const l of lessonsOf(step, input.lessons)) {
-    if (l.fix !== "add_backup" || (l.role !== null && !to.includes(l.role))) continue;
-    const free = input.config.roles.filter((r) => r.role !== first && r.role !== l.role && !to.includes(r.role));
-    const backup = free.find((r) => !r.on_call) ?? free[0];
+  for (const role of action.to) {
+    const why = relevant.filter((l) => (l.role ?? action.to[0]) === role);
+    const backup = why.length ? backupFor(role, step, to, input) : null;
     if (!backup || to.length >= 8) continue;
-    to.push(backup.role);
-    cited.push(l.id);
+    to.push(backup);
+    cited.push(...why.map((l) => l.id));
   }
-  return { ...action, to, lesson_ids: cited.slice(0, 4) };
+  return { ...action, to, lesson_ids: unique(cited) };
+}
+
+/**
+ * Who backs up `role`: for on_call[0], the next person on call; for anyone else, a relative who is not on call first.
+ * Either way, someone not already paged, never on_call[0] or the role itself, preferring roles able to do the step and
+ * roles with no lesson of their own about not answering. null when nobody is left.
+ */
+function backupFor(role: RoleId, step: StepId, to: readonly RoleId[], input: DialInput): RoleId | null {
+  const first = input.needs.on_call[0]!;
+  const ability = ABILITY_FOR[step];
+  const silent = new Set(input.lessons.filter((l) => l.role !== null && UNANSWERED.has(l.issue)).map((l) => l.role));
+  const order = (r: RoleId) => (role === first ? onCallRank(r, input.needs.on_call) : input.config.roles.find((x) => x.role === r)?.on_call ? 1 : 0);
+  const rank = (r: DeskConfig["roles"][number]) => [ability && !r.can.includes(ability) ? 1 : 0, silent.has(r.role) ? 1 : 0, order(r.role)];
+  const pool = input.config.roles.filter((r) => r.role !== first && r.role !== role && !to.includes(r.role));
+  pool.sort((a, b) => compareRanks(rank(a), rank(b)));
+  return pool[0]?.role ?? null;
+}
+
+/** A role's place in tonight's on-call order; roles not on call come after everyone who is. */
+function onCallRank(role: RoleId, onCall: readonly RoleId[]): number {
+  const i = onCall.indexOf(role);
+  return i < 0 ? onCall.length : i;
+}
+
+function compareRanks(a: readonly number[], b: readonly number[]): number {
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return a[i]! - b[i]!;
+  return 0;
 }
 
 /** The step's own lessons, strongest first; ties by id so the result is deterministic. */

@@ -39,7 +39,8 @@ export type RunStatus =
   | "ABORTED";
 export type RunFailure = "FAILED" | "TIMED-OUT" | "ABORTED";
 const FAILURES: ReadonlySet<string> = new Set<RunFailure>(["FAILED", "TIMED-OUT", "ABORTED"]);
-const isTerminal = (s: string): boolean => s === "SUCCEEDED" || FAILURES.has(s);
+/** A run in this status will not change any more: its cost can be settled. */
+export const isTerminal = (s: string): boolean => s === "SUCCEEDED" || FAILURES.has(s);
 
 export interface StoreActor {
   id: string;

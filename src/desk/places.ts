@@ -10,6 +10,8 @@ import type { Place } from "../shared/contracts.ts";
 
 /** A record further than this from the family's place is not an answer (the spike's run returned one 2.2 km away). */
 export const MAX_DISTANCE_M = 2_000;
+/** The most characters LogisticsAnswer.source_url holds (contracts: S.text("https", 300)). */
+export const MAX_SOURCE_URL = 300;
 
 type Item = Record<string, unknown>;
 export interface WeekHours {
@@ -110,8 +112,8 @@ export function placeRecord(it: Item, kind: PlaceKind, place: Place, meta: RunMe
   const lat = num(loc.lat) ?? num(it.latitude);
   const lng = num(loc.lng) ?? num(it.longitude);
   const category = str(it.categoryName) ?? strings(it.categories)[0] ?? "";
-  const url = str(it.googleMapsUrl) ?? str(it.url);
-  if (!name || lat === undefined || lng === undefined || !url?.startsWith("https://")) return { ok: false, reason: "no name, coordinates or https url" };
+  const url = sourceUrlOf(it);
+  if (!name || lat === undefined || lng === undefined || !url) return { ok: false, reason: "no name, coordinates or https url" };
   if (!PLACE_KINDS[kind].category.test([category, ...strings(it.categories)].join(" "))) return { ok: false, reason: `category "${category.slice(0, 40)}" is not ${kind}` };
   if (place.lat === null || place.lon === null) return { ok: false, reason: "the family's place has no coordinates" };
   const distance = Math.round(haversineM(place.lat, place.lon, lat, lng));
@@ -175,6 +177,18 @@ export function haversineM(aLat: number, aLng: number, bLat: number, bLng: numbe
   const rad = (d: number) => (d * Math.PI) / 180;
   const s = Math.sin(rad(bLat - aLat) / 2) ** 2 + Math.cos(rad(aLat)) * Math.cos(rad(bLat)) * Math.sin(rad(bLng - aLng) / 2) ** 2;
   return 2 * 6_371_000 * Math.asin(Math.sqrt(s));
+}
+
+/**
+ * The item's https source, short enough for an answer. A longer one (a search URL that spells out the place's name,
+ * as compass/google-maps-extractor builds) becomes Google's place-id link; with no place id, the item has no source.
+ */
+function sourceUrlOf(it: Item): string | null {
+  const urls = [str(it.googleMapsUrl), str(it.url)].filter((u): u is string => u?.startsWith("https://") === true);
+  const short = urls.find((u) => u.length <= MAX_SOURCE_URL);
+  if (short || urls.length === 0) return short ?? null;
+  const placeId = str(it.placeId);
+  return placeId && /^[A-Za-z0-9_-]{1,200}$/.test(placeId) ? `https://www.google.com/maps/place/?q=place_id:${placeId}` : null;
 }
 
 function str(x: unknown): string | undefined {

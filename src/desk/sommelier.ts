@@ -73,6 +73,8 @@ export interface Card {
   feasible: boolean;
   reasons: string[];
   has_recipe: boolean;
+  /** The Store's pricing model (M7 grades a rental wrong whatever the score). */
+  pricing: StoreCandidate["pricingModel"];
 }
 
 /** The Store, keyless (live) or a fixture (tests). */
@@ -133,7 +135,7 @@ export function scoreCard(c: StoreCandidate, det: ActorDetails | null, cls: Need
   else if (est > capUsd) reasons.push(`expected $${est.toFixed(4)} above the cap`);
   if (parts.fit < 0.6) reasons.push(`schema fit ${parts.fit}`);
   const score = r3(WEIGHTS.verified * parts.verified + WEIGHTS.users * parts.users + WEIGHTS.rating * parts.rating + WEIGHTS.price * parts.price + WEIGHTS.fit * parts.fit);
-  return { actor: c.fullName, score, parts, est_usd: est === null ? null : Number(est.toFixed(6)), min_cap_usd: det?.minimalMaxTotalChargeUsd ?? null, feasible: reasons.length === 0, reasons, has_recipe: recipe?.cls === cls };
+  return { actor: c.fullName, score, parts, est_usd: est === null ? null : Number(est.toFixed(6)), min_cap_usd: det?.minimalMaxTotalChargeUsd ?? null, feasible: reasons.length === 0, reasons, has_recipe: recipe?.cls === cls, pricing: c.pricingModel };
 }
 
 export interface Choice {
@@ -240,7 +242,7 @@ export async function runWithFallback(runs: RunPort, choice: Choice, cls: NeedCl
 
 
 // ---------------------------------------------------------------------------------------------
-// M7, shrunk: three arms over about ten needs, scored by code from keyless Store reads (no run, no cost)
+// M7, shrunk: three arms over about ten needs, scored by code against a fixed answer key (keyless reads, no run)
 // ---------------------------------------------------------------------------------------------
 
 export interface ArmNeed {
@@ -266,11 +268,22 @@ export const M7_NEEDS: readonly ArmNeed[] = [
 ];
 /** The fixed-generic arm: the Store's favourite Maps Actor, used for every need whatever its kind. */
 export const FIXED_ACTOR = "compass/crawler-google-places";
+/**
+ * M7's answer key, fixed before any arm runs and independent of the sommelier's own score: the Actors whose output
+ * carries what the need requires. Places: Google Maps place records (name, coordinates, category, opening hours) from
+ * a search around coordinates, the shape places.ts validates (docs/facts/spike-city.md §2-3). Page facts: the text of
+ * the pages it is given (the hospital's own). An Actor not listed is wrong even if it would run.
+ */
+export const M7_ANSWER_KEY: Readonly<Record<NeedClass, readonly string[]>> = {
+  places: ["scraperlink/google-maps-scraper", "compass/google-maps-extractor", "compass/crawler-google-places", "microworlds/crawler-google-places"],
+  page_facts: ["apify/website-content-crawler", "apify/rag-web-browser"],
+};
 
 export interface ArmPick {
   actor: string | null;
-  /** Scored by code: a feasible Actor whose schema fits this kind of need (and, for the sommelier, one it can fill). */
+  /** Right: on the answer key for this kind of need, and Apify will run it for us at our cap (no rental, minimum cap). */
   right: boolean;
+  /** Why it is wrong; null when right. */
   reason: string | null;
 }
 export interface ArmRow {
@@ -281,6 +294,20 @@ export interface ArmRow {
   fixed: ArmPick;
 }
 
+/**
+ * Score one pick against the answer key. Besides the key, only facts Apify states count: the Actor's minimum cap
+ * (/v2/acts, keyless) and whether it is a monthly rental. The sommelier's schema-fit and price estimates do not.
+ */
+export function gradePick(actor: string | null, cls: NeedClass, pricing: StoreCandidate["pricingModel"] | null, det: ActorDetails | null, capUsd = RUN_CAP_USD): ArmPick {
+  const wrong = (reason: string): ArmPick => ({ actor, right: false, reason });
+  if (actor === null) return wrong("no candidate");
+  if (!M7_ANSWER_KEY[cls].includes(actor)) return wrong(`not on the ${cls.replace("_", " ")} answer key`);
+  if (pricing === "FLAT_PRICE_PER_MONTH") return wrong("monthly rental");
+  if (det === null) return wrong("minimum cap unreadable");
+  if (det.minimalMaxTotalChargeUsd !== null && det.minimalMaxTotalChargeUsd > capUsd) return wrong(`minimum cap $${det.minimalMaxTotalChargeUsd} above our $${capUsd}`);
+  return { actor, right: true, reason: null };
+}
+
 export async function evaluateArms(store: StorePort, needs: readonly ArmNeed[] = M7_NEEDS): Promise<ArmRow[]> {
   const [owner] = FIXED_ACTOR.split("/");
   const fixedCand = (await store.search({ username: owner! })).find((c) => c.fullName === FIXED_ACTOR) ?? null;
@@ -288,11 +315,16 @@ export async function evaluateArms(store: StorePort, needs: readonly ArmNeed[] =
   const rows: ArmRow[] = [];
   for (const n of needs) {
     const choice = await chooseActor(store, n.cls, n.phrase, n.tool);
+    const chosen = choice.chosen;
     const first = (await store.search({ search: n.phrase }))[0] ?? null;
-    const firstCard = first ? scoreCard(first, await store.details(first.fullName), n.cls) : null;
-    const fixedCard = fixedCand ? scoreCard(fixedCand, fixedDet, n.cls) : null;
-    const pick = (c: Card | null, needRecipe: boolean): ArmPick => ({ actor: c?.actor ?? null, right: !!c && c.feasible && (!needRecipe || c.has_recipe), reason: c ? (c.reasons[0] ?? null) : "no candidate" });
-    rows.push({ need: n.need, cls: n.cls, sommelier: pick(choice.chosen, true), first_result: pick(firstCard, false), fixed: pick(fixedCard, false) });
+    const [chosenDet, firstDet] = await Promise.all([chosen ? store.details(chosen.actor) : null, first ? store.details(first.fullName) : null]);
+    rows.push({
+      need: n.need,
+      cls: n.cls,
+      sommelier: gradePick(chosen?.actor ?? null, n.cls, chosen?.pricing ?? null, chosenDet),
+      first_result: gradePick(first?.fullName ?? null, n.cls, first?.pricingModel ?? null, firstDet),
+      fixed: gradePick(fixedCand ? FIXED_ACTOR : null, n.cls, fixedCand?.pricingModel ?? null, fixedDet),
+    });
   }
   return rows;
 }

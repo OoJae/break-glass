@@ -16,7 +16,7 @@ describe("desk metrics", () => {
     const r = deskMetrics(inputs());
     expect(V.metrics.check(r).issues).toEqual([]);
     const by = Object.fromEntries(r.records.map((x) => [x.key, x]));
-    expect([by["m6.jev_calls"]!.synthetic, by["m6.jev_calls"]!.note]).toEqual([true, "3 of 3 calls answered by fixtures"]);
+    expect([by["m6.jev_calls"]!.synthetic, by["m6.jev_calls"]!.note]).toEqual([true, "3 of 3 calls answered by fixtures (generated or replayed, not measured)"]);
     expect(by["m6.jev_cost_usd"]!.synthetic).toBe(true);
     expect(["m7.live_run_s", "m7.needs_answered", "m8.search_from_memory_s", "m8.canaries", "m8.canary_max_similarity"].map((k) => by[k]!.synthetic)).toEqual([false, false, false, false, false]);
     expect(by["m7.live_run_s"]).toMatchObject({ value: 6.193, p50: 6.193, p95: 19.9, n: 4, unit: "s" }); // nearest rank: the 2nd of 4

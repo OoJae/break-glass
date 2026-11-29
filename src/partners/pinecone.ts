@@ -53,6 +53,10 @@ export type MetadataFilter =
 
 export interface Common {
   actor?: string;
+  /** Per-attempt limit (gateway default 110 s). A desk lookup passes a short one: D10 measured 9–11 s stalls. */
+  timeoutMs?: number;
+  /** Retries after a retryable status (gateway default 3). */
+  retries?: number;
 }
 
 /** The response did not match the shape this module decodes. */

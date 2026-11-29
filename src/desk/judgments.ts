@@ -5,7 +5,8 @@
  *
  * Stats per (namespace, step), BUILD_SPEC §3.3:
  *   n, k       labels of items with p ≥ τ in the namespace's graduating decks (p_source "jev"; the latest non-skip
- *              label per item), k = "yes"
+ *              label per item), k = "yes". A label belongs to the item's content when it was given: a deck rebuilt
+ *              under the same ids drops the labels of every item whose content changed (contentSha).
  *   drill_n/k  verdicts on the step's ASKs in drill and demo sessions; k = "yes"
  * A replayed dial_state (after a restore) is a floor: a step whose replayed counts exceed what the store can count again
  * reports the replayed pair.
@@ -31,6 +32,7 @@ import {
   type VerdictBody,
 } from "../shared/contracts.ts";
 import { isGraduated } from "./dial.ts";
+import { hashOf } from "./questions.ts";
 
 /** Steps that can graduate: T1/T2 with a Jev question (plan facts need no labels; T3 and TM never run alone). */
 export const DIAL_STEPS: readonly StepId[] = ["notify_relative", "pet_care", "school_pickup", "overnight_bag"];
@@ -54,7 +56,7 @@ CREATE TABLE IF NOT EXISTS incidents (
 );
 CREATE TABLE IF NOT EXISTS decisions (decision_id TEXT PRIMARY KEY, incident_id TEXT NOT NULL, namespace TEXT NOT NULL, mode TEXT NOT NULL, step TEXT NOT NULL, decision TEXT NOT NULL, reason TEXT NOT NULL, p REAL);
 CREATE TABLE IF NOT EXISTS verdicts (decision_id TEXT PRIMARY KEY, namespace TEXT NOT NULL, mode TEXT NOT NULL, step TEXT NOT NULL, verdict TEXT NOT NULL, at TEXT NOT NULL);
-CREATE TABLE IF NOT EXISTS deck_items (item_id TEXT PRIMARY KEY, deck_id TEXT NOT NULL, namespace TEXT NOT NULL, step TEXT NOT NULL, p REAL NOT NULL);
+CREATE TABLE IF NOT EXISTS deck_items (item_id TEXT PRIMARY KEY, deck_id TEXT NOT NULL, namespace TEXT NOT NULL, step TEXT NOT NULL, p REAL NOT NULL, content_sha TEXT);
 CREATE TABLE IF NOT EXISTS decks (deck_id TEXT PRIMARY KEY, namespace TEXT NOT NULL, graduates INTEGER NOT NULL, sha256 TEXT NOT NULL, at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS readings (incident_id TEXT PRIMARY KEY, answers TEXT NOT NULL, judgment TEXT NOT NULL, at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS dial_replay (namespace TEXT NOT NULL, step TEXT NOT NULL, n INTEGER NOT NULL, k INTEGER NOT NULL, drill_n INTEGER NOT NULL, drill_k INTEGER NOT NULL, graduated_at TEXT, at TEXT NOT NULL, PRIMARY KEY (namespace, step));
@@ -62,8 +64,12 @@ CREATE TABLE IF NOT EXISTS labels (item_id TEXT NOT NULL, by TEXT NOT NULL, labe
 CREATE TABLE IF NOT EXISTS graduation (namespace TEXT NOT NULL, step TEXT NOT NULL, graduated_at TEXT NOT NULL, PRIMARY KEY (namespace, step));
 CREATE TABLE IF NOT EXISTS jev_calls (id INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT NOT NULL, incident_id TEXT, backend TEXT NOT NULL, model TEXT NOT NULL, synthetic INTEGER NOT NULL, ms REAL NOT NULL, input_tokens INTEGER NOT NULL, cost_usd REAL NOT NULL, state_hash TEXT NOT NULL, spec_hash TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS counters (name TEXT PRIMARY KEY, value REAL NOT NULL);
-CREATE TABLE IF NOT EXISTS live_runs (run_id TEXT PRIMARY KEY, at_ms INTEGER NOT NULL, booked_usd REAL NOT NULL, final_usd REAL);
+CREATE TABLE IF NOT EXISTS live_slots (at_ms INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS apify_live_runs (run_id TEXT PRIMARY KEY, started_ms INTEGER NOT NULL, ended_ms INTEGER, booked_usd REAL NOT NULL DEFAULT 0, final_usd REAL);
 `;
+
+/** Columns added after a table first shipped (CREATE TABLE IF NOT EXISTS leaves an older table as it was). */
+const ADDED_COLUMNS: ReadonlyArray<readonly [table: string, column: string, type: string]> = [["deck_items", "content_sha", "TEXT"]];
 
 export class DeskStore {
   readonly db: Database;
@@ -74,6 +80,10 @@ export class DeskStore {
     this.db = new Database(path, { create: true });
     this.db.exec("PRAGMA journal_mode = WAL;");
     this.db.exec(SCHEMA);
+    for (const [table, column, type] of ADDED_COLUMNS) {
+      const cols = this.db.query(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>;
+      if (!cols.some((c) => c.name === column)) this.db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`);
+    }
   }
 
   close(): void {
@@ -143,22 +153,35 @@ export class DeskStore {
     return r.changes > 0 ? d.namespace : null;
   }
   /**
-   * Register a deck's items under its namespace (deckScope). Returns false when this exact file (sha256) is already
-   * registered, so the caller publishes a deck only when it changed.
+   * Register a deck's items under its namespace (deckScope). Returns null when this exact file (sha256) is already
+   * registered, so the caller publishes a deck only when it changed. A label was given to an item's content: when an
+   * item id comes back with other content (another night, step, p, namespace or p_source), or leaves the deck, its
+   * labels are deleted, and `dropped_labels` says how many.
    */
-  putDeck(deck: DeckBody, sha256: string, at: string): boolean {
+  putDeck(deck: DeckBody, sha256: string, at: string): { namespace: string; dropped_labels: number } | null {
     const scope = deckScope(deck);
     const known = this.db.query("SELECT sha256 FROM decks WHERE deck_id = ?").get(deck.deck_id) as { sha256: string } | null;
-    if (known?.sha256 === sha256) return false;
-    const ins = this.db.query("INSERT OR REPLACE INTO deck_items (item_id, deck_id, namespace, step, p) VALUES (?, ?, ?, ?, ?)");
+    if (known?.sha256 === sha256) return null;
+    const prior = this.db.query("SELECT content_sha FROM deck_items WHERE item_id = ?");
+    const dropLabels = this.db.query("DELETE FROM labels WHERE item_id = ?");
+    const ins = this.db.query("INSERT OR REPLACE INTO deck_items (item_id, deck_id, namespace, step, p, content_sha) VALUES (?, ?, ?, ?, ?, ?)");
+    let dropped = 0;
     this.db.transaction(() => {
+      const ids = new Set(deck.items.map((it) => it.item_id));
+      const gone = (this.db.query("SELECT item_id FROM deck_items WHERE deck_id = ?").all(deck.deck_id) as Array<{ item_id: string }>).filter((r) => !ids.has(r.item_id));
+      for (const r of gone) dropped += dropLabels.run(r.item_id).changes;
+      const shas = deck.items.map((it) => contentSha(it, scope));
+      deck.items.forEach((it, i) => {
+        const was = prior.get(it.item_id) as { content_sha: string | null } | null;
+        if (was && was.content_sha !== shas[i]) dropped += dropLabels.run(it.item_id).changes;
+      });
       this.db.query("DELETE FROM deck_items WHERE deck_id = ?").run(deck.deck_id);
-      for (const it of deck.items) ins.run(it.item_id, deck.deck_id, scope.namespace, it.step, it.p);
+      deck.items.forEach((it, i) => ins.run(it.item_id, deck.deck_id, scope.namespace, it.step, it.p, shas[i]!));
       this.db
         .query("INSERT INTO decks (deck_id, namespace, graduates, sha256, at) VALUES (?, ?, ?, ?, ?) ON CONFLICT(deck_id) DO UPDATE SET namespace = excluded.namespace, graduates = excluded.graduates, sha256 = excluded.sha256, at = excluded.at")
         .run(deck.deck_id, scope.namespace, scope.graduates ? 1 : 0, sha256, at);
     })();
-    return true;
+    return { namespace: scope.namespace, dropped_labels: dropped };
   }
 
   // ---- Jev readings ---------------------------------------------------------------------------
@@ -249,26 +272,45 @@ export class DeskStore {
       .query("INSERT INTO jev_calls (at, incident_id, backend, model, synthetic, ms, input_tokens, cost_usd, state_hash, spec_hash) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
       .run(at, c.incident_id, c.backend, c.model, c.synthetic ? 1 : 0, c.ms, c.input_tokens, c.cost_usd, c.state_hash, c.spec_hash);
   }
-  /** Calls, tokens, cost and nearest-rank p50/p95 latency of the Jev calls this desk made. */
+  /**
+   * Calls, tokens and cost of the Jev calls this desk made, and the nearest-rank p50/p95 latency of the measured ones:
+   * a call the fixtures backend answered (generated, or a replayed recording) has no latency worth reporting.
+   */
   jevSummary(): { calls: number; input_tokens: number; cost_usd: number; p50_ms: number | null; p95_ms: number | null } {
-    const ms = (this.db.query("SELECT ms FROM jev_calls ORDER BY ms").all() as Array<{ ms: number }>).map((r) => r.ms);
-    const t = this.db.query("SELECT COALESCE(SUM(input_tokens), 0) AS tokens, COALESCE(SUM(cost_usd), 0) AS cost FROM jev_calls").get() as { tokens: number; cost: number };
-    return { calls: ms.length, input_tokens: t.tokens, cost_usd: t.cost, p50_ms: nearestRank(ms, 0.5), p95_ms: nearestRank(ms, 0.95) };
+    const ms = (this.db.query("SELECT ms FROM jev_calls WHERE synthetic = 0 ORDER BY ms").all() as Array<{ ms: number }>).map((r) => r.ms);
+    const t = this.db.query("SELECT COUNT(*) AS calls, COALESCE(SUM(input_tokens), 0) AS tokens, COALESCE(SUM(cost_usd), 0) AS cost FROM jev_calls").get() as { calls: number; tokens: number; cost: number };
+    return { calls: t.calls, input_tokens: t.tokens, cost_usd: t.cost, p50_ms: nearestRank(ms, 0.5), p95_ms: nearestRank(ms, 0.95) };
   }
-  // ---- live Apify runs (settled ≥ 15 s after they end) --------------------------------------
+  // ---- live Apify answers: slots (the rate limit) and runs (settled ≥ 15 s after they end) ---------
 
-  putLiveRun(runId: string, atMs: number, bookedUsd: number): void {
-    this.db.query("INSERT OR IGNORE INTO live_runs (run_id, at_ms, booked_usd) VALUES (?, ?, ?)").run(runId, atMs, bookedUsd);
+  /** A live answer is about to start runs: recorded first, so a failed run or a restart still counts. */
+  reserveLiveSlot(atMs: number): void {
+    this.db.query("INSERT INTO live_slots (at_ms) VALUES (?)").run(atMs);
+  }
+  lastLiveSlotMs(): number | null {
+    return (this.db.query("SELECT MAX(at_ms) AS t FROM live_slots").get() as { t: number | null }).t;
+  }
+  liveSlotsSince(sinceMs: number): number {
+    return (this.db.query("SELECT COUNT(*) AS n FROM live_slots WHERE at_ms >= ?").get(sinceMs) as { n: number }).n;
+  }
+  /** A run Apify accepted (start returned its id), before anything else can fail. */
+  startLiveRun(runId: string, startedMs: number): void {
+    this.db.query("INSERT OR IGNORE INTO apify_live_runs (run_id, started_ms) VALUES (?, ?)").run(runId, startedMs);
+  }
+  /** The desk stopped waiting on the run (it finished, failed or timed out), with the cost Apify had booked by then. */
+  endLiveRun(runId: string, endedMs: number, bookedUsd: number): void {
+    this.db.query("UPDATE apify_live_runs SET ended_ms = ?, booked_usd = ? WHERE run_id = ? AND ended_ms IS NULL").run(endedMs, bookedUsd, runId);
+  }
+  /** Runs a previous process was still waiting on: it is gone, so they count as ended now and settle from here. */
+  endOrphanedLiveRuns(nowMs: number): number {
+    return this.db.query("UPDATE apify_live_runs SET ended_ms = ? WHERE ended_ms IS NULL").run(nowMs).changes;
   }
   /** Runs not settled yet that ended at least `afterMs` before `nowMs`. */
   unsettledRuns(nowMs: number, afterMs: number): Array<{ run_id: string; booked_usd: number }> {
-    return this.db.query("SELECT run_id, booked_usd FROM live_runs WHERE final_usd IS NULL AND at_ms <= ? ORDER BY at_ms").all(nowMs - afterMs) as Array<{ run_id: string; booked_usd: number }>;
+    return this.db.query("SELECT run_id, booked_usd FROM apify_live_runs WHERE final_usd IS NULL AND ended_ms IS NOT NULL AND ended_ms <= ? ORDER BY ended_ms").all(nowMs - afterMs) as Array<{ run_id: string; booked_usd: number }>;
   }
   settleLiveRun(runId: string, finalUsd: number): void {
-    this.db.query("UPDATE live_runs SET final_usd = ? WHERE run_id = ?").run(finalUsd, runId);
-  }
-  lastLiveRunMs(): number | null {
-    return (this.db.query("SELECT MAX(at_ms) AS t FROM live_runs").get() as { t: number | null }).t;
+    this.db.query("UPDATE apify_live_runs SET final_usd = ? WHERE run_id = ?").run(finalUsd, runId);
   }
 
   /** Jev calls answered by the fixtures backend (their numbers are never a measurement). */
@@ -287,6 +329,11 @@ export class DeskStore {
 export function nearestRank(sorted: readonly number[], q: number): number | null {
   if (sorted.length === 0) return null;
   return Math.round(sorted[Math.max(0, Math.ceil(q * sorted.length) - 1)]!);
+}
+
+/** What a label judged: the item's step, p and night, in the deck's namespace and p_source (deckScope). */
+export function contentSha(it: DeckBody["items"][number], scope: { namespace: string; graduates: boolean }): string {
+  return hashOf({ namespace: scope.namespace, graduates: scope.graduates, step: it.step, p: it.p, state: it.state });
 }
 
 function parse<T>(s: string | null): T | null {

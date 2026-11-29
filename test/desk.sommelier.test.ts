@@ -10,7 +10,7 @@ import { MEMORY_NEEDS } from "../src/desk/city.ts";
 import { LIVE_KINDS } from "../src/desk/live.ts";
 import { PLACE_KINDS, parseDayHours, placeRecord, weekHours, type RunMeta } from "../src/desk/places.ts";
 import { keepRelevant, runPrep } from "../src/desk/prep.ts";
-import { M7_NEEDS, RUN_CAP_USD, chooseActor, estimateUsd, evaluateArms, runWithFallback, scoreCard, sommelierCandidates } from "../src/desk/sommelier.ts";
+import { M7_ANSWER_KEY, M7_NEEDS, RUN_CAP_USD, chooseActor, estimateUsd, evaluateArms, gradePick, runWithFallback, scoreCard, sommelierCandidates } from "../src/desk/sommelier.ts";
 import { readPageFacts, timesIn, verifiedFact, type ReaderPort } from "../src/desk/webreader.ts";
 import type { PineconeRecord } from "../src/partners/pinecone.ts";
 import { validateEnvelope, type JevPort } from "../src/shared/contracts.ts";
@@ -105,6 +105,18 @@ describe("M7, shrunk: three arms over ten needs, scored by code", () => {
       ["visiting_hours", "apify/website-content-crawler", true, "someone/etsy-scraper", false, false],
     ]);
     expect(rows[0]!.fixed.reason).toBe("minimum cap $0.5 above our $0.1");
+    expect(rows[0]!.first_result.reason).toBe("not on the places answer key");
+  });
+
+  test("every arm is graded by the fixed answer key and Apify's own facts, not by the sommelier's score", () => {
+    const det = DETAILS["scraperlink/google-maps-scraper"]!;
+    expect(gradePick("scraperlink/google-maps-scraper", "places", "PAY_PER_EVENT", det)).toEqual({ actor: "scraperlink/google-maps-scraper", right: true, reason: null });
+    expect(gradePick("apify/website-content-crawler", "places", "FREE", DETAILS["apify/website-content-crawler"]!)).toMatchObject({ right: false, reason: "not on the places answer key" });
+    expect(gradePick("compass/crawler-google-places", "places", "PAY_PER_EVENT", DETAILS["compass/crawler-google-places"]!)).toMatchObject({ right: false, reason: "minimum cap $0.5 above our $0.1" });
+    expect(gradePick("scraperlink/google-maps-scraper", "places", "FLAT_PRICE_PER_MONTH", det)).toMatchObject({ right: false, reason: "monthly rental" });
+    expect(gradePick("scraperlink/google-maps-scraper", "places", "PAY_PER_EVENT", null)).toMatchObject({ right: false, reason: "minimum cap unreadable" });
+    expect(gradePick(null, "page_facts", null, null)).toMatchObject({ right: false, reason: "no candidate" });
+    expect(M7_ANSWER_KEY.page_facts).toContain("apify/website-content-crawler");
   });
 });
 
@@ -136,6 +148,14 @@ describe("Actor output is validated in code before it becomes memory", () => {
     expect(why({ totalScore: undefined, reviewsCount: 0 })).toBe("no rating or reviews");
     expect(why({ openingHoursDetailed: [], openingHours: undefined })).toBe("no hours that parse");
     expect(why({ location: undefined })).toBe("no name, coordinates or https url");
+  });
+
+  test("a Maps URL longer than an answer can carry becomes the place-id link; with no place id the item is refused", () => {
+    const longUrl = `https://www.google.com/maps/search/?api=1&query=${"x".repeat(260)}`;
+    const v = placeRecord(item({ googleMapsUrl: longUrl, url: undefined }), "pharmacy", HOSP, META);
+    expect(v.ok && v.record.source_url).toBe("https://www.google.com/maps/place/?q=place_id:ChIJ-night-owl");
+    const none = placeRecord(item({ googleMapsUrl: longUrl, url: undefined, placeId: undefined }), "pharmacy", HOSP, META);
+    expect(none.ok ? "ok" : none.reason).toBe("no name, coordinates or https url");
   });
 
   test("relevance: only a live Jev filters, on typed fields with no names or addresses", async () => {

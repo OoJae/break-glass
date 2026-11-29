@@ -22,6 +22,7 @@ import {
   WEEKDAYS,
   decisionIssues,
   jevStateOf,
+  type DeckBody,
   type DeskConfig,
   type DialStep,
   type NeedsBody,
@@ -268,6 +269,21 @@ describe("lessons change decisions and are cited", () => {
     expect([d.decision, d.reason, d.lesson_ids]).toEqual(["ask", "not_graduated", ["lesson:notify_relative:any:auto_reverted"]]);
     expect(() => lessonId({ step: "notify_relative", role: null, issue: "no_ack" })).not.toThrow();
   });
+
+  test("the door's lessons: only a recipient who did not answer gets a backup; slow acks and declined asks change nothing", () => {
+    const l = (step: StepId, role: RoleId, issue: Lesson["issue"], fix: Lesson["fix"], strength = 0.6): Lesson => ({ id: lessonId({ step, role, issue }), step, role, issue, fix, strength });
+    const pharmacy = (lessons: Lesson[]) => decideStep("pharmacy_lookup", input({ decision_id: "d-1207-002", p: null, judgment: null, lessons }));
+    expect(pharmacy([l("page_on_call", "child_b", "slow_ack", "page_earlier"), l("pharmacy_lookup", "child_b", "ask_declined", "none")])).toMatchObject({ decision: "auto", to: ["child_b"], lesson_ids: [] });
+    // #1 did not answer and neither did child_a: #1's backup is the next person on call who did, spouse.
+    const backed = pharmacy([l("page_on_call", "child_b", "no_ack", "page_next_first", 0.8), l("page_on_call", "child_a", "page_failed", "add_backup")]);
+    expect(backed).toMatchObject({ decision: "auto", to: ["child_b", "spouse"], lesson_ids: ["lesson:page_on_call:child_b:no_ack"] });
+    expect(decisionIssues(backed, { allowAuto: ["pharmacy_lookup"], link: "off" })).toEqual([]);
+    // A T2 helper's backup can do the step: child_a carries the bag; spouse can too, the aunt cannot.
+    const bag = decideStep("overnight_bag", input({ decision_id: "d-1207-006", p: 0.5, lessons: [l("page_on_call", "child_a", "no_ack", "add_backup")] }));
+    expect([bag.decision, bag.on_yes?.to, bag.lesson_ids]).toEqual(["ask", ["child_a", "spouse"], ["lesson:page_on_call:child_a:no_ack"]]);
+    // A lesson about someone the step does not page changes nothing.
+    expect(pharmacy([l("page_on_call", "spouse", "no_ack", "add_backup")])).toMatchObject({ to: ["child_b"], lesson_ids: [] });
+  });
 });
 
 describe("ids", () => {
@@ -335,8 +351,8 @@ describe("the stats store", () => {
     expect(db.putVerdict({ decision_id: "d-1207-099", step: "pet_care", verdict: "yes", by: null, latency_s: 1 }, AT)).toBeNull();
     const state = jevStateOf(SESSION, NEEDS);
     const items = Array.from({ length: 36 }, (_, i) => ({ item_id: `i-01-${String(i + 1).padStart(3, "0")}`, step: "notify_relative" as StepId, p: i < 35 ? 0.9 : 0.5, source: "tabletop" as const, state }));
-    expect(db.putDeck({ deck_id: "deck-01", purpose: "graduation", namespace: "demo", p_source: "jev", items }, "sha-a", AT)).toBe(true);
-    expect(db.putDeck({ deck_id: "deck-01", purpose: "graduation", namespace: "demo", p_source: "jev", items }, "sha-a", AT)).toBe(false);
+    expect(db.putDeck({ deck_id: "deck-01", purpose: "graduation", namespace: "demo", p_source: "jev", items }, "sha-a", AT)).toEqual({ namespace: "demo", dropped_labels: 0 });
+    expect(db.putDeck({ deck_id: "deck-01", purpose: "graduation", namespace: "demo", p_source: "jev", items }, "sha-a", AT)).toBeNull();
     const labels = items.map((it) => ({ item_id: it.item_id, label: "yes" as const }));
     expect(db.putLabels({ deck_id: "deck-01", by: "child_b", labels: [...labels, { item_id: "i-09-001", label: "no" }] }, AT)).toEqual({ namespaces: ["demo"], unknown: 1 });
     expect(db.stepStats("demo", "notify_relative")).toEqual({ step: "notify_relative", n: 35, k: 35, drill_n: 0, drill_k: 0, graduated_at: null });
@@ -356,16 +372,38 @@ describe("the stats store", () => {
     expect(db.dialState("demo").namespace).toBe("demo");
   });
 
-  test("labels on a synthetic-p deck are stored but never count toward graduation", () => {
+  test("labels on a synthetic-p deck are stored but never count toward graduation, even after a jev rebuild", () => {
     const db = new DeskStore(":memory:");
     const state = jevStateOf(SESSION, NEEDS);
     const items = Array.from({ length: 40 }, (_, i) => ({ item_id: `i-02-${String(i + 1).padStart(3, "0")}`, step: "notify_relative" as StepId, p: 0.95, source: "tabletop" as const, state }));
     db.putDeck({ deck_id: "deck-02", purpose: "graduation", items }, "sha-b", AT); // no p_source: synthetic, namespace demo
-    const r = db.putLabels({ deck_id: "deck-02", by: "child_b", labels: items.map((it) => ({ item_id: it.item_id, label: "yes" as const })) }, AT);
-    expect(r).toEqual({ namespaces: ["demo"], unknown: 0 });
+    const labels = { deck_id: "deck-02", by: "child_b" as const, labels: items.map((it) => ({ item_id: it.item_id, label: "yes" as const })) };
+    expect(db.putLabels(labels, AT)).toEqual({ namespaces: ["demo"], unknown: 0 });
     expect(db.stepStats("demo", "notify_relative")).toMatchObject({ n: 0, k: 0 });
-    db.putDeck({ deck_id: "deck-02", purpose: "graduation", namespace: "demo", p_source: "jev", items }, "sha-c", AT);
+    // The same ids rebuilt with Jev's p: the synthetic-p labels judged other content, so they go; fresh labels count.
+    expect(db.putDeck({ deck_id: "deck-02", purpose: "graduation", namespace: "demo", p_source: "jev", items }, "sha-c", AT)).toEqual({ namespace: "demo", dropped_labels: 40 });
+    expect(db.stepStats("demo", "notify_relative")).toMatchObject({ n: 0, k: 0 });
+    db.putLabels(labels, AT);
     expect(db.stepStats("demo", "notify_relative")).toMatchObject({ n: 40, k: 40 });
+  });
+
+  test("a deck rebuilt under the same ids keeps a label only where the item's content is unchanged", () => {
+    const db = new DeskStore(":memory:");
+    const night = (local_time: string) => ({ ...jevStateOf(SESSION, NEEDS), local_time });
+    const deck = (local_time: string, n: number): DeckBody => ({
+      deck_id: "deck-11",
+      purpose: "graduation",
+      namespace: "demo",
+      p_source: "jev",
+      items: Array.from({ length: n }, (_, i) => ({ item_id: `i-11-${String(i + 1).padStart(3, "0")}`, step: "notify_relative" as StepId, p: 0.95, source: "tabletop" as const, state: night(i < 5 ? "02:07" : local_time) })),
+    });
+    db.putDeck(deck("02:07", 36), "sha-1", AT);
+    db.putLabels({ deck_id: "deck-11", by: "child_b", labels: deck("02:07", 36).items.map((it) => ({ item_id: it.item_id, label: "yes" as const })) }, AT);
+    expect(db.stepStats("demo", "notify_relative")).toMatchObject({ n: 36, k: 36 });
+    // Rebuilt: items 6-35 are other nights now, item 36 is gone; only the 5 unchanged items keep their labels.
+    expect(db.putDeck(deck("03:30", 35), "sha-2", AT)).toEqual({ namespace: "demo", dropped_labels: 31 });
+    expect(db.stepStats("demo", "notify_relative")).toMatchObject({ n: 5, k: 5 });
+    expect(db.updateGraduation("demo", AT)).toBe(false);
   });
 
   test("a dial_state replay is a floor: it restores lost counts and never adds to counts the store still has", () => {

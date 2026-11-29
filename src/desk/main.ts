@@ -38,7 +38,7 @@ import { deskMetrics } from "./metrics.ts";
 import { PLACE_KINDS, type PlaceKind } from "./places.ts";
 import { PREP_BUDGET_USD, runPrep, type PrepReport } from "./prep.ts";
 import { openDesk, runDeskOnce, type DeskOptions } from "./runner.ts";
-import { apifyRuns, apifyStore, evaluateArms, type ArmRow } from "./sommelier.ts";
+import { M7_ANSWER_KEY, apifyRuns, apifyStore, evaluateArms, type ArmRow } from "./sommelier.ts";
 import { runProbes } from "./probe.ts";
 import { judgeScenarios, writeScenarios, type ScenarioFile } from "./tabletop.ts";
 import { ollamaReader } from "./webreader.ts";
@@ -134,7 +134,8 @@ function deskOptions(root: string, v: Values): DeskOptions {
 
 /**
  * Tick every SERVE_POLL_MS until SIGTERM or SIGINT. A failed tick is logged and retried after a backoff. A stop waits
- * for the tick in progress, at most SERVE_STOP_GRACE_MS (out/ writes are tmp + rename, so a forced exit is safe).
+ * for the tick in progress and background work, at most SERVE_STOP_GRACE_MS (out/ writes are tmp + rename, so a forced
+ * exit is safe; a live run the desk stops waiting on is settled by the next desk, judgments.ts).
  */
 async function serve(opts: DeskOptions): Promise<number> {
   const desk = await openDesk(opts);
@@ -154,6 +155,7 @@ async function serve(opts: DeskOptions): Promise<number> {
       await Bun.sleep(SERVE_ERROR_BACKOFF_MS);
     }
   }
+  await desk.idle();
   desk.close();
   return 0;
 }
@@ -176,7 +178,7 @@ async function audit(root: string, v: Values): Promise<number> {
 async function prep(root: string, v: Values): Promise<number> {
   if (v.arms) {
     const rows = await evaluateArms(apifyStore("desk-prep"));
-    const report = { v: 1, generated_at: new Date().toISOString(), scored_by: "code: a feasible Actor whose schema fits the kind of need", rows };
+    const report = { v: 1, generated_at: new Date().toISOString(), scored_by: "code: on M7_ANSWER_KEY for the kind of need, no rental, minimum cap within $0.10", answer_key: M7_ANSWER_KEY, rows };
     mkdirSync(join(root, "reports"), { recursive: true });
     writeFileSync(join(root, "reports", "m7-arms.json"), `${JSON.stringify(report, null, 2)}\n`);
     process.stdout.write(`${JSON.stringify(report)}\n`);
