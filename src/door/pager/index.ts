@@ -6,7 +6,12 @@
  *              (retry 60, expire 1800, receipts polled every 10 s) only for emergency templates in a real incident,
  *              priority 0 otherwise. A recipient without a key gets the UI copy only (the Demo Family has no keys).
  * Escalation (escalation.ts) is the same for both: the door calls tick() about once a second, or run().
- * The pager is the only source of "page" UI events. Everything else the door records comes from onEvent().
+ * The pager is the only source of "page" UI events:
+ *   - a re-ring re-emits the same page_id with a later sent_at (a new ring);
+ *   - an ack re-emits it with acked_at set and sent_at unchanged;
+ *   - a role escalated past re-emits its unacked ack pages with escalated: true.
+ * Everything else the door records comes from onEvent(), whose events carry only the link-free PageView.
+ * A `resolved` page, or close(), ends the incident's escalation: later pages are still delivered and shown, never re-rung.
  */
 import {
   MODE_RULES,
@@ -26,34 +31,40 @@ import {
   type RoleId,
 } from "../../shared/contracts.ts";
 import { pageCopyOf, pagePriority } from "./copy.ts";
-import { ESCALATION, adoptOrder, dueActions, type IncidentPages, type TrackedPage } from "./escalation.ts";
+import { ESCALATION, adoptOrder, dueActions, openIncident, type EscalationAction, type IncidentPages, type TrackedPage } from "./escalation.ts";
 import { createPushover, pushoverMessage, type PushoverCall, type PushoverClient } from "./pushover.ts";
 
 export { pageCopyOf, pagePriority } from "./copy.ts";
 export { ESCALATION } from "./escalation.ts";
 export { PushoverRejectedError, createPushover, gatewayPushover, type PushoverCall } from "./pushover.ts";
 
-/** What the pager tells the door, for its ledger, timeline and phones panel. */
+/** A page's identity in an event. Never its text or url: those hold signed links (I-26), and events reach ledgers. */
+export type PageRef = Pick<OutgoingPage, "page_id" | "incident_id" | "role" | "template_id" | "priority" | "drill">;
+/** What the pager tells the door, for its ledger, timeline and phones panel. Pages appear only link-free. */
 export type PagerEvent =
-  | { kind: "sent"; page: OutgoingPage; view: PageView; receipt: PageReceipt; attempt: number }
-  | { kind: "send_failed"; page: OutgoingPage; view: PageView; attempt: number; status: number; error: string }
-  | { kind: "acked"; page: OutgoingPage; view: PageView; latency_s: number }
+  | { kind: "sent"; page: PageRef; view: PageView; receipt: PageReceipt; attempt: number }
+  | { kind: "send_failed"; page: PageRef; view: PageView; attempt: number; status: number; error: string }
+  | { kind: "acked"; page: PageRef; view: PageView; latency_s: number }
   | { kind: "escalated"; incident_id: string; from: RoleId; to: RoleId; minutes: number }
-  | { kind: "stopped"; incident_id: string; reason: "timeout" | "cap" }
+  /** timeout: 30 min after the first page; cap: 60 pages; closed: resolved (close() or a `resolved` page). */
+  | { kind: "stopped"; incident_id: string; reason: "timeout" | "cap" | "closed" }
   /** Something inside tick() could not be done (e.g. the door's escalation page was refused). */
   | { kind: "error"; incident_id: string; message: string };
 
 export interface PagerDeps {
   emit: Emit;
-  /** The family config for a mode (real and drill: the family; demo: the Demo Family). */
-  family: (mode: IncidentMode) => FamilyConfig;
+  /** The family for a mode (real and drill: the family; demo: the Demo Family). null or undefined: none configured. */
+  family: (mode: IncidentMode) => FamilyConfig | null | undefined;
   now?: () => Date;
   /** The mode of an incident the door knows (an OutgoingPage says drill, not drill or demo). null: unknown. */
   modeOf: (incidentId: string) => IncidentMode | null;
+  /** Which family a system page (incident_id null) is for. Default: "real" (the door's lockout alerts). */
+  systemMode?: (page: OutgoingPage) => IncidentMode | null;
   /** The door's escalation page for `to`: a new page id and its own signed ack link, rendered with renderPage(). */
   escalationPage: (incidentId: string, to: RoleId, slots: { role: RoleId; minutes: number }) => OutgoingPage | Promise<OutgoingPage>;
   /** Joined phones for a role (incident null: system pages). Each gets the copy on its phone:<id> audience. */
   phonesFor?: (incidentId: string | null, role: RoleId) => readonly string[];
+  /** Called for every PagerEvent. An exception here is logged and never stops a page. */
   onEvent?: (e: PagerEvent) => void;
   /** Pushover transport (default: the connector gateway). Tests pass a fake. */
   pushover?: PushoverCall;
@@ -68,7 +79,7 @@ export interface DoorPager extends Pager {
   tick(): Promise<void>;
   /** tick() every `everyMs` until the returned function is called. */
   run(everyMs?: number): () => void;
-  /** Resolve: stop escalating, cancel Pushover receipts still ringing, forget the incident. */
+  /** Resolve: stop escalating and cancel Pushover receipts still ringing. The views stay; later pages are not re-rung. */
   close(incidentId: string): Promise<void>;
   /** The current UI view of every page of an incident, in send order. */
   views(incidentId: string): PageView[];
@@ -99,16 +110,18 @@ export class PageCapError extends Error {
  * are not paged. `page` is the door's builder (page id, signed links, renderPage). One failure never hides the others.
  */
 export async function pageOnCall(pager: Pager, family: FamilyConfig, page: (role: RoleId, rank: number) => OutgoingPage): Promise<Array<PromiseSettledResult<PageReceipt>>> {
-  const onCall = family.roster.filter((m) => m.rank !== null).sort((a, b) => a.rank! - b.rank!);
-  return Promise.allSettled(onCall.map((m) => pager.send(page(m.role, m.rank!))));
+  return Promise.allSettled(onCallOrder(family).map((m) => pager.send(page(m.role, m.rank!))));
 }
 
+const refOf = (p: OutgoingPage): PageRef => ({ page_id: p.page_id, incident_id: p.incident_id, role: p.role, template_id: p.template_id, priority: p.priority, drill: p.drill });
+const onCallOrder = (family: FamilyConfig) => family.roster.filter((m) => m.rank !== null).sort((a, b) => a.rank! - b.rank!);
 const SYSTEM = "sys";
 
 interface Entry {
   inc: IncidentPages;
   t: TrackedPage;
   mode: IncidentMode;
+  family: FamilyConfig;
   view: PageView;
   receipt: PageReceipt;
   pushoverReceipt: string | null;
@@ -123,35 +136,40 @@ export function createPager(backend: PagerBackend, deps: PagerDeps): DoorPager {
   const incidents = new Map<string, IncidentPages>();
   const entries = new Map<string, Entry>();
   const pushover: PushoverClient | null = backend === "pushover" ? createPushover(deps.pushover) : null;
-  const notify = (e: PagerEvent) => deps.onEvent?.(e);
+  const systemMode = deps.systemMode ?? (() => "real" as const);
+  const notify = (e: PagerEvent): void => {
+    try {
+      deps.onEvent?.(e);
+    } catch (err) {
+      console.error(`pager: onEvent(${e.kind}) threw: ${(err as Error).message}`.slice(0, 300));
+    }
+  };
   let ticking = false;
 
   const modeOfPage = (page: OutgoingPage): IncidentMode => {
-    if (page.incident_id === null) return "real";
-    const mode = deps.modeOf(page.incident_id);
-    if (!mode) throw new RangeError(`page ${page.page_id}: the door has no incident ${page.incident_id}`);
-    return mode;
+    const mode = page.incident_id === null ? systemMode(page) : deps.modeOf(page.incident_id);
+    if (mode) return mode;
+    throw new RangeError(page.incident_id === null ? `system page ${page.page_id}: the door did not say which family it is for` : `page ${page.page_id}: the door has no incident ${page.incident_id}`);
   };
-  const check = (page: OutgoingPage, mode: IncidentMode): void => {
-    const drill = page.incident_id === null ? false : MODE_RULES[mode].drill;
-    if (page.drill !== drill) throw new RangeError(`page ${page.page_id}: drill must be ${drill} for a ${page.incident_id === null ? "system" : mode} page`);
+  const familyFor = (page: OutgoingPage, mode: IncidentMode): FamilyConfig => {
+    const family = deps.family(mode);
+    if (family) return family;
+    throw new RangeError(`page ${page.page_id}: no ${mode === "demo" ? "Demo Family" : "family"} is configured for ${mode} pages`);
+  };
+  const check = (page: OutgoingPage, mode: IncidentMode, family: FamilyConfig): void => {
+    const drill = MODE_RULES[mode].drill;
+    if (page.drill !== drill) throw new RangeError(`page ${page.page_id}: drill must be ${drill} for a ${page.incident_id === null ? `${mode} system` : mode} page`);
     const want = pagePriority(page.template_id, page.drill);
     if (page.priority !== want) throw new RangeError(`page ${page.page_id}: ${page.template_id} goes out at priority ${want}, not ${page.priority}`);
     if (page.text.length > PAGE_MAX_CHARS) throw new RangeError(`page ${page.page_id} is over ${PAGE_MAX_CHARS} characters`);
-    if (!deps.family(mode).roster.some((m) => m.role === page.role)) throw new RangeError(`page ${page.page_id}: ${page.role} is not in the family`);
+    if (!family.roster.some((m) => m.role === page.role)) throw new RangeError(`page ${page.page_id}: ${page.role} is not in the family`);
     if (page.url !== null && !/^https?:\/\/\S{3,500}$/.test(page.url)) throw new RangeError(`page ${page.page_id}: not a link: ${page.url.slice(0, 40)}`);
   };
-  const incidentFor = (page: OutgoingPage, mode: IncidentMode): IncidentPages => {
+  const incidentFor = (page: OutgoingPage, family: FamilyConfig): IncidentPages => {
     const key = page.incident_id ?? SYSTEM;
     let inc = incidents.get(key);
     if (!inc) {
-      const order = deps
-        .family(mode)
-        .roster.filter((m) => m.rank !== null)
-        .sort((a, b) => a.rank! - b.rank!)
-        .map((m) => m.role);
-      const t = ms();
-      inc = { incident_id: key, opened_ms: t, order, level: 0, responsible_since_ms: t, pages: [], sends: 0, stopped: null };
+      inc = openIncident(key, onCallOrder(family).map((m) => m.role), ms());
       incidents.set(key, inc);
     }
     return inc;
@@ -166,17 +184,19 @@ export function createPager(backend: PagerBackend, deps: PagerDeps): DoorPager {
     if (e.view.incident_id !== null) deps.emit("page", payload, audienceFor(e.mode, e.view.incident_id));
     for (const phone of deps.phonesFor?.(e.view.incident_id, e.view.role) ?? []) deps.emit("page", payload, `phone:${phone}`);
   };
-  const userKey = (page: OutgoingPage, mode: IncidentMode): string | null => deps.family(mode).roster.find((m) => m.role === page.role)?.pushover_user ?? null;
   /** One delivery: Pushover when this pager has it and the recipient has a key, the UI copy always. */
   const deliver = async (e: Entry, attempt: number): Promise<void> => {
     const started = ms();
-    const user = pushover ? userKey(e.t.page, e.mode) : null;
+    // A re-ring is a new ring on every stream: the UI rings again and W7's beat checker counts it by its later sent_at.
+    // The ack latency still counts from the first send (t.sent_ms).
+    if (attempt > 1) e.view.sent_at = iso(started);
+    const user = pushover ? (e.family.roster.find((m) => m.role === e.t.page.role)?.pushover_user ?? null) : null;
     e.view.backend = user ? "pushover" : "webphones";
     e.inc.sends++;
     show(e);
     if (!pushover || !user) {
       e.receipt = { page_id: e.t.page.page_id, backend: "webphones", receipt: null, accepted_at: iso(ms()), ms: ms() - started };
-      notify({ kind: "sent", page: e.t.page, view: { ...e.view }, receipt: e.receipt, attempt });
+      notify({ kind: "sent", page: refOf(e.t.page), view: { ...e.view }, receipt: e.receipt, attempt });
       return;
     }
     try {
@@ -184,12 +204,12 @@ export function createPager(backend: PagerBackend, deps: PagerDeps): DoorPager {
       e.pushoverReceipt = r.receipt;
       e.t.self_ringing = e.t.page.priority === 2 && r.receipt !== null;
       e.receipt = { page_id: e.t.page.page_id, backend: "pushover", receipt: r.receipt, accepted_at: iso(ms()), ms: ms() - started };
-      notify({ kind: "sent", page: e.t.page, view: { ...e.view }, receipt: e.receipt, attempt });
+      notify({ kind: "sent", page: refOf(e.t.page), view: { ...e.view }, receipt: e.receipt, attempt });
     } catch (err) {
-      const status = typeof (err as { status?: unknown }).status === "number" ? ((err as { status: number }).status) : 0;
+      const status = typeof (err as { status?: unknown }).status === "number" ? (err as { status: number }).status : 0;
       if (status >= 400 && status < 500) e.t.rejected = true;
       const message = (err as Error).message.slice(0, 200);
-      notify({ kind: "send_failed", page: e.t.page, view: { ...e.view }, attempt, status, error: message });
+      notify({ kind: "send_failed", page: refOf(e.t.page), view: { ...e.view }, attempt, status, error: message });
       throw new PageDeliveryError(e.t.page.page_id, status, message);
     }
   };
@@ -199,7 +219,7 @@ export function createPager(backend: PagerBackend, deps: PagerDeps): DoorPager {
     e.t.acked_ms = atMs;
     e.view.acked_at = iso(atMs);
     show(e);
-    notify({ kind: "acked", page: e.t.page, view: { ...e.view }, latency_s: Math.max(0, Math.round((atMs - e.t.sent_ms) / 1000)) });
+    notify({ kind: "acked", page: refOf(e.t.page), view: { ...e.view }, latency_s: Math.max(0, Math.round((atMs - e.t.sent_ms) / 1000)) });
     await cancelRinging(e);
     return statusOf(e);
   };
@@ -218,11 +238,19 @@ export function createPager(backend: PagerBackend, deps: PagerDeps): DoorPager {
       e.t.self_ringing = false;
     }
   };
+  /** The incident is resolved: no more re-rings or escalations, and Pushover stops ringing its pages. */
+  const closeIncident = async (inc: IncidentPages): Promise<void> => {
+    if (inc.stopped === "closed") return;
+    inc.stopped = "closed";
+    notify({ kind: "stopped", incident_id: inc.incident_id, reason: "closed" });
+    for (const e of entries.values()) if (e.inc === inc) await cancelRinging(e);
+  };
   const send = async (page: OutgoingPage): Promise<PageReceipt> => {
     if (entries.has(page.page_id)) throw new RangeError(`page ${page.page_id} was already sent; re-rings are the pager's job`);
     const mode = modeOfPage(page);
-    check(page, mode);
-    const inc = incidentFor(page, mode);
+    const family = familyFor(page, mode);
+    check(page, mode, family);
+    const inc = incidentFor(page, family);
     // The cap is per incident; system pages (lockout_alert, glass_lingered) belong to none.
     if (page.incident_id !== null && inc.sends >= ESCALATION.pageCap) throw new PageCapError(inc.incident_id);
     const t0 = ms();
@@ -238,42 +266,54 @@ export function createPager(backend: PagerBackend, deps: PagerDeps): DoorPager {
       sent_at: iso(t0),
       acked_at: null,
       escalated: false,
+      decision_id: page.decision_id ?? null,
     };
     assertSafe(view);
+    if (page.template_id === "resolved" && page.incident_id !== null) await closeIncident(inc);
     const t: TrackedPage = { page, sends: 1, sent_ms: t0, last_sent_ms: t0, acked_ms: null, rejected: false, self_ringing: false, escalated: false };
-    const e: Entry = { inc, t, mode, view, receipt: { page_id: page.page_id, backend: "webphones", receipt: null, accepted_at: iso(t0), ms: 0 }, pushoverReceipt: null, polled_ms: t0, expired: false };
+    const e: Entry = { inc, t, mode, family, view, receipt: { page_id: page.page_id, backend: "webphones", receipt: null, accepted_at: iso(t0), ms: 0 }, pushoverReceipt: null, polled_ms: t0, expired: false };
     inc.pages.push(t);
     entries.set(page.page_id, e);
     await deliver(e, 1);
     return e.receipt;
   };
+  /** The passed-over role's unacked ack pages read "escalated" on every stream. */
+  const markEscalated = (inc: IncidentPages, role: RoleId): void => {
+    for (const t of inc.pages) {
+      if (t.page.role !== role || !PAGE_TEMPLATES[t.page.template_id].ack || t.acked_ms !== null || t.escalated) continue;
+      t.escalated = true;
+      const e = entries.get(t.page.page_id)!;
+      e.view.escalated = true;
+      show(e);
+    }
+  };
+  const perform = async (inc: IncidentPages, a: EscalationAction, nowMs: number): Promise<void> => {
+    if (a.kind === "stop") {
+      inc.stopped = a.reason;
+      notify({ kind: "stopped", incident_id: inc.incident_id, reason: a.reason });
+    } else if (a.kind === "re_ring") {
+      const e = entries.get(a.page_id)!;
+      e.t.sends++;
+      e.t.last_sent_ms = nowMs;
+      await deliver(e, e.t.sends);
+    } else {
+      inc.level++;
+      inc.responsible_since_ms = nowMs;
+      notify({ kind: "escalated", incident_id: inc.incident_id, from: a.from, to: a.to, minutes: a.minutes });
+      try {
+        await send(await deps.escalationPage(inc.incident_id, a.to, { role: a.from, minutes: a.minutes }));
+      } finally {
+        markEscalated(inc, a.from);
+      }
+    }
+  };
   const act = async (inc: IncidentPages, nowMs: number): Promise<void> => {
     for (const a of dueActions(inc, nowMs)) {
-      if (a.kind === "stop") {
-        inc.stopped = a.reason;
-        notify({ kind: "stopped", incident_id: inc.incident_id, reason: a.reason });
-      } else if (a.kind === "re_ring") {
-        const e = entries.get(a.page_id)!;
-        e.t.sends++;
-        e.t.last_sent_ms = nowMs;
-        await deliver(e, e.t.sends).catch(() => undefined);
-      } else {
-        for (const t of inc.pages) {
-          if (t.page.role !== a.from || !PAGE_TEMPLATES[t.page.template_id].ack || t.acked_ms !== null || t.escalated) continue;
-          t.escalated = true;
-          const e = entries.get(t.page.page_id)!;
-          e.view.escalated = true;
-          show(e);
-        }
-        inc.level++;
-        inc.responsible_since_ms = nowMs;
-        notify({ kind: "escalated", incident_id: inc.incident_id, from: a.from, to: a.to, minutes: a.minutes });
-        try {
-          await send(await deps.escalationPage(inc.incident_id, a.to, { role: a.from, minutes: a.minutes }));
-        } catch (err) {
-          // A delivery failure was already reported as send_failed; anything else is the door's to see.
-          if (!(err instanceof PageDeliveryError)) notify({ kind: "error", incident_id: inc.incident_id, message: (err as Error).message.slice(0, 200) });
-        }
+      try {
+        await perform(inc, a, nowMs);
+      } catch (err) {
+        // A delivery failure was already reported as send_failed; anything else is the door's to see.
+        if (!(err instanceof PageDeliveryError)) notify({ kind: "error", incident_id: inc.incident_id, message: (err as Error).message.slice(0, 200) });
       }
     }
   };
@@ -283,12 +323,10 @@ export function createPager(backend: PagerBackend, deps: PagerDeps): DoorPager {
     ticking = true;
     try {
       const nowMs = ms();
-      for (const inc of incidents.values()) {
-        if (inc.incident_id === SYSTEM || inc.stopped) continue;
-        await act(inc, nowMs);
-      }
+      for (const inc of incidents.values()) if (inc.incident_id !== SYSTEM && !inc.stopped) await act(inc, nowMs);
+      // Pushover keeps ringing a priority-2 page until it is acked or expires, even after the door stops escalating.
       for (const e of entries.values()) {
-        if (e.inc.stopped || !e.t.self_ringing || e.t.acked_ms !== null) continue;
+        if (!e.t.self_ringing || e.t.acked_ms !== null) continue;
         if (nowMs - e.polled_ms >= ESCALATION.receiptPollS * 1000) await poll(e).catch(() => undefined);
       }
     } finally {
@@ -311,24 +349,22 @@ export function createPager(backend: PagerBackend, deps: PagerDeps): DoorPager {
     },
     setOnCall(incidentId, order) {
       const inc = incidents.get(incidentId);
-      if (inc) adoptOrder(inc, order, ms());
+      if (inc && !inc.stopped) adoptOrder(inc, order, ms());
     },
     tick,
     run(everyMs = 1000) {
-      const timer = setInterval(() => void tick(), everyMs);
+      const timer = setInterval(() => void tick().catch((err: unknown) => console.error(`pager: tick failed: ${(err as Error).message}`.slice(0, 300))), everyMs);
       timer.unref?.();
       return () => clearInterval(timer);
     },
     async close(incidentId) {
-      const inc = incidents.get(incidentId);
-      if (!inc) return;
-      inc.stopped = "closed";
-      for (const [id, e] of entries) {
-        if (e.inc !== inc) continue;
-        await cancelRinging(e);
-        entries.delete(id);
+      let inc = incidents.get(incidentId);
+      if (!inc) {
+        // Never paged here (e.g. after a door restart): remember it, so a later page is not tracked as a new incident.
+        inc = openIncident(incidentId, [], ms());
+        incidents.set(incidentId, inc);
       }
-      incidents.delete(incidentId);
+      await closeIncident(inc);
     },
     views(incidentId) {
       return [...entries.values()].filter((e) => e.inc.incident_id === incidentId).map((e) => ({ ...e.view }));

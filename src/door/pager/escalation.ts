@@ -4,8 +4,10 @@
  *   1. At the scan the door pages every on-call role at once, with its rank (incident_open).
  *   2. A role's latest unacked ack page is re-sent every 60 s, at most 5 times. A Pushover priority-2 page is re-rung by
  *      Pushover itself (retry 60, expire 1800), so the door only polls its receipt.
- *   3. If the responsible role (#1 at first, then whoever was escalated to) has not acked a page sent since it became
- *      responsible, 3 minutes later the next role on the list gets `escalation`.
+ *   3. #1 is responsible first. If nobody from #1 down to the responsible role has acked since the current #1 took over,
+ *      3 minutes after the responsible role became responsible the next role gets `escalation`, and so on down the list.
+ *      An ack counts by when it happened, not by when its page was sent, so a late ack from #1 or an ack from the
+ *      escalated-to role stops the chain.
  *   4. Nothing more happens 30 minutes after the first page, and an incident never gets more than 60 pages.
  */
 import { PAGE_TEMPLATES, PUSHOVER, type OutgoingPage, type RoleId } from "../../shared/contracts.ts";
@@ -50,9 +52,12 @@ export interface IncidentPages {
   /** Index in `order` of the role that is responsible now. */
   level: number;
   responsible_since_ms: number;
+  /** When the current #1 took over: the first page, or a plan edit with a new #1. Earlier acks do not count. */
+  chain_since_ms: number;
   pages: TrackedPage[];
   /** Every send attempt, for the page cap. */
   sends: number;
+  /** closed: resolved (close(), or a `resolved` page); its later pages are delivered but never re-rung or escalated. */
   stopped: "timeout" | "cap" | "closed" | null;
 }
 
@@ -63,9 +68,15 @@ export type EscalationAction =
 
 const isAck = (t: TrackedPage) => PAGE_TEMPLATES[t.page.template_id].ack;
 
-/** Has `role` acked an ack page sent since it became responsible? */
-export function answered(inc: IncidentPages, role: RoleId): boolean {
-  return inc.pages.some((t) => t.page.role === role && isAck(t) && t.acked_ms !== null && t.sent_ms >= inc.responsible_since_ms);
+/** A new incident's state: #1 responsible from the first page. */
+export function openIncident(incidentId: string, order: readonly RoleId[], nowMs: number): IncidentPages {
+  return { incident_id: incidentId, opened_ms: nowMs, order: [...order], level: 0, responsible_since_ms: nowMs, chain_since_ms: nowMs, pages: [], sends: 0, stopped: null };
+}
+
+/** Has anyone from #1 down to the responsible role acked an ack page since the current #1 took over? */
+export function answered(inc: IncidentPages): boolean {
+  const chain = new Set(inc.order.slice(0, inc.level + 1));
+  return inc.pages.some((t) => chain.has(t.page.role) && isAck(t) && t.acked_ms !== null && t.acked_ms >= inc.chain_since_ms);
 }
 
 /** The ack page a role's phone is ringing for: the latest one sent to it. */
@@ -85,7 +96,7 @@ export function dueActions(inc: IncidentPages, nowMs: number, policy: Readonly<E
   const responsible = inc.order[inc.level];
   const next = inc.order[inc.level + 1];
   const waitedMs = nowMs - inc.responsible_since_ms;
-  if (responsible && next && inc.pages.some(isAck) && !answered(inc, responsible) && waitedMs >= policy.escalateAfterS * 1000) {
+  if (responsible && next && inc.pages.some(isAck) && !answered(inc) && waitedMs >= policy.escalateAfterS * 1000) {
     due.push({ kind: "escalate", from: responsible, to: next, minutes: Math.floor(waitedMs / 60_000) });
   }
   const roles = [...new Set([...inc.order, ...inc.pages.map((t) => t.page.role)])];
@@ -99,8 +110,8 @@ export function dueActions(inc: IncidentPages, nowMs: number, policy: Readonly<E
 }
 
 /**
- * Adopt a new on-call order (a plan edit). A new #1 becomes responsible now (the door then sends it on_call_changed);
- * otherwise the responsible role keeps its place and its clock.
+ * Adopt a new on-call order (a plan edit). A new #1 becomes responsible now and must ack after the edit (the door then
+ * sends it on_call_changed); otherwise the responsible role keeps its place and its clock, and earlier acks still count.
  */
 export function adoptOrder(inc: IncidentPages, order: readonly RoleId[], nowMs: number): void {
   const before = inc.order[inc.level];
@@ -110,5 +121,6 @@ export function adoptOrder(inc: IncidentPages, order: readonly RoleId[], nowMs: 
   if (newFirst || at < 0) {
     inc.level = 0;
     inc.responsible_since_ms = nowMs;
+    inc.chain_since_ms = nowMs;
   } else inc.level = at;
 }
