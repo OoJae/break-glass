@@ -369,21 +369,27 @@ export function startFakeDoor({ port = 8090, speed = 1, setup = "B", auto = true
   }
 
   // ---- what people do (the API, or the script when --auto on) ----
+  const ringing = (inc: Incident, role: RoleId) => inc.pages.filter((x) => x.role === role && PAGE_TEMPLATES[x.template_id].ack && !x.acked_at);
+  /** One tap acks the page and every earlier page still ringing that person: one ack event, one timeline line. */
   function ack(inc: Incident, pageId: string): ApiErrorCode | null {
     const p = inc.pages.find((x) => x.page_id === pageId);
     if (!p) return "not_found";
     if (!PAGE_TEMPLATES[p.template_id].ack) return "bad_request";
     if (p.acked_at) return null;
-    p.acked_at = iso();
-    const latency_s = Math.round((Date.parse(p.acked_at) - Date.parse(p.sent_at)) / 1000);
-    say(inc, "page", { page: { ...p } });
+    const at = iso();
+    for (const x of ringing(inc, p.role).filter((x) => x.sent_at <= p.sent_at)) {
+      x.acked_at = at;
+      say(inc, "page", { page: { ...x } });
+    }
+    const latency_s = Math.round((Date.parse(at) - Date.parse(p.sent_at)) / 1000);
     say(inc, "ack", { incident_id: inc.summary.incident_id, page_id: p.page_id, role: p.role, latency_s });
-    if (!inc.pages.some((x) => x.role === p.role && PAGE_TEMPLATES[x.template_id].ack && !x.acked_at)) setPhone(inc, p.role, "acked", { acked_at: p.acked_at });
+    if (!ringing(inc, p.role).length) setPhone(inc, p.role, "acked", { acked_at: at });
     line(inc, "page_acked", { role: p.role, latency_s });
     return null;
   }
   function ackRole(inc: Incident, role: RoleId) {
-    for (const p of inc.pages.filter((x) => x.role === role && PAGE_TEMPLATES[x.template_id].ack && !x.acked_at)) ack(inc, p.page_id);
+    const newest = ringing(inc, role).at(-1);
+    if (newest) ack(inc, newest.page_id);
   }
   function verdict(inc: Incident, decisionId: string, v: "yes" | "no", by: RoleId): ApiErrorCode | null {
     const d = inc.decisions.find((x) => x.decision_id === decisionId);

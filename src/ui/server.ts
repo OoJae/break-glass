@@ -2,6 +2,7 @@
  * The door's HTTP front (W4): static pages, the SSE streams and the ledger routes. The door (W1) mounts its JSON
  * routes through `extraRoutes` and says who is watching a stream through `viewer` (it verifies the tokens).
  *
+ *   GET /                     the scan page (index.html) when present, else a redirect to /drill
  *   GET /drill /phone/:token /label/:token /a/:token /q/:token /i/:token   static pages. A GET never changes state (I-33)
  *   GET /events               SSE: public UiEvents and public ledger rows; ?token= adds that incident (viewer hook)
  *   GET /phone/:token/events  SSE: only audience phone:<id>
@@ -194,7 +195,8 @@ export function startServer({ port = Number(process.env.PORT ?? 8080), extraRout
     if (path === "/api/totals") return Response.json(L.totals(url.searchParams.get("since") ?? undefined), { headers: SECURITY_HEADERS });
     if (path === "/api/verify") return Response.json(L.verifyChain(), { headers: SECURITY_HEADERS });
     if (isApi) return apiError(404, "not_found");
-    if (path === "/") return new Response(null, { status: 302, headers: { ...SECURITY_HEADERS, location: "/drill" } });
+    // The fridge card's QR opens the door's root with the capability in the fragment (/#c=…): the scan page, once it exists.
+    if (path === "/") return (await staticFile("index.html", true)) ?? new Response(null, { status: 302, headers: { ...SECURITY_HEADERS, location: "/drill" } });
     const page = pageFor(path);
     const res = page ? await staticFile(page, true) : await staticFile(path.slice(1), path.endsWith(".html"));
     return res ?? new Response("not found", { status: 404, headers: SECURITY_HEADERS });

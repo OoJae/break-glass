@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <meta name="color-scheme" content="light dark">
+  <title>Break Glass · drill</title>
+  <link rel="stylesheet" href="/css/drill.css">
+  <script type="module" src="/js/drill.js"></script>
+</head>
+<body>
+  <section class="strip" data-testid="access" aria-label="Who can open the binder right now">
+    <h2>Who can open the binder right now</h2>
+    <div data-body aria-live="polite"></div>
+  </section>
+
+  <header class="top">
+    <h1>Break Glass</h1>
+    <p class="lede" id="lede">Scanning the card on a family's fridge creates one computer that can read their binder in Box. The door pages everyone and deletes that computer when the emergency is over. This page runs it on the Demo Family: the people and records are made up.</p>
+    <form id="start" class="start" autocomplete="off">
+      <label for="demo-pin">Demo PIN</label>
+      <input id="demo-pin" name="demo_pin" inputmode="numeric" maxlength="8" value="4242">
+      <button type="submit">Break the Demo Family's glass</button>
+      <p class="hint">The demo PIN is 4242. One demo runs at a time.</p>
+    </form>
+    <p id="status" class="status">Connecting to the door…</p>
+    <p id="message" class="message" role="status"></p>
+    <button type="button" class="resolve" data-testid="resolve" data-action="resolve" hidden>Resolve: delete the glass</button>
+    <p id="banner" class="banner" hidden></p>
+  </header>
+
+  <main>
+    <section class="panel" data-testid="computers">
+      <h2>Computers</h2>
+      <div data-body class="cards"></div>
+    </section>
+    <section class="panel" data-testid="phones">
+      <h2>Phones</h2>
+      <div data-body class="cards"></div>
+    </section>
+    <section class="panel" data-testid="timeline">
+      <h2>Timeline</h2>
+      <div data-body></div>
+    </section>
+  </main>
+</body>
+</html>

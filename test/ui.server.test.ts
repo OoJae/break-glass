@@ -183,7 +183,7 @@ describe("routes", () => {
     expect(pageFor("/drill/x")).toBeNull();
   });
 
-  test("/ redirects to /drill", async () => {
+  test("/ redirects to /drill until the scan page exists", async () => {
     const res = await fetch(`${base}/`, { redirect: "manual" });
     expect(res.status).toBe(302);
     expect(res.headers.get("location")).toBe("/drill");
