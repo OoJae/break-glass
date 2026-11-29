@@ -15,7 +15,8 @@ import { usageUsec } from "../src/door/resolve.ts";
 import { createInbox, createOutbox } from "../src/shared/airlock-io.ts";
 import { validate } from "../src/core/schema.ts";
 import { ledger } from "../src/core/ledger.ts";
-import { API_SCHEMAS, GLASS_EGRESS, PATHS, newEpoch, validateLedgerData, validateUiEvent, type DecisionRecord, type UiAudience } from "../src/shared/contracts.ts";
+import { API_SCHEMAS, GLASS_EGRESS, PATHS, envelopeFileName, newEpoch, validateLedgerData, validateUiEvent, type DecisionRecord, type UiAudience } from "../src/shared/contracts.ts";
+import { GLASS_OUT_REJECTS_MAX } from "../src/door/courier.ts";
 import { TEST_CAPABILITY, TEST_PIN } from "./fixtures/door/families.ts";
 import { T0, setup, status } from "./fixtures/door/runtime.ts";
 
@@ -302,6 +303,24 @@ describe("pass 2: what the UI, the ledger and the desk see", () => {
     expect(ofType(s.events, "lessons").map((e) => [e.payload.incident_id, e.audience])).toEqual([[id, `incident:${id}`], [null, "public"]]);
     expect(ofType(s.events, "timeline").at(-1)!.payload.event).toMatchObject({ type: "lessons_kept", count: 2 });
     expectValidEvents(s.events);
+  });
+});
+
+describe("refused glass files (SEC-13)", () => {
+  test(`a glass that writes ${GLASS_OUT_REJECTS_MAX} files the airlock refuses fails its incident, and its glass is deleted`, async () => {
+    const s = setup();
+    const r = await s.post("/api/demo", { demo_pin: "4242" });
+    const id = r.incident_id as string;
+    await s.runtime.pending();
+    const glass = `bgx-glass-d-${id}`;
+    const fs = fleetFs(s.fake.fleet, glass);
+    const epoch = newEpoch(T0.getTime(), () => 0.9);
+    for (let seq = 1; seq <= GLASS_OUT_REJECTS_MAX; seq++) await fs.write(`${PATHS.glass.out}/${envelopeFileName(epoch, seq, "status")}`, "{not json");
+    for (let poll = 0; poll < 4 && s.ops.incident(id)!.state !== "failed"; poll++) await s.courier.pollGlass(s.ops.incident(id)!);
+    await s.runtime.pending();
+    expect(s.ops.incident(id)).toMatchObject({ state: "failed" });
+    expect(s.fake.sprites.has(glass)).toBe(false);
+    expect(s.events.filter((e) => e.type === "banner").map((e) => e.payload.text)).toContain(`incident ${id}: the glass sent ${GLASS_OUT_REJECTS_MAX} files the airlock refused`);
   });
 });
 

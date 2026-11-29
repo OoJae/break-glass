@@ -8,7 +8,7 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ledger } from "../src/core/ledger.ts";
-import { createCourier, DESK_AFTER_WRITE_MS, type CourierHandlers } from "../src/door/courier.ts";
+import { createCourier, DESK_AFTER_WRITE_MS, GLASS_OUT_REJECTS_MAX, type CourierHandlers } from "../src/door/courier.ts";
 import { openIncident, transition } from "../src/door/incidents.ts";
 import { openOps, type IncidentRow } from "../src/door/opslog.ts";
 import { createInbox, createOutbox, memFs } from "../src/shared/airlock-io.ts";
@@ -100,7 +100,7 @@ function setup(mode: IncidentMode = "demo", o: { deskFs?: SpriteFs | null; onGla
   const row = openIncident(ops, { mode, familyId: family.family_id, situation: "er_visit", kind: "dev", now: T0 });
   const glass = `bgx-glass-${mode === "demo" ? "d" : "r"}-${row.incident_id}`;
   for (const s of ["paging", "birthing", "live"] as const) transition(ops, row.incident_id, s, { glass });
-  const seen = { glass: [] as AnyEnvelope<"glass_out">[], desk: [] as Array<{ kind: string; decisions: string[] }>, polled: [] as string[] };
+  const seen = { glass: [] as AnyEnvelope<"glass_out">[], desk: [] as Array<{ kind: string; decisions: string[] }>, polled: [] as string[], capped: [] as string[] };
   const events: Array<{ type: string; payload: Record<string, unknown>; audience: UiAudience }> = [];
   const handlers: CourierHandlers = {
     async onGlass(i, env) {
@@ -111,6 +111,7 @@ function setup(mode: IncidentMode = "demo", o: { deskFs?: SpriteFs | null; onGla
       seen.desk.push({ kind: env.kind, decisions: decisions.map((d) => d.decision_id) });
     },
     onPolled: (i) => void seen.polled.push(i.incident_id),
+    onRejectCap: (i) => void seen.capped.push(i.incident_id),
   };
   let nowMs = T0.getTime();
   const errors: string[] = [];
@@ -307,6 +308,55 @@ describe("glass_out", () => {
     });
     await again.pollGlass(s.live());
     expect(s.seen.glass).toHaveLength(1);
+  });
+});
+
+describe("refused glass files (SEC-13)", () => {
+  const EMPTY_SHA = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
+  const raw = (s: ReturnType<typeof setup>, epoch: string, seq: number, kind: string, data: string) =>
+    s.glassFs.files.set(`${OUT}/${envelopeFileName(epoch, seq, kind)}`, { data: new TextEncoder().encode(data), modTime: T0.toISOString() });
+
+  test("a refused file leaves fixed issue classes and known field paths only: no property name, value, parser text or kind it chose, and no sha256", async () => {
+    for (const mode of ["drill", "demo"] as const) {
+      const s = setup(mode);
+      const id = s.row.incident_id;
+      const epoch = newEpoch(T0.getTime(), () => 0.5);
+      const env = (seq: number, kind: string, body: unknown) => JSON.stringify({ v: 1, epoch, seq, kind, incident_id: id, from: "glass", at: T0.toISOString(), body });
+      raw(s, epoch, 1, "status", env(1, "status", { ...status(), "SYNTHETIC Robert Demo stopped warfarin 5 mg on 2026-11-28": true }));
+      raw(s, epoch, 2, "status", '{"a": SYNTHETICwarfarin5mg}');
+      raw(s, epoch, 3, "warfarin_five_mg", env(3, "warfarin_five_mg", {}));
+      raw(s, epoch, 4, "roster", env(4, "roster", roster(["cousin", "child_b"])));
+      const before = ledger().recent(1).at(-1)?.id ?? 0;
+      await s.courier.pollGlass(s.live());
+      const crossings = s.events.filter((e) => e.type === "airlock").map((e) => e.payload.crossing as { kind: string; verdict: string; sha256: string; issues: string[] });
+      expect(crossings.map((c) => [c.kind, c.verdict, c.issues])).toEqual([
+        ["status", "reject", ["schema: $.body not allowed"]],
+        ["status", "reject", ["schema: not UTF-8 JSON"]],
+        ["unknown", "reject", ["name: the kind is not allowed here"]],
+        ["roster", "reject", ["domain: $.body.on_call[] is not the family's"]],
+      ]);
+      expect(crossings.every((c) => c.sha256 === EMPTY_SHA)).toBe(true);
+      const rows = JSON.stringify(ledger().recent(50).filter((r) => r.id > before));
+      const shown = JSON.stringify(s.events);
+      for (const secret of ["SYNTHETIC", "warfarin", "Unexpected", "2026-11-28"]) {
+        expect(rows.includes(secret)).toBe(false);
+        expect(shown.includes(secret)).toBe(false);
+      }
+    }
+  });
+
+  test(`at ${GLASS_OUT_REJECTS_MAX} refused files the glass is not read again, and the runtime is told once`, async () => {
+    const s = setup("demo");
+    const epoch = newEpoch(T0.getTime(), () => 0.5);
+    for (let seq = 1; seq <= GLASS_OUT_REJECTS_MAX + 5; seq++) raw(s, epoch, seq, "status", "{not json");
+    for (let poll = 0; poll < 6; poll++) await s.courier.pollGlass(s.live());
+    expect(verdicts(s.events).filter((v) => v.endsWith(":reject"))).toHaveLength(GLASS_OUT_REJECTS_MAX);
+    expect(s.seen.capped).toEqual([s.row.incident_id]);
+    // A good file after them (same writer, seq 26) is not read either.
+    const out = await createOutbox({ fs: s.glassFs, dir: OUT, direction: "glass_out", epoch, now: () => T0 });
+    await out.write("status", s.row.incident_id, status());
+    await s.courier.pollGlass(s.live());
+    expect(s.seen.glass).toEqual([]);
   });
 });
 

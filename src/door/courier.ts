@@ -9,7 +9,10 @@
  * Each file read gets one `airlock` ledger row and UI event (bytes, field names, sha256, verdict, issues), then:
  *   reject      parseEnvelope failed, a role or place is not the family's (domainIssues), the incident is not the
  *               glass's own, or a glass_out cap or the status rate is exceeded (I-28): quarantined. The cursor moves on,
- *               nothing is forwarded, and the UI gets a banner.
+ *               nothing is forwarded, and the UI gets a banner. The row names fixed issue classes and known field paths
+ *               only, with no sha256 and "unknown" for a kind the direction does not have (rejectIssues, SEC-13), so a
+ *               refused file carries none of its writer's text. At GLASS_OUT_REJECTS_MAX refused files the glass is not
+ *               read again and the runtime fails the incident.
  *   pass        glass_out needs go on to desk_in.needs (same body, new seq); everything else goes to the handlers
  *               (roster rules, pages, UI). desk_out decisions are split one by one with splitDecisions(): each bad
  *               decision is dropped and logged on its own, and the rest are forwarded.
@@ -42,6 +45,7 @@ import { createHash } from "node:crypto";
 import { ledger } from "../core/ledger.ts";
 import { AirlockWriteError, createInbox, createOutbox, type Inbox, type InboxGap, type InboxItem, type Outbox } from "../shared/airlock-io.ts";
 import {
+  AIRLOCK_KINDS,
   BODY_SCHEMAS,
   DIRECTION_FROM,
   DIRECTION_TO,
@@ -63,6 +67,7 @@ import {
   type Domain,
   type Emit,
   type FamilyConfig,
+  type JsonSchema,
   type KindOf,
   type LinkBackend,
   type SpriteFs,
@@ -90,6 +95,83 @@ export const INBOX_MAX_PER_POLL = 8;
 export const GLASS_WRITE_TRIES = 3;
 export const GLASS_RETRY_PAUSE_MS = 1_000;
 const RETRIED_IN_LANE: ReadonlySet<string> = new Set(["event", "fake_edit", "shelf_ready"]);
+/**
+ * Files of one glass the airlock refused (rejects and gaps). At this count the incident fails (its glass is deleted)
+ * and the glass is not read again: a glass that keeps writing refused files is broken or hostile (I-4, I-28), and
+ * W2's glass keeps to its caps and rate, so it sends none.
+ */
+export const GLASS_OUT_REJECTS_MAX = 20;
+/** The ops.db glass_out counter of an incident's refused files (not an airlock kind). */
+const REJECTS = "_rejects";
+
+/** Every property name the schemas of a direction know (envelope keys included): only these may name a path in a reject row. */
+function knownFields(direction: Direction): ReadonlySet<string> {
+  const names = new Set(["v", "epoch", "seq", "kind", "incident_id", "from", "at", "body"]);
+  const walk = (s: JsonSchema | undefined): void => {
+    if (!s || typeof s !== "object") return;
+    for (const [k, sub] of Object.entries(s.properties ?? {})) {
+      names.add(k);
+      walk(sub);
+    }
+    walk(s.items);
+    if (typeof s.additionalProperties === "object") walk(s.additionalProperties);
+    for (const alt of [...(s.anyOf ?? []), ...(s.oneOf ?? [])]) walk(alt);
+  };
+  for (const schema of Object.values(BODY_SCHEMAS[direction]) as JsonSchema[]) walk(schema);
+  return names;
+}
+const KNOWN_FIELDS: { readonly [D in Direction]?: ReadonlySet<string> } = { glass_out: knownFields("glass_out"), desk_out: knownFields("desk_out") };
+
+/** The part of a validator path made of known field names and indices ("$.body.on_call[0]"); it stops at anything else. */
+function safePath(path: string, known: ReadonlySet<string>): string {
+  let out = "$";
+  for (const m of path.slice(1).matchAll(/\.([^.[]+)|\[(\d+)\]|(.)/g)) {
+    if (m[2] !== undefined) out += "[]";
+    else if (m[1] !== undefined && known.has(m[1])) out += `.${m[1]}`;
+    else break;
+  }
+  return out;
+}
+
+/** The validator's message as one fixed word or phrase (src/core/schema.ts): never a value or a name from the file. */
+function issueClass(msg: string): string {
+  if (/not allowed$/.test(msg)) return "not allowed";
+  if (/^required/.test(msg)) return "required";
+  if (/^expected one of/.test(msg)) return "not an allowed value";
+  if (/^expected /.test(msg)) return "wrong type or value";
+  if (/^(shorter|longer) than/.test(msg)) return "wrong length";
+  if (/^does not match/.test(msg)) return "wrong format";
+  if (/^(below minimum|above maximum|must be above|must be below)/.test(msg)) return "out of range";
+  if (/^(fewer|more) than/.test(msg)) return "wrong count";
+  if (/^duplicate item/.test(msg)) return "duplicate";
+  if (/^matched /.test(msg)) return "matches no alternative";
+  return "invalid";
+}
+
+/**
+ * A refused file's issues as fixed classes (size, name, schema, incident, domain, cap) with known field paths only
+ * (SEC-13): an unknown property name, a value or Bun's JSON parser text chosen by the writer never reaches ledger.db or
+ * the UI. `parse` issues come from parseEnvelope(); the others are the door's own checks.
+ */
+export function rejectIssues(direction: Direction, source: "parse" | "incident" | "domain", issues: readonly string[]): string[] {
+  const known = KNOWN_FIELDS[direction] ?? new Set<string>();
+  const split = (issue: string) => {
+    const at = issue.lastIndexOf(": ");
+    return at < 0 ? { path: issue, msg: "" } : { path: issue.slice(0, at), msg: issue.slice(at + 2) };
+  };
+  const out = issues.map((issue) => {
+    if (source === "incident") return "incident: not this glass's incident";
+    const { path, msg } = split(issue);
+    if (source === "domain") return `domain: ${issue.startsWith("$") ? safePath(path, known) : "$"} is not the family's`;
+    if (/^envelope is \d+ bytes/.test(issue)) return "size: over the byte limit";
+    if (/^not UTF-8 JSON/.test(issue)) return "schema: not UTF-8 JSON";
+    if (/^file name /.test(issue)) return "name: the file name and the envelope disagree";
+    if (/^\$\.kind: /.test(issue)) return "name: the kind is not allowed here";
+    if (issue.startsWith("$")) return `schema: ${safePath(path, known)} ${issueClass(msg)}`;
+    return "schema: invalid";
+  });
+  return [...new Set(out)];
+}
 /** How far ahead of the door's clock a status may be dated (the rate is checked on the envelope's own `at`). */
 export const CLOCK_SKEW_MS = 5_000;
 const EMPTY_SHA = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
@@ -104,6 +186,8 @@ export interface CourierHandlers {
   onDesk(env: AnyEnvelope<"desk_out">, incident: IncidentRow | null, decisions: DecisionRecord[]): Promise<void>;
   /** After each poll of an incident's glass, read or not (the runtime checks the first-status deadline there). */
   onPolled?(incident: IncidentRow): void;
+  /** The glass's refused files reached GLASS_OUT_REJECTS_MAX: it is not read again (the runtime fails the incident). */
+  onRejectCap?(incident: IncidentRow): void;
 }
 
 export interface CourierDeps {
@@ -207,16 +291,19 @@ export function createCourier(deps: CourierDeps): Courier {
   let saidNoDesk = false;
 
   function record(direction: Direction, x: { kind: string; seq: number; bytes: number; sha256: string; body: unknown }, verdict: "pass" | "reject", issues: string[], incident: IncidentRow | null): void {
+    // A file name's kind is the writer's choice ([a-z_]{2,24}): only the direction's own kinds are named (SEC-13).
+    const kind = x.kind === "gap" || (AIRLOCK_KINDS[direction] as readonly string[]).includes(x.kind) ? x.kind : "unknown";
     const c: AirlockCrossing = {
       at: now().toISOString(),
       incident_id: incident?.incident_id ?? null,
       from: DIRECTION_FROM[direction],
       to: DIRECTION_TO[direction],
-      kind: x.kind.slice(0, 24) || "unknown",
+      kind,
       seq: Math.max(1, x.seq),
       bytes: x.bytes,
       fields: x.body === undefined ? [] : fieldPaths(x.body).slice(0, 200),
-      sha256: x.sha256,
+      // A refused file's hash would let its writer signal through the ledger (V2S-17): rejects carry none.
+      sha256: verdict === "reject" ? EMPTY_SHA : x.sha256,
       verdict,
       issues: sanitizeIssues(issues),
     };
@@ -236,7 +323,10 @@ export function createCourier(deps: CourierDeps): Courier {
   });
 
   function recordGaps(direction: Direction, gaps: InboxGap[], incident: IncidentRow | null): void {
-    for (const g of gaps) record(direction, { kind: "gap", seq: g.seq, bytes: 0, sha256: EMPTY_SHA, body: undefined }, "reject", [`missing seq ${g.seq} of epoch ${g.epoch} (${g.reason})`], incident);
+    for (const g of gaps) {
+      if (direction === "glass_out" && incident && !noteReject(incident)) return;
+      record(direction, { kind: "gap", seq: g.seq, bytes: 0, sha256: EMPTY_SHA, body: undefined }, "reject", [`gap: a missing seq (${g.reason})`], incident);
+    }
   }
 
   /**
@@ -248,25 +338,39 @@ export function createCourier(deps: CourierDeps): Courier {
   function capIssues(incident: IncidentRow, env: AnyEnvelope<"glass_out">): string[] {
     const cap = GLASS_OUT_CAPS[env.kind];
     const seen = ops.glassOut(incident.incident_id, env.kind);
-    if (seen.n >= cap) return [`${env.kind}: the cap of ${cap} per incident is reached`];
+    if (seen.n >= cap) return [`cap: ${env.kind} has reached its ${cap} per incident`];
     if (env.kind !== "status") return [];
     const at = Date.parse(env.at);
-    if (at > nowMs() + CLOCK_SKEW_MS) return ["status: dated in the future"];
+    if (at > nowMs() + CLOCK_SKEW_MS) return ["cap: status dated in the future"];
     const floor = Math.max(Date.parse(incident.opened_at), epochStartMs(env.epoch)) - CLOCK_SKEW_MS;
-    if (at < floor) return ["status: dated before the incident opened or before its writer started"];
-    if (seen.lastMs !== null && at - seen.lastMs < STATUS_MIN_INTERVAL_MS) return [`status: ${at - seen.lastMs} ms after the last one; at least ${STATUS_MIN_INTERVAL_MS} ms apart`];
+    if (at < floor) return ["cap: status dated before the incident opened or before its writer started"];
+    if (seen.lastMs !== null && at - seen.lastMs < STATUS_MIN_INTERVAL_MS) return [`cap: status less than ${STATUS_MIN_INTERVAL_MS} ms after the last one`];
     return [];
+  }
+
+  /** Count one refused file of the incident's glass; true while it may still be logged (below GLASS_OUT_REJECTS_MAX). */
+  function noteReject(incident: IncidentRow): boolean {
+    const id = incident.incident_id;
+    if (ops.glassOut(id, REJECTS).n >= GLASS_OUT_REJECTS_MAX) return false;
+    ops.acceptGlassOut(id, REJECTS, nowMs());
+    if (ops.glassOut(id, REJECTS).n === GLASS_OUT_REJECTS_MAX) {
+      deps.onError?.(`glass ${id}`, new Error(`${GLASS_OUT_REJECTS_MAX} files refused by the airlock: the glass is not read again`));
+      deps.handlers.onRejectCap?.(incident);
+    }
+    return true;
   }
 
   async function onGlassItem(incident: IncidentRow, item: InboxItem<"glass_out">): Promise<void> {
     const issues: string[] = [];
-    if (!item.result.ok) issues.push(...item.result.issues);
+    if (!item.result.ok) issues.push(...rejectIssues("glass_out", "parse", item.result.issues));
     else {
       const env = item.result.value;
-      if (env.incident_id !== incident.incident_id) issues.push(`$.incident_id: ${env.incident_id} is not this glass's incident ${incident.incident_id}`);
-      issues.push(...domainIssues(BODY_SCHEMAS.glass_out[env.kind], env.body, domainsOf([familyFor(deps.families, incident.mode)])));
+      if (env.incident_id !== incident.incident_id) issues.push(...rejectIssues("glass_out", "incident", ["$.incident_id"]));
+      const domain = domainIssues(BODY_SCHEMAS.glass_out[env.kind], env.body, domainsOf([familyFor(deps.families, incident.mode)]));
+      issues.push(...rejectIssues("glass_out", "domain", domain.map((i) => i.replace(/^\$/, "$.body"))));
       if (!issues.length) issues.push(...capIssues(incident, env));
     }
+    if (issues.length && !noteReject(incident)) return; // past the cap: nothing more is logged or forwarded
     record("glass_out", itemOf(item), issues.length ? "reject" : "pass", issues, incident);
     if (issues.length || !item.result.ok) return;
     const env = item.result.value;
@@ -279,7 +383,7 @@ export function createCourier(deps: CourierDeps): Courier {
   }
 
   async function onDeskItem(item: InboxItem<"desk_out">): Promise<void> {
-    if (!item.result.ok) return record("desk_out", itemOf(item), "reject", item.result.issues, null);
+    if (!item.result.ok) return record("desk_out", itemOf(item), "reject", rejectIssues("desk_out", "parse", item.result.issues), null);
     const env = item.result.value;
     const incident = env.incident_id ? ops.incident(env.incident_id) : null;
     // lessons_stored and dial_state answer the resolve, so they may arrive after the incident closed.
@@ -404,6 +508,7 @@ export function createCourier(deps: CourierDeps): Courier {
   const courier: Courier = {
     async pollGlass(incident) {
       if (!incident.glass || !isLive(incident)) return;
+      if (ops.glassOut(incident.incident_id, REJECTS).n >= GLASS_OUT_REJECTS_MAX) return; // see GLASS_OUT_REJECTS_MAX
       let inbox = glassInboxes.get(incident.glass);
       const key = `glass:${incident.incident_id}`;
       if (!inbox) {

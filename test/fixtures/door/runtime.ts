@@ -87,7 +87,7 @@ export function setup(o: RuntimeSetupOptions = {}) {
     deskFs: o.wrapDesk ? o.wrapDesk(deskFs) : deskFs,
     emit,
     now,
-    handlers: { onGlass: (i, e) => ref.r!.handlers.onGlass(i, e), onDesk: (e, i, d) => ref.r!.handlers.onDesk(e, i, d), onPolled: (i) => ref.r!.handlers.onPolled?.(i) },
+    handlers: { onGlass: (i, e) => ref.r!.handlers.onGlass(i, e), onDesk: (e, i, d) => ref.r!.handlers.onDesk(e, i, d), onPolled: (i) => ref.r!.handlers.onPolled?.(i), onRejectCap: (i) => ref.r!.handlers.onRejectCap?.(i) },
     onError: (where, err) => void errors.push(`${where}: ${(err as Error).message}`),
   });
   Object.assign(ctx, { pins: createPinGate({ store: ops, onLockout: () => undefined }), pager, courier });

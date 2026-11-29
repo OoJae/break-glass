@@ -54,7 +54,7 @@ import { createPageSender, type DoorContext } from "./api.ts";
 import { birth, incidentTemplate, lockEgress, recordBirthRow, BIRTH_DEADLINE_MS } from "./birth.ts";
 import { familyFor, renderContextOf, type DoorConfig, type Families } from "./config.ts";
 import { glassRow, phoneRows, type AccessSeen } from "./computers.ts";
-import type { CourierHandlers } from "./courier.ts";
+import { GLASS_OUT_REJECTS_MAX, type CourierHandlers } from "./courier.ts";
 import { isLive, liveIncidents, planSlot, summaryOf, transition } from "./incidents.ts";
 import { opsLessons } from "./lessons.ts";
 import type { IncidentRow } from "./opslog.ts";
@@ -532,6 +532,7 @@ export function createRuntime(ctx: DoorContext, input: RuntimeInput): Runtime {
       }
     },
     onPolled: (incident) => checkFirstStatus(incident.incident_id),
+    onRejectCap: (incident) => failIncident(incident, `the glass sent ${GLASS_OUT_REJECTS_MAX} files the airlock refused`),
   };
 
   function onPagerEvent(e: PagerEvent): void {

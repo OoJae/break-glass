@@ -127,7 +127,12 @@ export async function startDoor(opts: StartDoorOptions = {}): Promise<DoorHandle
     deskRoot: desk.root,
     emit,
     now,
-    handlers: { onGlass: (i, e) => runtimeRef.r!.handlers.onGlass(i, e), onDesk: (e, i, d) => runtimeRef.r!.handlers.onDesk(e, i, d), onPolled: (i) => runtimeRef.r!.handlers.onPolled?.(i) },
+    handlers: {
+      onGlass: (i, e) => runtimeRef.r!.handlers.onGlass(i, e),
+      onDesk: (e, i, d) => runtimeRef.r!.handlers.onDesk(e, i, d),
+      onPolled: (i) => runtimeRef.r!.handlers.onPolled?.(i),
+      onRejectCap: (i) => runtimeRef.r!.handlers.onRejectCap?.(i),
+    },
     onError: (where, err) => console.error(`courier ${where}: ${(err as Error).message}`),
   });
   Object.assign(ctx, { pins, pager, courier });
