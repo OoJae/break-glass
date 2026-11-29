@@ -61,3 +61,16 @@ Connection IDs (org o-o-jae), all `access_policy: allow_all`:
 Required: name, email, agent name, "what does your agent do" (1–2 sentences), connectors used, code link, demo link,
 link to the social post (X/Bluesky/LinkedIn/Reddit) tagging @flydotio. Optional: Fly account email if different, and "anything else for judges".
 Due 11:59 PM Pacific, Sun Nov 29 (= Mon 08:59 WAT). Winners announced Tue Dec 1.
+
+## Fleet spikes (2026-11-29, Sprite `hg-spike`, destroyed afterwards)
+- `sprite create` takes **0.76 s**. Create to first successful exec: **1.46 s**.
+- **Egress lock** `POST /v1/sprites/{name}/policy/network` `{"rules":[{"domain":"api.sprites.dev","action":"allow"},{"domain":"*","action":"deny"}]}`:
+  - Applies live, with no restart.
+  - `getent hosts example.com` fails (rc=2) and `curl https://example.com` gets rc=6 (could not resolve).
+  - `curl https://1.1.1.1` gets rc=7 (raw IP dropped).
+  - The connector gateway still works (`/v1/gateway/list`, Anthropic `/v1/models`). `/.sprite/policy/network.json` is not present in the Sprite.
+- **Privileges policy** `POST .../policy/privileges` `{"profile":"minimal","noNewPrivileges":true}`:
+  - Applies live to new exec sessions: `NoNewPrivs: 1`, CapEff drops from 0xa82435fb to 0x4fb.
+  - `sudo` fails with "no new privileges flag is set". Home dir is still writable.
+- `GET /v1/tokens` exists, although it is not in OpenAPI 0.1.70. It lists tokens with `policy` and `privileges`, e.g. `sprite.full_access`.
+- Minting a restricted token (`POST /v1/tokens`) was **blocked by the local permission classifier** (credential creation). The user must approve it, or create a prefix-restricted token in the Sprites dashboard.
