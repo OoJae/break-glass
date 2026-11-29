@@ -9,7 +9,7 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ledger } from "../src/core/ledger.ts";
-import { birth, incidentTemplate, type BirthInput } from "../src/door/birth.ts";
+import { DESTROY_TRIES, birth, incidentTemplate, type BirthInput } from "../src/door/birth.ts";
 import { openIncident } from "../src/door/incidents.ts";
 import { openOps } from "../src/door/opslog.ts";
 import {
@@ -100,6 +100,45 @@ describe("birth order (§6)", () => {
     expect(r2).toMatchObject({ ok: true, attempt: 2 });
     expect(b.fake.calls.filter((c) => c.op === "destroy")).toEqual([]);
     expect(b.fake.sprites.has(`bgx-glass-d-${b.row.incident_id}`)).toBe(true);
+  });
+
+  test("V5P2-6: a destroy that fails is tried again; a glass never confirmed gone ends the birth (no creates spent on 402)", async () => {
+    const a = setup("demo");
+    const first = `bgx-glass-d-${a.row.incident_id}`;
+    let destroys = 0;
+    a.fake.on((c) => {
+      if (c.op === "fs_write" && c.sprite === first) throw new Error("PUT fs/write: no answer within 3000 ms");
+      if (c.op === "destroy" && destroys++ < 2) throw new Error("DELETE: no answer within 3000 ms");
+      return undefined;
+    });
+    const r = await birth(a.input, { fleet: a.fake.fleet, now: () => T0 });
+    expect(r).toMatchObject({ ok: true, sprite: `${first}-2`, leftovers: [] });
+    expect(a.fake.calls.filter((c) => c.op === "destroy").map((c) => c.sprite)).toEqual([first, first, first]);
+    expect(a.fake.sprites.has(first)).toBe(false);
+
+    const b = setup("demo");
+    const stuck = `bgx-glass-d-${b.row.incident_id}`;
+    b.fake.on((c) => {
+      if (c.op === "fs_write") throw new Error("PUT fs/write: no answer within 3000 ms");
+      if (c.op === "destroy") throw new Error("DELETE: no answer within 3000 ms");
+      return undefined;
+    });
+    const r2 = await birth(b.input, { fleet: b.fake.fleet, now: () => T0 });
+    expect(r2).toMatchObject({ ok: false, error: "delete_failed", attempts: 1, leftovers: [stuck] });
+    expect(b.fake.calls.filter((c) => c.op === "create")).toHaveLength(1);
+    expect(b.fake.calls.filter((c) => c.op === "destroy")).toHaveLength(DESTROY_TRIES);
+  });
+
+  test("a create 402 (no free Sprite in the org) ends the birth at once", async () => {
+    const { input, fake } = setup("drill");
+    fake.on((c) => {
+      if (c.op === "create") throw Object.assign(new Error("create → HTTP 402: sprite limit reached"), { status: 402 });
+      return undefined;
+    });
+    const r = await birth(input, { fleet: fake.fleet, now: () => T0 });
+    expect(r).toMatchObject({ ok: false, error: "other", attempts: 1, leftovers: [] });
+    expect(r.ok ? "" : r.detail).toContain("no free Sprite");
+    expect(fake.calls.filter((c) => c.op === "create")).toHaveLength(1);
   });
 
   test("past the 60 s deadline the incident fails with its last error", async () => {

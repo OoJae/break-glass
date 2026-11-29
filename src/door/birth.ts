@@ -15,9 +15,12 @@
  * incident.json, so the ER sheet never waits on them (MEASURED in Setup B: 4 events in sequence took 9.3 s).
  *
  * Retries: a create 5xx moves on to the next attempt (-2, -3, …). A 409 means the name is someone else's (the Fleet
- * sends a create once, so it is never ours): the next attempt, nothing destroyed. A policy failure, a read-back
- * mismatch, a push or a service failure destroys that glass first. After BIRTH_DEADLINE_MS the incident fails (its
- * pages have gone).
+ * sends a create once, so it is never ours): the next attempt, nothing destroyed. A 402 means the org has no free
+ * Sprite: no later attempt can get one, so the birth ends. A policy failure, a read-back mismatch, a push or a service
+ * failure destroys that glass first, up to DESTROY_TRIES times until its 404 is confirmed; a glass that is still there
+ * holds the org's one slot, so the birth ends instead of spending its attempts on 402s (MEASURED in W5's soak: 7 creates
+ * got 402 behind one such glass). After BIRTH_DEADLINE_MS the incident fails (its pages have gone). Every result names
+ * the attempts whose delete was not confirmed (`leftovers`), so the caller says so and has the reaper retry them (I-12).
  * incident.json is checked with V.incident and incidentIssues() before anything is created, so a demo can never get a
  * -r- glass or the family's binder (I-20) and registry-phase never reaches a real or drill glass (I-30).
  */
@@ -57,6 +60,8 @@ export const MAX_ATTEMPTS = 9;
 /** install.sh plus zstd took 17.5 s on a fresh Sprite (MEASURED, spike-fleet §4); allow for a slow mirror. */
 export const INSTALL_OLLAMA_MS = 180_000;
 export const GLASS_SERVICE = "glass";
+/** A failed attempt's destroy (a DELETE with its own retry, then GET until 404) is tried this often before the birth ends. */
+export const DESTROY_TRIES = 3;
 
 /** incident.json for an incident, minus the per-attempt fields (sprite, bundle_sha256). Family config only: no binder text. */
 export function incidentTemplate(o: {
@@ -104,8 +109,8 @@ export interface BirthDeps {
 }
 
 export type BirthResult =
-  | { ok: true; sprite: string; attempt: number; incident: IncidentFile; serviceAtMs: number }
-  | { ok: false; error: BirthError; detail: string; attempts: number };
+  | { ok: true; sprite: string; attempt: number; incident: IncidentFile; serviceAtMs: number; leftovers: string[] }
+  | { ok: false; error: BirthError; detail: string; attempts: number; leftovers: string[] };
 
 /** One `birth` ledger row, in the incident's scope (I-27). Birth, the courier's first status and resolve all use it. */
 export function recordBirthRow(mode: IncidentMode, row: LedgerPublicPayloads["birth"]): void {
@@ -134,6 +139,7 @@ function createError(err: unknown): StepFailed {
   if (err instanceof FleetRefusedError) return new StepFailed("other", err.message, false, true);
   const status = (err as { status?: number }).status ?? 0;
   if (status === 409) return new StepFailed("create_409", String(err), false);
+  if (status === 402) return new StepFailed("other", `no free Sprite in the org (${String(err)})`, false, true);
   if (err instanceof TransportError || status >= 500 || status === 0) return new StepFailed("create_5xx", String(err), false);
   return new StepFailed("other", String(err), false);
 }
@@ -153,7 +159,7 @@ export async function birth(input: BirthInput, deps: BirthDeps): Promise<BirthRe
 
   const first: IncidentFile = { ...input.incident, sprite: glassName(mode, input.incident.incident_id, 1), bundle_sha256: bundleSha };
   const refused = [...V.incident.check(first).issues, ...incidentIssues(first)];
-  if (refused.length) return { ok: false, error: "other", detail: `incident.json refused: ${refused.join("; ")}`, attempts: 0 };
+  if (refused.length) return { ok: false, error: "other", detail: `incident.json refused: ${refused.join("; ")}`, attempts: 0, leftovers: [] };
 
   const record = (sprite: string, step: BirthStep, attempt: number, t0: number, error: BirthError | null) => {
     const end = now().getTime();
@@ -173,9 +179,22 @@ export async function birth(input: BirthInput, deps: BirthDeps): Promise<BirthRe
     }
   };
 
+  /** Destroy a failed attempt and confirm its 404 (I-12), DESTROY_TRIES times while the deadline allows. */
+  const destroyed = async (sprite: string, attempt: number): Promise<boolean> => {
+    for (let tries = 1; ; tries++) {
+      const t0 = now().getTime();
+      const gone = await fleet.destroy(sprite).catch(() => null);
+      record(sprite, "delete", attempt, t0, gone ? null : "delete_failed");
+      if (gone) record(sprite, "confirm_404", attempt, t0, gone.confirmed404 ? null : "delete_failed");
+      if (gone?.confirmed404) return true;
+      if (tries >= DESTROY_TRIES || now().getTime() - started > BIRTH_DEADLINE_MS) return false;
+    }
+  };
+
   let last: StepFailed | null = null;
+  const leftovers: string[] = [];
   for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
-    if (now().getTime() - started > BIRTH_DEADLINE_MS) return { ok: false, error: "timeout", detail: `no glass within ${BIRTH_DEADLINE_MS} ms (last: ${last?.message ?? "none"})`, attempts: attempt - 1 };
+    if (now().getTime() - started > BIRTH_DEADLINE_MS) return { ok: false, error: "timeout", detail: `no glass within ${BIRTH_DEADLINE_MS} ms (last: ${last?.message ?? "none"})`, attempts: attempt - 1, leftovers };
     const sprite = glassName(mode, input.incident.incident_id, attempt);
     const incident: IncidentFile = { ...first, sprite };
     try {
@@ -200,17 +219,15 @@ export async function birth(input: BirthInput, deps: BirthDeps): Promise<BirthRe
         await Promise.all(writes);
       }, "push_failed");
       await run(sprite, "service", attempt, () => fleet.putService(sprite, GLASS_SERVICE, glassService()), "service_failed");
-      return { ok: true, sprite, attempt, incident, serviceAtMs: now().getTime() };
+      return { ok: true, sprite, attempt, incident, serviceAtMs: now().getTime(), leftovers };
     } catch (err) {
       last = err instanceof StepFailed ? err : new StepFailed("other", String(err), true);
-      if (last.fatal) return { ok: false, error: last.error, detail: last.message, attempts: attempt };
-      if (last.destroy) {
-        const t0 = now().getTime();
-        const gone = await fleet.destroy(sprite).catch(() => null);
-        record(sprite, "delete", attempt, t0, gone ? null : "delete_failed");
-        if (gone) record(sprite, "confirm_404", attempt, t0, gone.confirmed404 ? null : "delete_failed");
+      if (last.fatal) return { ok: false, error: last.error, detail: last.message, attempts: attempt, leftovers };
+      if (last.destroy && !(await destroyed(sprite, attempt))) {
+        leftovers.push(sprite);
+        return { ok: false, error: "delete_failed", detail: `${sprite} is not confirmed deleted (after ${last.error}: ${last.message.slice(0, 120)})`, attempts: attempt, leftovers };
       }
     }
   }
-  return { ok: false, error: last?.error ?? "other", detail: last?.message ?? "no attempt", attempts: MAX_ATTEMPTS };
+  return { ok: false, error: last?.error ?? "other", detail: last?.message ?? "no attempt", attempts: MAX_ATTEMPTS, leftovers };
 }
