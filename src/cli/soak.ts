@@ -94,23 +94,32 @@ interface Hold {
   takenAt: number;
 }
 
-/** The lock, then the list: a glass alive (anyone's) gives the lock back. A string says why the slot is busy. */
+/**
+ * The lock, then the list: a glass alive (anyone's) gives the lock back. A string says why the slot is busy. A list
+ * that stalls is tried once more after a short pause; if that stalls too, the lock goes back and the slot counts as
+ * busy, so holdSlot tries again later (MEASURED 15:14 UTC: one list stalled twice inside the Fleet and ended a soak).
+ */
 async function tryHold(d: SoakDeps): Promise<Hold | string> {
+  const takenAt = d.now().getTime();
   let release: () => void;
   try {
     release = takeSlot(d.lock, "W5 soak", d.now());
   } catch (e) {
     return message(e);
   }
-  try {
-    const busy = (await d.fleet.list(GLASS_ANY_PREFIX)).map((s) => s.name);
-    if (busy.length === 0) return { release, takenAt: d.now().getTime() };
-    release();
-    return `a glass is alive: ${busy.join(", ")}`;
-  } catch (e) {
-    release();
-    throw e;
+  let busy: string[] | null = null;
+  let failure = "";
+  for (let tries = 1; tries <= 2 && busy === null; tries++) {
+    try {
+      busy = (await d.fleet.list(GLASS_ANY_PREFIX)).map((s) => s.name);
+    } catch (e) {
+      failure = message(e);
+      if (tries === 1) await d.sleep(GONE_POLL_MS);
+    }
   }
+  if (busy?.length === 0) return { release, takenAt };
+  release();
+  return busy === null ? `the glass list did not answer twice (${failure})` : `a glass is alive: ${busy.join(", ")}`;
 }
 
 /** Take slot A, retrying every SLOT_RETRY_MS for up to SLOT_WAIT_MAX_MS. */

@@ -304,6 +304,23 @@ describe("soak", () => {
     expect(existsSync(lock3)).toBe(true);
   });
 
+  test("a glass list that stalls while soak takes the slot is tried again, and the soak goes on (MEASURED 15:14 UTC: it ended one)", async () => {
+    const lock = join(tmp(), "A");
+    const fleet = fakeFleet({ sprites: [] });
+    const { c, sleep, now } = clock(lock);
+    const door = fakeDoor(fleet, c);
+    // the first hold's list stalls on both tries, the second hold's once: neither ends the soak
+    const stalls = new Set([1, 2, 6]);
+    let lists = 0;
+    const flaky = { ...fleet, list: async (prefix?: string) => (stalls.has(++lists) ? Promise.reject(new Error("GET /v1/sprites: no answer within 3000 ms")) : fleet.list(prefix)) };
+    const lines: string[] = [];
+    const run = await runSoak({ http: door.http, fleet: flaky, sleep, now, log: (l) => lines.push(l), lock }, "4242", 2);
+    expect(run).toMatchObject({ ids: ["800601", "800602"], ok: 2, stuck: [], stopped: null });
+    expect(lines).toContain("  slot A is busy (the glass list did not answer twice (GET /v1/sprites: no answer within 3000 ms)); trying again in 30 s");
+    expect(c.sleeps.filter((s) => s.ms === 30_000).every((s) => !s.locked)).toBe(true);
+    expect(existsSync(lock)).toBe(false);
+  });
+
   test("the longest hold, with every phase timing out, stays under 15 minutes", async () => {
     const lock = join(tmp(), "A");
     const fleet = fakeFleet({ sprites: [] });
