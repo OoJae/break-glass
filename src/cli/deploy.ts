@@ -3,12 +3,14 @@
  * service, and check it.
  *
  *   1. Read what is there now: the running bundle's bytes and each file's previous bytes (or "absent").
- *   2. Write <bundle>.next and the files, move the running bundle to <bundle>.prev, rename .next in, restart.
+ *   2. Write <bundle>.next and the files, move the running bundle to <bundle>.prev, rename .next in, restart (PUT,
+ *      stop, start). Every idempotent call gets a second try after a stall; renames are sent once.
  *   3. Check: the bundle and every file read back with the expected sha256; the service is running, hardened and keeps
  *      its pid while it settles (when the Fleet has serviceStatus); then the target's own probe (the door's /health).
  *   4. If any step after the first write throws, or the check fails, roll back: the files get their previous bytes (new
  *      ones are removed), the previous bundle is renamed back, the service is restarted, and the same check runs against
- *      the previous sha256s. A first deploy has nothing to restore, so its service is stopped.
+ *      the previous sha256s. A first deploy has nothing to restore, so its service is stopped. If the rollback fails
+ *      too, a service this deploy stopped is started again, so it is never left with no process.
  * Checkpoint and restore are P2.
  */
 import { isHardened, type Fleet, type ServiceDef } from "../shared/contracts.ts";
@@ -92,9 +94,15 @@ async function exists(fleet: Fleet, sprite: string, path: string): Promise<boole
   return ((await fleet.listDir(sprite, dir)) ?? []).some((e) => e.name === name);
 }
 
-/** Move `from` to `to`, replacing whatever is at `to`. */
-async function replace(fleet: Fleet, sprite: string, from: string, to: string): Promise<void> {
-  if (await exists(fleet, sprite, to)) await fleet.remove(sprite, to);
+type Sleep = (ms: number) => Promise<void>;
+
+/**
+ * Move `from` to `to`, replacing whatever is at `to`. The list and the delete are idempotent and get a second try; the
+ * rename is sent once (the Fleet settles an unclear one by listing), because a rename sent again after one that did
+ * happen would delete the bundle it had just moved.
+ */
+async function replace(fleet: Fleet, sprite: string, from: string, to: string, sleep: Sleep): Promise<void> {
+  if (await twice(() => exists(fleet, sprite, to), sleep)) await twice(() => fleet.remove(sprite, to), sleep);
   await fleet.rename(sprite, from, to);
 }
 
@@ -107,16 +115,37 @@ async function stopService(fleet: Fleet, t: AppTarget): Promise<void> {
   }
 }
 
+/** Whether this deploy may have stopped the service without starting it again, so a failure starts it again. */
+interface ServiceState {
+  stopped: boolean;
+}
+
 /**
- * Stop, PUT the definition, then start. A PUT defines and starts a service only when it does not exist yet: MEASURED
- * on bg-door 10:31-10:37 UTC, a PUT over an existing `door`, running or stopped, answered "Service already running with
- * that command", changed nothing and left a stopped service stopped (serviceStatus caught it). So a target keeps one
- * fixed definition and puts what changes in its files (the door's door.env). Start on a running service is a no-op (§4.1).
+ * PUT the definition, stop, then start, each tried again once after a stall. A PUT defines and starts a service only
+ * when it does not exist yet: MEASURED on bg-door 10:31-10:37 UTC, a PUT over an existing `door`, running or stopped,
+ * answered "Service already running with that command", changed nothing and left a stopped service stopped
+ * (serviceStatus caught it). So a target keeps one fixed definition and puts what changes in its files (door.env,
+ * desk.env). The PUT goes first: one that stalls (W3, 15:36 UTC: a rollback's PUT timed out after its stop and left
+ * bg-desk with no process) then leaves the service running. Start on a running service is a no-op (§4.1).
  */
-async function restart(fleet: Fleet, t: AppTarget): Promise<void> {
-  await stopService(fleet, t);
-  await fleet.putService(t.sprite, t.service, t.def);
-  await fleet.startService(t.sprite, t.service);
+async function restart(fleet: Fleet, t: AppTarget, svc: ServiceState, sleep: Sleep): Promise<void> {
+  await twice(() => fleet.putService(t.sprite, t.service, t.def), sleep);
+  svc.stopped = true; // from the stop on, until a start succeeds (a stop that stalls may still have stopped it)
+  await twice(() => stopService(fleet, t), sleep);
+  await twice(() => fleet.startService(t.sprite, t.service), sleep);
+  svc.stopped = false;
+}
+
+/** After a rollback that failed: a service this deploy stopped is started again, so it is not left with no process. */
+async function startAgain(fleet: Fleet, t: AppTarget, svc: ServiceState, sleep: Sleep): Promise<string> {
+  if (!svc.stopped) return `${t.service} was not stopped`;
+  try {
+    await twice(() => fleet.startService(t.sprite, t.service), sleep);
+    svc.stopped = false;
+    return `${t.service} started again`;
+  } catch (e) {
+    return `${t.service} may be stopped (start: ${message(e)}): run the deploy again`;
+  }
 }
 
 /** What the Sprite should hold: sha256 of the bundle and of each file (null: the file must not exist). */
@@ -211,26 +240,34 @@ async function restoreFiles(fleet: Fleet, t: AppTarget, before: Snapshot, sleep:
   );
 }
 
-async function rollBack(fleet: Fleet, t: AppTarget, before: Snapshot, p: Progress, failure: string, o: DeployOptions): Promise<DeployResult> {
+async function rollBack(fleet: Fleet, t: AppTarget, before: Snapshot, p: Progress, svc: ServiceState, failure: string, o: DeployOptions): Promise<DeployResult> {
   o.log(`${t.sprite}: ${failure}; rolling back`);
+  const sleep = o.sleep ?? Bun.sleep;
   try {
-    if (p.filesWritten) await restoreFiles(fleet, t, before, o.sleep ?? Bun.sleep);
+    if (p.filesWritten) await restoreFiles(fleet, t, before, sleep);
     if (!before.bundle) {
-      await stopService(fleet, t);
+      await twice(() => stopService(fleet, t), sleep);
       return { ok: false, rolledBack: false, detail: `${failure}; nothing to restore, so ${t.service} is stopped` };
     }
     if (p.swapped) {
-      if (p.live) await replace(fleet, t.sprite, t.bundlePath, `${t.bundlePath}.failed`);
+      if (p.live) await replace(fleet, t.sprite, t.bundlePath, `${t.bundlePath}.failed`, sleep);
       await fleet.rename(t.sprite, `${t.bundlePath}.prev`, t.bundlePath);
     }
-    await restart(fleet, t);
+    await restart(fleet, t, svc, sleep);
     const after = await verify(fleet, t, { bundle: sha256Hex(before.bundle), files: before.files.map(shaOrNull) }, o);
     return { ok: false, rolledBack: true, detail: `${failure}; restored the previous bundle (${after.ok ? "it passes the same check" : `still failing: ${after.detail}`})` };
   } catch (e) {
-    return { ok: false, rolledBack: false, detail: `${failure}; the rollback failed too: ${message(e)}` };
+    // a failed first deploy stays stopped; a service that had a previous version is not left with no process
+    const left = before.bundle ? await startAgain(fleet, t, svc, sleep) : `${t.service} is not started again (a first deploy has no previous version)`;
+    return { ok: false, rolledBack: false, detail: `${failure}; the rollback failed too: ${message(e)}; ${left}` };
   }
 }
 
+/**
+ * Every write is idempotent until the swap, so each gets a second try after a stall (MEASURED 16:25-17:02 UTC: three
+ * of six bgx-desk deploys from the laptop stopped at their first desk.js write, "no answer within 3774 ms", with nothing
+ * changed). The CLI's Fleet also gives a body the laptop's real uplink rate (CLI_FLEET_TIMING in io.ts).
+ */
 export async function deployApp(fleet: Fleet, t: AppTarget, bundle: Uint8Array, o: DeployOptions): Promise<DeployResult> {
   if (!isHardened(t.def)) throw new Error(`service ${t.service} is not hardened (I-24)`);
   const sleep = o.sleep ?? Bun.sleep;
@@ -240,19 +277,24 @@ export async function deployApp(fleet: Fleet, t: AppTarget, bundle: Uint8Array, 
   };
   const want: Expected = { bundle: sha256Hex(bundle), files: t.files.map((f) => sha256Hex(f.data)) };
   const next = `${t.bundlePath}.next`;
-  await fleet.writeFile(t.sprite, next, bundle, { mode: "0644", mkdir: true });
+  try {
+    await twice(() => fleet.writeFile(t.sprite, next, bundle, { mode: "0644", mkdir: true }), sleep);
+  } catch (e) {
+    return { ok: false, rolledBack: false, detail: `${next} could not be written (${message(e)}); nothing else was changed, and ${t.service} still runs the previous version` };
+  }
   const p: Progress = { filesWritten: false, swapped: false, live: false };
+  const svc: ServiceState = { stopped: false };
   let failure: string;
   try {
     p.filesWritten = true; // before the writes: a partial write is put back too
-    await eachLimited(t.files, (f) => fleet.writeFile(t.sprite, f.path, f.data, { mode: f.mode ?? "0644", mkdir: true }));
+    await eachLimited(t.files, (f) => twice(() => fleet.writeFile(t.sprite, f.path, f.data, { mode: f.mode ?? "0644", mkdir: true }), sleep));
     if (before.bundle) {
-      await replace(fleet, t.sprite, t.bundlePath, `${t.bundlePath}.prev`);
+      await replace(fleet, t.sprite, t.bundlePath, `${t.bundlePath}.prev`, sleep);
       p.swapped = true;
     }
     await fleet.rename(t.sprite, next, t.bundlePath);
     p.live = true;
-    await restart(fleet, t);
+    await restart(fleet, t, svc, sleep);
     o.log(`${t.sprite}: ${t.bundlePath} (${bundle.byteLength} B, sha256 ${short(want.bundle)}) and ${t.files.length} files, service ${t.service} restarted`);
     const check = await verify(fleet, t, want, o);
     if (check.ok) return { ...check, rolledBack: false };
@@ -260,5 +302,5 @@ export async function deployApp(fleet: Fleet, t: AppTarget, bundle: Uint8Array, 
   } catch (e) {
     failure = `deploy failed (${message(e)})`;
   }
-  return rollBack(fleet, t, before, p, failure, o);
+  return rollBack(fleet, t, before, p, svc, failure, o);
 }

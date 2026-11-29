@@ -1,6 +1,6 @@
 /** What a CLI command may touch besides its arguments: output, environment, working directory, the clock and Sprites. */
 import { isAbsolute, join, resolve } from "node:path";
-import { cliTransport, createFleet } from "../core/fleet.ts";
+import { cliTransport, createFleet, type FleetTiming } from "../core/fleet.ts";
 import { ENV, modeFromEnv, type Fleet, type SpritesTransport } from "../shared/contracts.ts";
 import type { Args } from "./args.ts";
 import { spriteCli, type SpriteCli } from "./sprite-cli.ts";
@@ -30,6 +30,19 @@ export interface Command {
 /** The repository root (this file is src/cli/io.ts). Defaults such as dist/ resolve against it, not the cwd. */
 export const REPO_ROOT = resolve(import.meta.dir, "../..");
 
+/**
+ * The laptop's request-body rate for the CLI's Fleet. MEASURED 17:03-17:04 UTC: 193 KB piped into
+ * `sprite exec -s bgx-desk -- wc -c` took 2.0-5.2 s (`exec true` 0.68 s), about 60-110 KB/s, not FLEET_TIMING's
+ * 250 KB/s. At that rate a 193 KB desk.js write had 3.8 s per attempt, and three of six deploys stopped there. At
+ * 60 KB/s it gets 3 s + 3.2 s. Calls without a body keep the 3 s stall budget. The door's own rate stays W1's.
+ */
+export const CLI_FLEET_TIMING: Readonly<Partial<FleetTiming>> = { bodyBytesPerS: 60_000 };
+
+/** The CLI's Fleet: actor "cli" over a transport (`sprite api` on the laptop), with CLI_FLEET_TIMING. */
+export function cliFleet(transport: SpritesTransport, env: Readonly<Record<string, string | undefined>>): Fleet {
+  return createFleet(transport, "cli", { mode: modeFromEnv(env), approvedAdmin: env[ENV.approvedAdmin] === "1", timing: CLI_FLEET_TIMING });
+}
+
 export function processIo(): CliIo {
   let fleet: Fleet | null = null;
   let transport: SpritesTransport | null = null;
@@ -40,7 +53,7 @@ export function processIo(): CliIo {
     cwd: process.cwd(),
     now: () => new Date(),
     sleep: (ms) => Bun.sleep(ms),
-    fleet: () => (fleet ??= createFleet(cliTransport({ env: process.env }), "cli", { mode: modeFromEnv(process.env), approvedAdmin: process.env[ENV.approvedAdmin] === "1" })),
+    fleet: () => (fleet ??= cliFleet(cliTransport({ env: process.env }), process.env)),
     spriteCli: () => spriteCli(),
     transport: () => (transport ??= cliTransport({ env: process.env })),
   };
