@@ -41,7 +41,8 @@ its `airlock` rows read directly) explains both failures:
   the desk on hg-dev did not answer it before the run ended (the door was stopped at about 10:32:40).
 - **Six airlock rejects** at 10:29:43.76, `logistics_answer` ×4 and `decisions` ×2: desk outputs for incidents
   800625 and 800627, which are not this door's (`$.incident_id: … is not a live incident of this door`). They are
-  older desk files that the fresh door read from the desk's outbox. They match the six banners in the run.
+  older desk files that the fresh door read from the desk's outbox: 800625 and 800627 are W1's own Setup B runs
+  against the same desk at 10:25 and 10:27 (`docs/facts/w1-setup-b.md`). They match the six banners in the run.
 - Other hops: `logistics_query` at 10:30:34.059 → `logistics_answer` at 10:31:00.809 (26.7 s). `resolve` at
   10:31:05.526 → `postmortem_ready` at 10:31:09.214 (3.7 s) → the `resolved` pages at 10:31:18.133.
 
