@@ -1045,14 +1045,21 @@ export function timingsOf(rec: Recorder, ctx: RunContext, results: BeatResult[],
   };
 }
 
-export function formatTable(results: readonly BeatResult[], header: string): string {
+/**
+ * The pass/fail table. The door's warning banners follow the verdict (at most five), since they say why a beat did not
+ * happen ("the glass sent no status within 60 s of the PIN").
+ */
+export function formatTable(results: readonly BeatResult[], header: string, banners: Timings["banners"] = []): string {
   const mark: Record<BeatStatus, string> = { pass: "PASS", fail: "FAIL", skip: "skip" };
   const w = Math.max(...results.map((r) => r.label.length));
   const lines = results.map((r) => `${mark[r.status].padEnd(5)}  ${(r.required ? "" : "(opt) ") + r.label}`.padEnd(w + 15) + r.detail);
   const req = results.filter((r) => r.required);
   const passed = req.filter((r) => r.status === "pass").length;
   const verdict = `${runPassed(results) ? "PASS" : "FAIL"}: ${passed}/${req.length} required beats passed`;
-  return [header, ...lines, verdict].join("\n");
+  const warns = banners.filter((b) => b.level === "warn");
+  const said = warns.slice(0, 5).map((b) => `door warned at ${b.at.slice(11, 19)}: ${b.text}`);
+  if (warns.length > 5) said.push(`and ${warns.length - 5} more warning(s) in the timings JSON`);
+  return [header, ...lines, verdict, ...said].join("\n");
 }
 
 // ---- the door's API ----------------------------------------------------------------------------
@@ -1381,7 +1388,7 @@ export async function checkOnce(args: BeatArgs, run: number, deps: CheckDeps = {
   const results = evaluateBeats(rec.events, done, rec);
   const timings = timingsOf(rec, done, results, { door: args.door, health, runs: args.runs, finishedAt: Date.now() });
   const header = `Beat checker · ${args.mode} · Setup ${args.setup} · run ${run}/${args.runs} · incident ${done.incidentId ?? "-"} · ${args.door}${timings.synthetic ? " · SYNTHETIC (fake door)" : ""}`;
-  return { results, timings, table: formatTable(results, header) };
+  return { results, timings, table: formatTable(results, header, timings.banners) };
 }
 
 function defaultOut(t: Timings): string {

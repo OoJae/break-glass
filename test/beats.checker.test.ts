@@ -21,6 +21,7 @@ import {
   doorApi,
   eventsFromView,
   evaluateBeats,
+  formatTable,
   incidentGlassOf,
   main,
   parseArgs,
@@ -602,6 +603,12 @@ describe("beat rules", () => {
     expect(at(1001 + PLAN_EDIT_BUDGET_MS, "child_a").status).toBe("fail");
     expect(at(2000, "child_b")).toMatchObject({ status: "fail", detail: expect.stringContaining("expected child_a") });
   });
+  test("the table shows at most five of the door's warnings, and no info banners", () => {
+    const at = iso(Date.parse("2026-11-29T15:26:56Z"));
+    const warns = Array.from({ length: 7 }, (_, i) => ({ at, level: "warn" as const, text: `warning ${i + 1}` }));
+    const table = formatTable([], "header", [{ at, level: "info", text: "reaped 1 glass computer(s)" }, ...warns]).split("\n");
+    expect(table.slice(2)).toEqual(["door warned at 15:26:56: warning 1", "door warned at 15:26:56: warning 2", "door warned at 15:26:56: warning 3", "door warned at 15:26:56: warning 4", "door warned at 15:26:56: warning 5", "and 2 more warning(s) in the timings JSON"]);
+  });
   test("with no incident every beat fails with the reason", () => {
     const ctx = ctxFor({ backends: null, incidentId: null, startError: "POST /api/demo → 503 not_available" });
     const r = evaluateBeats([], ctx, { ...clean, counts: { events: 0, responses: 0, transport: 0 } });
@@ -852,6 +859,8 @@ describe("against a fake door", () => {
     expect(out.timings.access_window.seconds).not.toBeNull();
     expect(out.table).toContain("SYNTHETIC");
     expect(out.table).toContain("PASS: 12/12 required beats passed");
+    // The door's warning banners follow the verdict, so a failed take says why without opening the JSON.
+    expect(out.table.split("\n").at(-1)).toMatch(/^door warned at \d\d:\d\d:\d\d: incident 800001: desk courier slow$/);
   });
 
   test("Setup A (Box, shelf push): the door's own 403s, the 200 during, and the local-model answer in Box are required and pass", async () => {
