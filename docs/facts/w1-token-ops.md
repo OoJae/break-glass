@@ -17,10 +17,11 @@ Measured 2026-11-29, 07:51–08:09 UTC. Nothing here is synthetic.
    - Each 16,777,216 B chunk takes 3.2–3.5 s whatever the stream count, so a stream carries about 5 MB/s, and throughput grew linearly up to 8 streams.
    - 4 streams (the spec's number) gave only 19.9 MB/s, which fails the rule.
    - At 38.6 MB/s the 2.58 GB shelf takes about 67 s. At 4 streams it would take about 130 s.
-2. **Every Fleet op works with the restricted token** on a `bgx-glass-d-` glass, at about 0.1–0.4 s door-side (table below).
+2. **Every Fleet op but fs/rename worked with the restricted token** on a `bgx-glass-d-` glass, at about 0.1–0.4 s door-side (table below).
+   - fs/rename is not shown to work door-side. Its one attempt answered HTTP 500 (`open /dev/shm/bg/probe: no such file or directory`), because the privileges POST just before it had wiped `/dev/shm` (§4). No later door-side rename was tried. The door's airlock writes rename every file, so fs/rename with the token is a pending live check (Setup A). Through the cli transport it works (W1 verifier's live birth, 09:03 UTC).
    - `/v1/usage` is refused (403).
    - The guard refuses checkpoint and non-fixed exec before any request.
-3. **No stall in 288 door-side attempts** (0 timeouts, 0 5xx), so whether the 3 s retry helps is still UNTESTED.
+3. **No stall in 288 door-side attempts** (0 timeouts; the one 5xx was that fs/rename 500, an error, not a stall), so whether the 3 s retry helps is still UNTESTED.
 4. **The token file** is `sprite:sprite`, mode 0400, 113 B. bg-door's exec sessions run as `sprite` (uid 1001, NoNewPrivs 1), so `tokenTransport()` can read it, and a hardened door service running as `sprite` will be able to as well.
 5. **A hardened service can use `/.sprite/api.sock`** (keep-awake works): Tasks GET 200, POST 201, PUT 200, DELETE 204, and Bun `fetch({unix})` 200.
 6. **The first privileges POST restarts a fresh glass and wipes `/dev/shm`**, even with no service running. The POST returns in 0.2 s; the wipe followed 0.7–1.5 s later in one run and more than 5 s later in another.
@@ -89,7 +90,7 @@ Not tried with this token: restore (glasses never restore, and the door has no d
   - Fleet: p50 100 ms, p95 109 ms, max 190 ms.
   - 30 s budget: p50 98 ms, p95 104 ms, max 109 ms.
   - Nothing took over 2.5 s.
-- **Across all 288 door-side attempts:** 0 timeouts and 0 5xx. The slow attempts were only the 16 MiB writes, which are slow by size.
+- **Across all 288 door-side attempts:** 0 timeouts, and one 5xx: the fs/rename 500 above (an immediate error about the wiped directory, not a stall). The slow attempts were only the 16 MiB writes, which are slow by size.
 - **So the retry was never exercised door-side.** The 4% stall rate was measured from the laptop (spike-fleet.md), and it did not show up from bg-door in this window.
 - **One laptop data point:** in spike 2, `PUT /services/probe` right after a privileges restart timed out twice at 3 s (both Fleet attempts), so the call failed. With a 20 s budget, the same PUT succeeded in spike 3.
 
@@ -178,3 +179,7 @@ sprite exec --no-stdin -s bg-door --env AGENT_HOME=/home/sprite/bg-door/spike/w1
 sprite exec ... --mode shm --id 910002 --out /home/sprite/bg-door/spike/w1-probe-shm.json
 ```
 The raw JSON reports stay on bg-door under `/home/sprite/bg-door/spike/`.
+
+## Since pass 1
+
+- The `--mode shm` run that measured §4 was removed from `scripts/w1-door-probe.ts` after the measurement: since contracts v2.1 the guard refuses a privileges policy on any glass (I-25, D32), so the Fleet can no longer send it. The script as run is at commit e461f1f.

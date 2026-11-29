@@ -100,6 +100,8 @@ describe("the guards refuse before any request", () => {
     ["a stray under bgx-glass-: anything but get or destroy", "door", (f) => f.writeFile("bgx-glass-spike9", "/home/sprite/bg/x", "x")],
     ["bg-door from the door itself", "door", (f) => f.get("bg-door")],
     ["bg-door's privileges policy, even from the CLI", "cli", (f) => f.setPolicy("bg-door", "privileges", PRIVILEGES)],
+    ["a privileges policy on a glass (I-25)", "door", (f) => f.setPolicy(GLASS, "privileges", PRIVILEGES)],
+    ["a privileges policy on a glass, even from the CLI (I-25)", "cli", (f) => f.setPolicy(RGLASS, "privileges", PRIVILEGES)],
     ["a name that is not a Sprite name", "door", (f) => f.get("bgx-glass-d-1/../../tokens")],
     ["an uppercase name", "door", (f) => f.create("bgx-glass-D-1207")],
     ["a service that is not hardened (I-24)", "door", (f) => f.putService(GLASS, "glass", { cmd: "bun", args: ["/home/sprite/bg/app/glass.js"], needs: [] })],
@@ -144,7 +146,7 @@ describe("stalls: idempotent calls get 3 s and one retry", () => {
     await expect(a.fleet.getPolicy(GLASS, "network")).rejects.toBeInstanceOf(TransportError);
     expect(a.seen).toHaveLength(2);
     const b = fleetOf([reply(409, { error: "conflict" })]);
-    await expect(b.fleet.setPolicy(GLASS, "privileges", PRIVILEGES)).rejects.toMatchObject({ name: "FleetError", status: 409, detail: "conflict" });
+    await expect(b.fleet.setPolicy(GLASS, "network", { rules: GLASS_EGRESS })).rejects.toMatchObject({ name: "FleetError", status: 409, detail: "conflict" });
     expect(b.seen).toHaveLength(1);
   });
 
@@ -222,6 +224,43 @@ describe("streams and services", () => {
     await again.fleet.putService(GLASS, "glass", def);
     const broken = fleetOf([reply(200, `${JSON.stringify({ type: "error", data: "Failed to start service: command not found" })}\n`)]);
     await expect(broken.fleet.putService(GLASS, "glass", def)).rejects.toMatchObject({ detail: "Failed to start service: command not found" });
+  });
+});
+
+describe("serviceStatus (GET …/services/{svc}, MEASURED on hg-dev 09:25 UTC)", () => {
+  const measured = (cmd: string, args: string[]) => ({
+    name: "bg-desk",
+    cmd,
+    args,
+    env: { AGENT_HOME: "/home/sprite/bg-desk/agent" },
+    dir: "/home/sprite/bg-desk",
+    needs: null,
+    state: { name: "bg-desk", status: "running", pid: 2693, started_at: "2026-11-29T08:00:48.693355575Z", next_restart_at: "0001-01-01T00:00:00Z" },
+  });
+
+  test("a running hardened service: status, pid, started_at and hardened; the env never comes back", async () => {
+    const def = hardenedService("/.sprite/bin/bun", ["run", "/home/sprite/bg-desk/app/desk.js", "serve"]);
+    const { fleet, seen } = fleetOf([reply(200, measured(def.cmd, def.args))]);
+    const st = await fleet.serviceStatus!("hg-dev", "bg-desk");
+    expect(st).toEqual({ status: "running", pid: 2693, started_at: "2026-11-29T08:00:48.693355575Z", hardened: true });
+    expect(JSON.stringify(st)).not.toContain("AGENT_HOME");
+    expect(seen[0]).toMatchObject({ method: "GET", path: "/v1/sprites/hg-dev/services/bg-desk", timeoutMs: 3_000 });
+  });
+
+  test("a service started without setpriv reads hardened: false; 404 is null; a stall is retried once", async () => {
+    const plain = fleetOf([reply(200, measured("/.sprite/bin/bun", ["run", "desk.js"]))]);
+    expect((await plain.fleet.serviceStatus!("hg-dev", "bg-desk"))?.hardened).toBe(false);
+    const missing = fleetOf([reply(404, "service not found: bg-desk")]);
+    expect(await missing.fleet.serviceStatus!("hg-dev", "bg-desk")).toBeNull();
+    const stalled = fleetOf([stall(), reply(404, "service not found: glass")]);
+    expect(await stalled.fleet.serviceStatus!(GLASS, "glass")).toBeNull();
+    expect(stalled.seen).toHaveLength(2);
+  });
+
+  test("the guard applies: hg-dev's ollama service is refused before any request", async () => {
+    const { fleet, seen } = fleetOf([]);
+    await expect(fleet.serviceStatus!("hg-dev", "ollama")).rejects.toBeInstanceOf(FleetRefusedError);
+    expect(seen).toHaveLength(0);
   });
 });
 

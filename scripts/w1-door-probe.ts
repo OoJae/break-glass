@@ -12,8 +12,9 @@
  * glass bgx-glass-d-<id> (refused if any bgx-glass- Sprite exists: one slot org-wide), and deletes it in `finally`.
  * The token file is stat'ed, never printed.
  *
- * --mode shm (a second, focused run): does a privileges POST restart a fresh glass and wipe /dev/shm, how long after
- * the POST, and do exec sessions and a hardened service see the files fs/write puts in /dev/shm?
+ * The privileges POST measured in docs/facts/w1-token-ops.md §4 (the `--mode shm` run, at commit e461f1f) is gone from
+ * this script: since contracts v2.1 the guard refuses a privileges policy on any glass (I-25, D32), so the Fleet can
+ * no longer send it.
  */
 import { randomBytes, createHash } from "node:crypto";
 import { readFileSync, statSync, writeFileSync } from "node:fs";
@@ -23,7 +24,6 @@ import {
   FIXED_COMMANDS,
   GLASS_EGRESS,
   PATHS,
-  PRIVILEGES,
   TEST_INCIDENT_RE,
   glassName,
   hardenedService,
@@ -58,7 +58,6 @@ const MIB = Number(args.get("mib") ?? 512);
 const STREAMS = (args.get("streams") ?? "1,4,8").split(",").map(Number);
 const STALL_N = Number(args.get("stall-n") ?? 60);
 const RUN_BUDGET_MS = Number(args.get("run-budget-s") ?? 150) * 1000;
-const MODE = args.get("mode") ?? "full";
 const NAME = glassName("demo", ID);
 
 const attempts: Attempt[] = [];
@@ -150,8 +149,6 @@ async function birthOps(fleet: Fleet): Promise<void> {
   phase = "ops";
   await op("policy_set network GLASS_EGRESS", () => fleet.setPolicy(NAME, "network", { rules: GLASS_EGRESS }));
   await op("policy_get network (read-back matches)", async () => networkPolicyMatches(await fleet.getPolicy(NAME, "network"), GLASS_EGRESS));
-  await op("policy_set privileges", () => fleet.setPolicy(NAME, "privileges", PRIVILEGES));
-  await op("policy_get privileges", () => fleet.getPolicy(NAME, "privileges"));
   const dir = "/dev/shm/bg/probe";
   await op("fs_write /dev/shm 0644", () => fleet.writeFile(NAME, `${dir}/a.txt`, "probe-bytes\n", { mode: "0644" }));
   await op("fs_read (bytes equal)", async () => new TextDecoder().decode((await fleet.readFile(NAME, `${dir}/a.txt`)) ?? new Uint8Array()) === "probe-bytes\n");
@@ -257,73 +254,6 @@ async function pushRun(fleet: Fleet, chunks: Uint8Array[], streams: number) {
   };
 }
 
-const SHM_SVC_SCRIPT = [
-  "d=/home/sprite/bg/svc; mkdir -p $d /dev/shm/bg/svc",
-  "{",
-  'echo "uid=$(id -u) user=$(id -un)"; grep -E \'^(NoNewPrivs|CapEff)\' /proc/self/status',
-  'echo "--- /dev/shm as the service sees it"; stat -c "dev=%d ino=%i" /dev/shm; df -h /dev/shm | tail -n 1; ls -la /dev/shm/bg/m/ 2>&1; cat /dev/shm/bg/m/1.txt 2>&1',
-  'echo "--- api.sock"; ls -l /.sprite/api.sock 2>&1',
-  "for spec in 'GET /v1/tasks' 'POST /v1/tasks {\"name\":\"bg-probe\",\"expire\":\"2m\"}' 'PUT /v1/tasks/bg-probe {\"expire\":\"2m\"}' 'GET /v1/tasks' 'DELETE /v1/tasks/bg-probe'; do",
-  '  set -- $spec; m=$1; p=$2; dd=${3:-}; echo "--- curl $m $p"',
-  '  if [ -n "$dd" ]; then curl -sS -m 3 --unix-socket /.sprite/api.sock -X "$m" -H "content-type: application/json" -d "$dd" -w " http=%{http_code}" "http://sprite$p" 2>&1; else curl -sS -m 3 --unix-socket /.sprite/api.sock -X "$m" -w " http=%{http_code}" "http://sprite$p" 2>&1; fi; echo',
-  "done",
-  'echo "--- bun fetch over the socket"; /.sprite/bin/bun -e \'fetch("http://sprite/v1/tasks",{unix:"/.sprite/api.sock"}).then(async r=>console.log(r.status,(await r.text()).slice(0,200))).catch(e=>console.log("error",e.message))\' 2>&1',
-  'echo "--- sudo -n true"; sudo -n true 2>&1; echo "sudo_rc=$?"',
-  '} > $d/report.tmp 2>&1; cp $d/report.tmp /dev/shm/bg/svc/report.txt; mv $d/report.tmp $d/report.txt; exec sleep 600',
-].join("\n");
-
-const text = (b: Uint8Array | null) => (b ? new TextDecoder().decode(b) : null);
-
-/** Does the privileges POST restart a fresh glass and wipe /dev/shm? Who sees fs/write's /dev/shm files? */
-async function shmProbe(fleet: Fleet) {
-  phase = "shm";
-  const out: Record<string, unknown> = {};
-  await fleet.writeFile(NAME, "/dev/shm/bg/m/0.txt", "zero\n", { mode: "0644" });
-  out.before_policies_readback = text(await fleet.readFile(NAME, "/dev/shm/bg/m/0.txt"));
-  await fleet.writeFile(NAME, "/dev/shm/bg/binder/f.txt", "f\n", { mode: "0644" });
-  const bm = await fleet.exec(NAME, [...FIXED_COMMANDS.binder_mount.argv]);
-  out.exec_sees_fs_write = bm.stdout.trim().split("\n");
-  out.cpu_before = (await fleet.exec(NAME, [...FIXED_COMMANDS.cpu_stat.argv])).stdout.split("\n")[0];
-  await fleet.setPolicy(NAME, "network", { rules: GLASS_EGRESS });
-  out.network_readback_ok = networkPolicyMatches(await fleet.getPolicy(NAME, "network"), GLASS_EGRESS);
-  out.marker_after_network = text(await fleet.readFile(NAME, "/dev/shm/bg/m/0.txt"));
-  const t0 = performance.now();
-  await fleet.setPolicy(NAME, "privileges", PRIVILEGES);
-  out.privileges_post_ms = Math.round(performance.now() - t0);
-  const timeline: Array<{ t_ms: number; marker: string; exec: string }> = [];
-  let goneSince: number | null = null;
-  while (performance.now() - t0 < 25_000) {
-    const t = Math.round(performance.now() - t0);
-    const marker = await fleet.readFile(NAME, "/dev/shm/bg/m/0.txt").then((b) => (b ? "present" : "gone"), (e: Error) => `error ${e.message.slice(0, 80)}`);
-    const exec = await fleet.exec(NAME, [...FIXED_COMMANDS.cpu_stat.argv]).then((r) => (r.exitCode === 0 ? r.stdout.split("\n")[0]! : `exit ${r.exitCode}`), (e: Error) => `error ${e.message.slice(0, 80)}`);
-    timeline.push({ t_ms: t, marker, exec });
-    if (marker === "gone" && exec.startsWith("usage_usec")) goneSince ??= t;
-    if (goneSince !== null && t - goneSince > 3_000) break;
-    await Bun.sleep(250);
-  }
-  out.after_privileges = timeline;
-  await fleet.writeFile(NAME, "/dev/shm/bg/m/1.txt", "one\n", { mode: "0644" });
-  out.write_after_restart_readback = text(await fleet.readFile(NAME, "/dev/shm/bg/m/1.txt"));
-  await Bun.sleep(5_000);
-  out.write_after_restart_5s_later = text(await fleet.readFile(NAME, "/dev/shm/bg/m/1.txt"));
-  await fleet.putService(NAME, "probe", hardenedService("bash", ["-c", SHM_SVC_SCRIPT]));
-  const s0 = performance.now();
-  let disk: string | null = null;
-  let shm: string | null = null;
-  while (performance.now() - s0 < 20_000 && (disk === null || shm === null)) {
-    disk ??= text(await fleet.readFile(NAME, "/home/sprite/bg/svc/report.txt").catch(() => null));
-    shm ??= text(await fleet.readFile(NAME, "/dev/shm/bg/svc/report.txt").catch(() => null));
-    await Bun.sleep(500);
-  }
-  out.service_report_on_disk = disk;
-  out.service_report_in_shm_seen_by_fs_read = shm === null ? null : shm === disk ? "same as disk" : shm;
-  out.service_report_ms = Math.round(performance.now() - s0);
-  out.exec_view_after = (await fleet.exec(NAME, [...FIXED_COMMANDS.binder_mount.argv])).stdout.trim().split("\n");
-  out.marker_1_after_service = text(await fleet.readFile(NAME, "/dev/shm/bg/m/1.txt"));
-  await fleet.stopService(NAME, "probe").catch(() => undefined);
-  return out;
-}
-
 async function main(): Promise<void> {
   const report: Record<string, unknown> = { probe: "w1-door-probe", glass: NAME, started_at: new Date().toISOString(), bun: Bun.version, synthetic: false };
   report.token_file = tokenFileFacts();
@@ -338,17 +268,13 @@ async function main(): Promise<void> {
 
   phase = "data";
   const d0 = performance.now();
-  const chunks = MODE === "shm" ? [] : Array.from({ length: Math.round((MIB * 1024 * 1024) / CHUNK_BYTES) }, () => new Uint8Array(randomBytes(CHUNK_BYTES)));
+  const chunks = Array.from({ length: Math.round((MIB * 1024 * 1024) / CHUNK_BYTES) }, () => new Uint8Array(randomBytes(CHUNK_BYTES)));
   report.random_data = { chunks: chunks.length, chunk_bytes: CHUNK_BYTES, ms: Math.round(performance.now() - d0) };
 
   phase = "create";
   const created = await op("create", () => quick.create(NAME));
   try {
     if (!created) throw new Error("create failed");
-    if (MODE === "shm") {
-      report.shm = await shmProbe(quick);
-      return;
-    }
     await birthOps(quick);
     report.stalls = await stallProbe(quick, long);
     const runs = [];

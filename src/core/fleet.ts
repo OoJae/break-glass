@@ -29,7 +29,6 @@ import { tmpdir } from "node:os";
 import { join, posix } from "node:path";
 import { ledger } from "./ledger.ts";
 import {
-  DOOR_SPRITE,
   ENV,
   EXEC_STDIN_MAX_BYTES,
   FIXED_COMMANDS,
@@ -54,6 +53,7 @@ import {
   type NetworkRule,
   type PolicyKind,
   type ServiceDef,
+  type ServiceStatus,
   type SpriteFs,
   type SpriteInfo,
   type SpritesRequest,
@@ -151,7 +151,7 @@ const READ_ONLY_COMMANDS: ReadonlySet<FixedCommandId> = new Set([
   "cpu_stat",
 ]);
 /** Reads that leave no ledger row when they succeed (the courier polls every 500 ms). */
-const QUIET_OPS: ReadonlySet<FleetOp> = new Set(["list", "get", "fs_read", "fs_list", "policy_get", "usage"]);
+const QUIET_OPS: ReadonlySet<FleetOp> = new Set(["list", "get", "fs_read", "fs_list", "policy_get", "service_get", "usage"]);
 const POLICY_KINDS: ReadonlySet<string> = new Set(["network", "privileges", "resources"]);
 /** Sprite and service names: lowercase letters, digits and dashes (uppercase gets a 400, MEASURED). */
 const NAME_RE = /^[a-z0-9][a-z0-9-]{0,62}$/;
@@ -702,17 +702,15 @@ export function createFleet(
     },
 
     async setPolicy(name, kind, body) {
-      allow(name, "policy_set");
+      // The guard refuses a privileges policy on any glass and on bg-door once it knows the kind (I-25).
+      allow(name, "policy_set", { policy: kind });
       if (!POLICY_KINDS.has(kind)) throw new FleetRefusedError(`unknown policy ${JSON.stringify(kind)}`);
-      if (name === DOOR_SPRITE && kind === "privileges") {
-        throw new FleetRefusedError("bg-door's privileges policy was set once at 06:23 UTC and is never changed: a change restarts or kills its services");
-      }
       const req: SpritesRequest = { method: "POST", path: sp(name, `/policy/${kind}`), json: body };
       accept(await send({ op: "policy_set", sprite: name, req, timeoutMs: t.stallMs, retry: true }), "policy_set", name, [200, 204]);
     },
 
     async getPolicy(name, kind: PolicyKind) {
-      allow(name, "policy_get");
+      allow(name, "policy_get", { policy: kind });
       if (!POLICY_KINDS.has(kind)) throw new FleetRefusedError(`unknown policy ${JSON.stringify(kind)}`);
       const res = await send({ op: "policy_get", sprite: name, req: { method: "GET", path: sp(name, `/policy/${kind}`) }, timeoutMs: t.stallMs, retry: true });
       if (res.status === 404) return null;
@@ -744,6 +742,14 @@ export function createFleet(
       const res = accept(await send({ op: "service_stop", sprite: name, req, timeoutMs: t.stopMs, retry: true }), "service_stop", name, [200]);
       const err = streamError(res);
       if (err) throw new FleetError("service_stop", name, res.status, err);
+    },
+
+    async serviceStatus(name, service) {
+      allow(name, "service_get", { service });
+      const req: SpritesRequest = { method: "GET", path: sp(name, `/services/${serviceName(service)}`) };
+      const res = await send({ op: "service_get", sprite: name, req, timeoutMs: t.stallMs, retry: true });
+      if (res.status === 404) return null;
+      return serviceStatusOf(jsonOf(accept(res, "service_get", name, [200])), name);
     },
 
     async checkpoint(name, comment) {
@@ -781,6 +787,25 @@ export function createFleet(
     },
   };
   return fleet;
+}
+
+/**
+ * GET …/services/{svc} as a ServiceStatus. MEASURED (hg-dev, 09:25 UTC): the definition {cmd, args, env, dir, needs}
+ * plus state {status, pid, started_at}. Only the state and isHardened() of the definition leave this function, so
+ * a service's env never travels through the port.
+ */
+export function serviceStatusOf(body: unknown, sprite: string): ServiceStatus {
+  const b = (body ?? {}) as { cmd?: unknown; args?: unknown; needs?: unknown; state?: { status?: unknown; pid?: unknown; started_at?: unknown } };
+  const state = b.state;
+  if (!state || typeof state.status !== "string") throw new FleetError("service_get", sprite, 200, "the answer has no state.status");
+  const args = Array.isArray(b.args) ? b.args.filter((a): a is string => typeof a === "string") : [];
+  const needs = Array.isArray(b.needs) ? b.needs.filter((n): n is string => typeof n === "string") : [];
+  return {
+    status: state.status,
+    pid: typeof state.pid === "number" ? state.pid : null,
+    started_at: typeof state.started_at === "string" ? state.started_at : null,
+    hardened: typeof b.cmd === "string" && isHardened({ cmd: b.cmd, args, needs }),
+  };
 }
 
 /** A directory tree on another Sprite as a SpriteFs (the courier's view of a glass or the desk). A missing directory lists as []. */

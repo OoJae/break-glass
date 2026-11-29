@@ -4,7 +4,7 @@
  * a test that the guard refuses something needs no transport.
  */
 import { FleetError, FleetRefusedError } from "../../../src/core/fleet.ts";
-import { fleetOpAllowed, type ExecResult, type Fleet, type FleetOp, type FleetOpContext, type FsEntry, type PolicyKind, type ServiceDef, type SpriteInfo } from "../../../src/shared/contracts.ts";
+import { fleetOpAllowed, isHardened, type ExecResult, type Fleet, type FleetOp, type FleetOpContext, type FsEntry, type PolicyKind, type ServiceDef, type ServiceStatus, type SpriteInfo } from "../../../src/shared/contracts.ts";
 
 export interface FakeSprite {
   info: SpriteInfo;
@@ -118,12 +118,12 @@ export function fakeFleet(opts: { actor?: "door" | "cli"; now?: () => Date; exec
       if (o.recursive) for (const p of [...files.keys()]) if (p.startsWith(`${path}/`)) files.delete(p);
     },
     async setPolicy(name, kind, body) {
-      const h = step("policy_set", name, {}, { kind, body });
+      const h = step("policy_set", name, { policy: kind }, { kind, body });
       if (h.answered) return;
       sprite(name, "policy_set").policies[kind] = structuredClone(body);
     },
     async getPolicy(name, kind) {
-      const h = step("policy_get", name, {}, { kind });
+      const h = step("policy_get", name, { policy: kind }, { kind });
       if (h.answered) return h.value;
       return structuredClone(sprite(name, "policy_get").policies[kind] ?? null);
     },
@@ -137,6 +137,12 @@ export function fakeFleet(opts: { actor?: "door" | "cli"; now?: () => Date; exec
     },
     async stopService(name, service) {
       step("service_stop", name, { service }, {});
+    },
+    async serviceStatus(name, service) {
+      const h = step("service_get", name, { service }, {});
+      if (h.answered) return h.value as ServiceStatus | null;
+      const def = sprite(name, "service_get").services.get(service);
+      return def ? { status: "running", pid: 1000, started_at: now().toISOString(), hardened: isHardened(def) } : null;
     },
     async checkpoint(name) {
       step("checkpoint", name, {}, {});
