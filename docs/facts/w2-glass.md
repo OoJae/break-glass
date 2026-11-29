@@ -76,6 +76,11 @@ Code at 3b239c0. Tests on hg-dev (`~/dev-w2`, synced 11:44 UTC, Bun 1.4.4): `bun
 test/contracts test/airlock-io` → 275 pass, 0 fail (69.2 s); `bunx tsc --noEmit -p tsconfig/w2.json` → exit 0. The same
 275 pass on the laptop (Bun 1.4.5).
 
+Re-run at 4f54c1c (one more gateway test), 12:14 UTC: 276 pass, 0 fail (74.4 s), tsc exit 0, render `cmp` equal with the
+sha256 below. From 11:50 to 12:13 every upload of the full tree (4.5 MB) to hg-dev failed (`i/o timeout` with stdin
+attached, `failed to connect: EOF`, `fs/write` timing out awaiting headers), so this run synced only `src test demo
+tsconfig tsconfig.json package.json bun.lock` (872 KB). Nothing these tests read lies outside them.
+
 `render --seed demo/binder.seed.json --incident test/fixtures/glass/incident.json`, two runs on hg-dev: `cmp` equal,
 2,305 bytes, sha256 `7c2a367f5e798a4cf8e79b1013b6b620ecaa459f1b5544c0bab41a7487bb02a7`. The laptop gives the same sha256,
 and so does the code before this round (22c5cca) on the same seed: the section-aware diff does not change the demo sheet.
