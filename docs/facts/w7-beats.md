@@ -114,6 +114,28 @@ released 11:02:29Z; `GET /v1/sprites/bgx-glass-d-800660` → `{"error":"sprite n
   went to the glass, then `resolve` at 11:02:00.321. The edit never reached the glass in the 52 s between the request
   (about 11:01:08) and Resolve.
 
+## Live Setup B, a birth retry (the integration step's run, 14:09:05–14:11:38, incident 800849)
+
+The integration step ran the checker at 1c87e92 against the laptop door. The door's birth rows
+(`~/.bg/door/agent/ledger.db`, read after the run):
+
+| UTC | Row |
+|---|---|
+| 14:09:07.394 | create `bgx-glass-d-800849`, ok in 931 ms |
+| 14:09:13.579 | egress_set, **policy_failed** in 6,184 ms |
+| 14:09:15.698 | delete and confirm_404 of `bgx-glass-d-800849`, ok |
+| 14:09:16.729 | create `bgx-glass-d-800849-2`, ok in 1,030 ms; then egress_set, egress_readback, push and service, all ok |
+| 14:09:30.480 | first_status (the ER sheet) of `-2`, 8,981 ms after its service PUT: 25.4 s after the PIN |
+| 14:11:26.275 | delete and confirm_404 of `bgx-glass-d-800849-2`, ok |
+
+The checker took the first glass row it saw, the destroyed attempt, for the incident's glass. It printed "postmortem
+written 126.6 s after the glass was deleted" (a false fail), "glass deleted -121.9 s after Resolve ·
+bgx-glass-d-800849 lived 8 s" (a pass for the wrong glass), the during probe "out of order: probed 14.8 s after the
+delete", and an access window of 8 s. 1ea031e takes the glass the incident summary names last (the door named `-2`),
+else the attempt born last; the window runs from the first birth to that glass's 404, and a born attempt that never
+reads gone fails the glass-gone beat. `test/beats.checker.test.ts` replays this run's shape. It has not run live since:
+a birth retry cannot be forced.
+
 ## Where the PIN → ER sheet time went (the door's birth rows)
 
 `ms` per step and `t_ms` since the PIN, from the `birth` rows of `~/.bg/door/agent/ledger.db`:
@@ -145,11 +167,13 @@ calls.
 `./break-glass report --ledger ~/.bg/door/agent/ledger.db --out scratch/metrics-dev-live` after the two runs: 18
 records, 0 synthetic, `m1.births` 2, `m1.pin_to_er_sheet_s` p50 14.92 (nearest rank of 14.9 and 21.6),
 `m1.confirmed_404` 2, `m9.glass_out_bytes` 6,950 in 18 files, `m9.provider_bytes_out` 0, `m2.box_writes_outside_window`
-0. `docs/submission/captions.md` is generated from it with `--draft yes`; the four placeholders without a record are
-`m7.live_run_s`, `m8.search_from_memory_s` and `m10.canary_hits`. The first two are the desk's own records
-(`src/desk/metrics.ts`), which `./break-glass report --from-desk` pulls from the desk's `reports/metrics.json`; this
-report was run without it. At 12:16:57 UTC the hg-dev desk's `/home/sprite/bg-desk/reports/` held only `audit.json`
-(10:50), so `--from-desk` would add nothing yet. `m10.canary_hits` needs the probe report.
+0. `docs/submission/captions.md` is generated from it with `--draft yes`; its four placeholders without a record use
+three keys: `m7.live_run_s`, `m8.search_from_memory_s` and `m10.canary_hits` (value and n). The first two are the
+desk's own records (`src/desk/metrics.ts`), which `./break-glass report --from-desk` pulls from the desk's
+`reports/metrics.json`; this report was run without it. The desk writes that file only when its `metrics` command runs
+(`bun run src/desk/main.ts metrics`). At 12:16:57 UTC the hg-dev desk's `/home/sprite/bg-desk/reports/` held only
+`audit.json` (10:50), and at 15:07:58 UTC still only `audit.json` (12:34), so `--from-desk` would add nothing yet.
+`m10.canary_hits` needs the probe report.
 
 The draft was generated again at 12:17:23 UTC from the same report, for the fix round's caption text (the fake Box
 label on `resolve` and `model_answer`, "Only a computer named bgx-glass-… can open the binder", "Family drills: N").
