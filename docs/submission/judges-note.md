@@ -16,14 +16,14 @@ binder arrives. It holds the binder in RAM and writes the ER sheet with code. Bo
 desk knows the city and never touches Box. Only typed records cross between glass and desk, and the door checks each
 one.
 
-Live in the filmed take: ⟨fill: the connectors it used live⟩. Simulated: ⟨fill, or "nothing"⟩, labeled on screen.
+Live in the filmed take (Setup A, incident 2252): Box, TypeSafe (Jev) and Pinecone. Simulated: nothing. Pushover is
+connected and test-paged our two phones, but the take used the page's own phones; no Apify run happened in the take.
 
 What we do not claim:
 - A memory cap: the memory policy is accepted but not enforced.
 - Measured costs: they are estimates from each glass's `cpu.stat`.
 - One glass per binder: one Box connection serves demo glasses too, so the Box account sees only Demo Family.
 - Box versions: the free Box plans show only who saved a file last.
-- Setup B, if filmed: a laptop door, and our development Sprite as the desk, with open egress.
 - Safety from a taken-over door: it could create a glass with its token, nothing would page anyone, and the reaper
   deletes it after 30 minutes at the earliest, or never. The org owner can exec into any Sprite.
 

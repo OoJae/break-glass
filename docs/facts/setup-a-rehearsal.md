@@ -77,3 +77,15 @@ glass, as the agent.
 - **Box free plan:** no version history (Box answers that versions cannot be retrieved, and the badge stops at V2), and
   the gateway's Box connector does not forward folder collaborations, so the people's Box ids were read from each
   person's own Box session.
+
+## The filmed take (incident 2252, 20:51–20:55 UTC)
+
+The video is this run, recorded by the capture rig through `sprite proxy` (the door's URL stayed private), on the same
+deployed build (`c4f0f4a`) with the real Box: **16 of 16 required beats**. ER sheet 10.8 s after the PIN; Ada's edit
+(an upload from her own Box account) paged her as #1 about 6.5 s after the upload; the local model's answer was written
+to Box after 59.5 s; Resolve → glass deleted (404) in 8.7 s, after 182 s alive; 0 of 30 Box writes outside the access
+window; 391 events and 15 responses valid. Two earlier attempts did not count: incident 2243 failed when the glass's
+first Box write failed (`box_write_failed`, cause not found; the next run wrote normally), and one attempt never started
+because the tunnel stalled. The captions come from `docs/metrics/metrics.json`, built from a consistent copy of bg-door's
+ledger (`report --prod --ledger <copy> --from-desk`); the logistics and disclosure captions were edited by hand to drop
+numbers that do not exist for Setup A (no Apify live run, no canary probe).
