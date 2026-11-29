@@ -3,7 +3,9 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { deployApp, type AppTarget, type Check } from "../src/cli/deploy.ts";
-import { deckFiles, deployDesk, deskConfigFiles, deskServiceDef, jevFixtureFiles, DESK_JEV_FIXTURES } from "../src/cli/desk.ts";
+import { deckFiles, deployDesk, DESK_ENV_FILE, deskConfigFiles, deskServiceDef, jevFixtureFiles, DESK_JEV_FIXTURES } from "../src/cli/desk.ts";
+import { deskSettings } from "../src/cli/deploy-cmd.ts";
+import { parseArgs } from "../src/cli/args.ts";
 import { loadFamily } from "../src/cli/devhome.ts";
 import { REPO_ROOT } from "../src/cli/io.ts";
 import { hardenedService, isHardened, PATHS, V, type ServiceDef } from "../src/shared/contracts.ts";
@@ -169,14 +171,41 @@ describe("deployApp", () => {
 });
 
 describe("the desk", () => {
-  test("every desk service the CLI defines runs through SERVICE_HARDENING", () => {
-    for (const def of [deskServiceDef("dev"), deskServiceDef("prod")]) {
-      expect(isHardened(def)).toBe(true);
-      expect(def.args).toContain(PATHS.bun);
-    }
-    expect(deskServiceDef("dev").env).toMatchObject({ BG_MODE: "dev", BG_JEV: "fixtures", AGENT_HOME: PATHS.desk.agentHome });
-    expect(deskServiceDef("prod").env).toMatchObject({ BG_MODE: "prod", BG_JEV: "live" });
+  test("every desk service the CLI defines runs through SERVICE_HARDENING; prod's one fixed definition sources desk.env", () => {
+    for (const def of [deskServiceDef("dev"), deskServiceDef("prod")]) expect(isHardened(def)).toBe(true);
+    // hg-dev keeps the definition it has had all day (a PUT over an existing service changes nothing)
+    expect(deskServiceDef("dev").args).toContain(PATHS.bun);
+    expect(deskServiceDef("dev").env).toEqual({ BG_MODE: "dev", BG_JEV: "fixtures", BG_DESK_ROOT: PATHS.desk.root, AGENT_HOME: PATHS.desk.agentHome });
+    const prod = deskServiceDef("prod");
+    expect(prod.env).toBeUndefined();
+    expect(prod.args.slice(-3)).toEqual(["bash", "-c", `set -a && . ${DESK_ENV_FILE} && exec ${PATHS.bun} run ${PATHS.desk.bundle} serve`]);
     expect(isHardened(hardenedService("x", []))).toBe(true);
+  });
+
+  test("deploy desk --prod: desk.env holds the Jev backend (fixtures until --jev live), read back and rolled back with the bundle", async () => {
+    const flags = new Set(["prod"]);
+    expect(deskSettings(parseArgs(["desk", "--prod"], flags))).toEqual({ jev: "fixtures" });
+    expect(deskSettings(parseArgs(["desk", "--prod", "--jev", "live", "--city", "off"], flags))).toEqual({ jev: "live", city: "off" });
+    expect(() => deskSettings(parseArgs(["desk", "--prod", "--jev", "typesafe"], flags))).toThrow("--jev must be fixtures | live");
+    const fleet = fakeFleet({ sprites: [sprite("bgx-desk")] });
+    const desk = (b: string) => dec(fleet.files.get(`bgx-desk:${b}`));
+    const lines: string[] = [];
+    const first = await deployDesk(fleet, { mode: "prod", families: [DEMO], bundle: enc("DESK"), jevDir: join(REPO_ROOT, "test/fixtures/none") }, { ...quiet, log: (l) => lines.push(l) });
+    expect(first.ok).toBe(true);
+    expect(desk(DESK_ENV_FILE)).toBe(`BG_MODE=prod\nBG_JEV=fixtures\nBG_DESK_ROOT=${PATHS.desk.root}\nAGENT_HOME=${PATHS.desk.agentHome}\n`);
+    expect(lines[0]).toContain(`Jev fixtures (${DESK_ENV_FILE})`);
+    // the switch to live is a redeploy: the same definition, a new desk.env
+    const live = await deployDesk(fleet, { mode: "prod", families: [DEMO], bundle: enc("DESK 2"), settings: { jev: "live" }, jevDir: join(REPO_ROOT, "test/fixtures/none") }, quiet);
+    expect(live.ok).toBe(true);
+    expect(desk(DESK_ENV_FILE)).toContain("BG_JEV=live\n");
+    const puts = fleet.calls.filter((c) => c.op === "service_put").map((c) => c.ctx.def);
+    expect(puts).toEqual([deskServiceDef("prod"), deskServiceDef("prod")]);
+    // a check that fails puts the previous desk.env back with the previous bundle
+    const failing = { ...fleet, readFile: async (name: string, path: string) => (path === PATHS.desk.bundle && dec(fleet.files.get(`bgx-desk:${path}`)) === "DESK 3" ? enc("TRUNCATED") : fleet.readFile(name, path)) };
+    const back = await deployDesk(failing, { mode: "prod", families: [DEMO], bundle: enc("DESK 3"), settings: { jev: "fixtures" } }, quiet);
+    expect(back).toMatchObject({ ok: false, rolledBack: true });
+    expect(desk(DESK_ENV_FILE)).toContain("BG_JEV=live\n");
+    expect(desk(PATHS.desk.bundle)).toBe("DESK 2");
   });
 
   test("W6's decks are validated and deployed under their deck_id; anything not named deck-*.json is left out", () => {
@@ -203,7 +232,7 @@ describe("the desk", () => {
     expect(r.ok).toBe(true);
     expect(r.detail).toContain("4 files read back");
     expect(at(fleet, CONFIG)).toBe(dec(deskConfigFiles([DEMO])[0]!.data));
-    expect(lines[0]).toBe("hg-dev: 1 desk configs (demo.json), 3 decks (deck-01.json, deck-02.json, deck-03.json), 0 recorded Jev answers");
+    expect(lines[0]).toBe("hg-dev: 1 desk configs (demo.json), 3 decks (deck-01.json, deck-02.json, deck-03.json), 0 recorded Jev answers, Jev fixtures");
     expect(lines[1]).toContain('the fixtures backend answers synthetically (model "fixtures")');
   });
 

@@ -10,7 +10,6 @@ import {
   doorFiles,
   doorHealth,
   doorServiceDef,
-  envFileText,
   HEALTH_ARGV,
   parseHealth,
   SHELF_MANIFEST_PATH,
@@ -18,7 +17,8 @@ import {
   type DoorBackendChoice,
   type DoorSources,
 } from "../src/cli/door.ts";
-import { loadFamily } from "../src/cli/devhome.ts";
+import { envFileText } from "../src/cli/deploy.ts";
+import { DEMO_SEED_SOURCE, loadFamily } from "../src/cli/devhome.ts";
 import { REPO_ROOT } from "../src/cli/io.ts";
 import { backendsFromEnv, isHardened, PATHS, type ExecResult } from "../src/shared/contracts.ts";
 import { execOk, fakeFleet, sprite } from "./fixtures/cli/fakes.ts";
@@ -37,7 +37,7 @@ function sources(): DoorSources {
   writeFileSync(join(dir, "public/drill.html"), "<!doctype html>");
   writeFileSync(join(dir, "public/js/render.js"), "export {}");
   writeFileSync(join(dir, "glass.js"), "GLASS");
-  return { publicDir: join(dir, "public"), glassBundle: join(dir, "glass.js"), fakeSeed: join(REPO_ROOT, "demo/binder.seed.json"), demoFamily: DEMO, family: null };
+  return { publicDir: join(dir, "public"), glassBundle: join(dir, "glass.js"), fakeSeed: DEMO_SEED_SOURCE, demoFamily: DEMO, family: null };
 }
 const doorFleet = (exec: (argv: readonly string[]) => ExecResult = () => execOk(HEALTHY), extra: Parameters<typeof fakeFleet>[0] = {}) =>
   fakeFleet({ sprites: [{ ...sprite("bg-door"), url: `${DOOR_URL}/` }], exec: (_n, argv) => exec(argv), ...extra });

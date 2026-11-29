@@ -47,6 +47,19 @@ export interface DeployOptions {
   sleep?: (ms: number) => Promise<void>;
 }
 
+/**
+ * An env file a fixed service definition sources (`set -a && . <file>`): door.env, desk.env. Every value is a path, a
+ * URL, an enum or a connection list, so a shell can source it as it is; anything else throws.
+ */
+export function envFileText(env: Record<string, string>): string {
+  for (const [k, v] of Object.entries(env)) {
+    if (!/^[A-Z_][A-Z0-9_]*$/.test(k) || !/^[A-Za-z0-9_.:/,=+@-]*$/.test(v)) throw new Error(`env ${k}: the value has a character an env file cannot hold safely`);
+  }
+  return `${Object.entries(env)
+    .map(([k, v]) => `${k}=${v}`)
+    .join("\n")}\n`;
+}
+
 /** The cli transport spawns at most 4 `sprite api` processes at once (§4.1). */
 const PARALLEL = 4;
 export const SERVICE_SETTLE_MS = 3_000;

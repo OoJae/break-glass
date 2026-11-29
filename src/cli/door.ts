@@ -32,7 +32,7 @@ import {
 } from "../shared/contracts.ts";
 import { UsageError } from "./args.ts";
 import { parseFamily } from "./devhome.ts";
-import { deployApp, type AppFile, type Check, type DeployOptions, type DeployResult } from "./deploy.ts";
+import { deployApp, envFileText, type AppFile, type Check, type DeployOptions, type DeployResult } from "./deploy.ts";
 
 export const DOOR_SERVICE = "door";
 export const DOOR_PORT = 8080;
@@ -89,16 +89,6 @@ export const DOOR_ENV_FILE = `${PATHS.door.app}/door.env`;
  */
 export function doorServiceDef(): ServiceDef {
   return hardenedService("bash", ["-c", `set -a && . ${DOOR_ENV_FILE} && exec ${PATHS.bun} run ${PATHS.door.bundle} serve`], { dir: PATHS.door.root, http_port: DOOR_PORT });
-}
-
-/** door.env: every value is a path, a URL, an enum or a connection list, so a shell can source it as it is. */
-export function envFileText(env: Record<string, string>): string {
-  for (const [k, v] of Object.entries(env)) {
-    if (!/^[A-Z_][A-Z0-9_]*$/.test(k) || !/^[A-Za-z0-9_.:/,=+@-]*$/.test(v)) throw new Error(`door env ${k}: the value has a character door.env cannot hold safely`);
-  }
-  return `${Object.entries(env)
-    .map(([k, v]) => `${k}=${v}`)
-    .join("\n")}\n`;
 }
 
 /** Every file under `dir`, as paths relative to it, sorted. */
@@ -191,7 +181,8 @@ export async function shelfOnDoor(fleet: Fleet): Promise<ShelfBackend> {
   return V.shelfManifest.check(JSON.parse(new TextDecoder().decode(raw))).ok ? "push" : "off";
 }
 
-function pick<T extends string>(value: string | undefined, allowed: readonly T[], fallback: T, flag: string): T {
+/** A --flag's value from a fixed set, or the fallback when it is not given. */
+export function pick<T extends string>(value: string | undefined, allowed: readonly T[], fallback: T, flag: string): T {
   if (value === undefined) return fallback;
   if (!(allowed as readonly string[]).includes(value)) throw new UsageError(`--${flag} must be ${allowed.join(" | ")}`);
   return value as T;

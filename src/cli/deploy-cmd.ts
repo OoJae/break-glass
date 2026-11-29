@@ -1,12 +1,12 @@
 /** `./break-glass deploy desk --dev|--prod` and `deploy door --prod` (BUILD_SPEC §5 W5). */
 import { join } from "node:path";
-import { DESK_SPRITE, ENV, type FamilyConfig } from "../shared/contracts.ts";
+import { DESK_SPRITE, ENV, JEV_BACKENDS, type FamilyConfig } from "../shared/contracts.ts";
 import { flagValue, intFlag, targetMode, UsageError, type Args } from "./args.ts";
 import { buildBundle } from "./bundle.ts";
 import type { DeployResult } from "./deploy.ts";
-import { deployDesk, deployDeskFromHome } from "./desk.ts";
-import { DEMO_FAMILY_SOURCE, loadFamily } from "./devhome.ts";
-import { chooseBackends, deployDoor, withBoxUsers } from "./door.ts";
+import { DESK_CITIES, deployDesk, deployDeskFromHome, type DeskSettings } from "./desk.ts";
+import { DEMO_FAMILY_SOURCE, DEMO_SEED_SOURCE, loadFamily } from "./devhome.ts";
+import { chooseBackends, deployDoor, pick, withBoxUsers } from "./door.ts";
 import { userPath, type CliIo, type Command } from "./io.ts";
 
 export function printDeploy(io: CliIo, r: DeployResult): number {
@@ -27,11 +27,18 @@ async function bundleBytes(args: Args, io: CliIo, name: "desk" | "door"): Promis
   return new Uint8Array(await Bun.file(path).arrayBuffer());
 }
 
+/** desk.env's settings: Jev on fixtures until the TypeSafe connector exists (`--jev live` then), city memory as the desk defaults. */
+export function deskSettings(args: Args): DeskSettings {
+  const city = flagValue(args, "city");
+  return { jev: pick(flagValue(args, "jev"), JEV_BACKENDS, "fixtures", "jev"), ...(city ? { city: pick(city, DESK_CITIES, "pinecone", "city") } : {}) };
+}
+
 export async function deskProd(args: Args, io: CliIo): Promise<DeployResult> {
   if (!(await io.fleet().get(DESK_SPRITE))) throw new Error(`${DESK_SPRITE} does not exist: it needs the card (a 4th Sprite); run ./break-glass init --prod once it is added`);
+  const settings = deskSettings(args);
   const { demo, real } = prodFamilies(args, io);
   const bundle = await bundleBytes(args, io, "desk");
-  return deployDesk(io.fleet(), { mode: "prod", families: real ? [real, demo] : [demo], bundle }, { log: (l) => io.out(`  ${l}`) });
+  return deployDesk(io.fleet(), { mode: "prod", families: real ? [real, demo] : [demo], bundle, settings }, { log: (l) => io.out(`  ${l}`) });
 }
 
 async function doorProd(args: Args, io: CliIo): Promise<DeployResult> {
@@ -55,13 +62,13 @@ async function doorProd(args: Args, io: CliIo): Promise<DeployResult> {
   const glass = await buildBundle("glass");
   const door = await bundleBytes(args, io, "door");
   const dist = join(glass.path, "..");
-  const sources = { publicDir: join(dist, "public"), glassBundle: glass.path, fakeSeed: userPath(io, "demo/binder.seed.json"), demoFamily: demo, family: real };
+  const sources = { publicDir: join(dist, "public"), glassBundle: glass.path, fakeSeed: DEMO_SEED_SOURCE, demoFamily: demo, family: real };
   return deployDoor(fleet, { bundle: door, sources, backends }, { log: (l) => io.out(`  ${l}`) });
 }
 
 export const deployCommand: Command = {
   summary: "bundle + files → the desk (hg-dev or bgx-desk) or the door (bg-door), restart the hardened service, check, roll back on failure",
-  usage: "deploy desk --dev|--prod [--family <family.json>] [--bundle <desk.js>] | deploy door --prod [--pager webphones|pushover] [--box fake|gateway] [--shelf off|push] [--family <family.json>] [--box-users <role>=<id>,…] [--max-glasses <n>]",
+  usage: "deploy desk --dev|--prod [--family <family.json>] [--bundle <desk.js>] [--jev fixtures|live] [--city pinecone|off] | deploy door --prod [--pager webphones|pushover] [--box fake|gateway] [--shelf off|push] [--family <family.json>] [--box-users <role>=<id>,…] [--max-glasses <n>]",
   async run(args, io) {
     const what = args.positional[0];
     const mode = targetMode(args);

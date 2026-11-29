@@ -17,6 +17,8 @@ import { REPO_ROOT } from "./io.ts";
 export const TEST_FAMILY_ID = "fam-devtest";
 /** BG_DEMO_FAMILY's dev default (BUILD_SPEC §2.5): W6's Demo Family. */
 export const DEMO_FAMILY_SOURCE = join(REPO_ROOT, "demo/family.demo.json");
+/** W6's fake Box seed, which `deploy door` puts on bg-door for the fake Box backend. */
+export const DEMO_SEED_SOURCE = join(REPO_ROOT, "demo/binder.seed.json");
 
 export interface DevHome {
   root: string;
