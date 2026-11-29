@@ -3,10 +3,11 @@
  * HMAC key is (BUILD_SPEC §5 W5), and prints its output: the signed blind-labeling link for that labeler. The link is a
  * credential for one deck and one labeler (7 days): send it to that person only, and keep it out of logs and commits.
  *   Setup B  the laptop door's code: bun run src/door/main.ts label-links … (BG_MODE=dev, the dev door home)
- *   Setup A  bg-door: /.sprite/bin/bun run PATHS.door.bundle label-links … in the door's home
+ *   Setup A  bg-door: door.js label-links … with the door's own door.env
  */
 import { DOOR_SPRITE, PATHS, PATTERNS, ROLE_IDS, type Fleet } from "../shared/contracts.ts";
 import { flagValue, targetMode, UsageError } from "./args.ts";
+import { DOOR_ENV_FILE } from "./door.ts";
 import { doorHome, REPO_ROOT, type CliIo, type Command } from "./io.ts";
 
 export interface LabelLinkArgs {
@@ -22,12 +23,16 @@ export function labelLinkArgs(deck: string | undefined, role: string | undefined
 
 const doorArgv = (a: LabelLinkArgs) => ["label-links", "--deck", a.deck, "--role", a.role];
 
-/** Setup A: on bg-door, in the door's own home, so its HMAC key signs the link. */
+/**
+ * Setup A: on bg-door, with the door's own door.env (its home, families and URL, so the links point at the door) and
+ * its HMAC key. The deck and role are checked against their patterns above, so they are safe on this command line.
+ */
+export function onDoorArgv(a: LabelLinkArgs): string[] {
+  return ["bash", "-c", `set -a && . ${DOOR_ENV_FILE} && exec ${PATHS.bun} run ${PATHS.door.bundle} ${doorArgv(a).join(" ")}`];
+}
+
 export async function labelLinksOnDoor(fleet: Fleet, a: LabelLinkArgs): Promise<{ code: number | null; out: string; err: string }> {
-  const r = await fleet.exec(DOOR_SPRITE, [PATHS.bun, "run", PATHS.door.bundle, ...doorArgv(a)], {
-    env: { BG_MODE: "prod", BG_DOOR_HOME: PATHS.door.root, AGENT_HOME: PATHS.door.agentHome, BG_DEMO_FAMILY: PATHS.door.demoFamily },
-    dir: PATHS.door.root,
-  });
+  const r = await fleet.exec(DOOR_SPRITE, onDoorArgv(a), { dir: PATHS.door.root });
   return { code: r.exitCode, out: r.stdout, err: r.stderr };
 }
 

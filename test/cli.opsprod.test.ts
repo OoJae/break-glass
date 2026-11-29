@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Ledger } from "../src/core/ledger.ts";
 import { copyDoorLedger } from "../src/cli/door-ledger.ts";
+import { DOOR_ENV_FILE } from "../src/cli/door.ts";
 import { labelLinkArgs, labelLinksOnDoor } from "../src/cli/labels.ts";
 import { main } from "../src/cli/main.ts";
 import { oneBirth, summarize, takeSlot, type DoorHttp } from "../src/cli/soak.ts";
@@ -95,7 +96,7 @@ describe("label-links", () => {
     expect(r.code).toBe(0);
     const ex = fleet.calls.find((c) => c.op === "exec")!;
     expect(ex.name).toBe("bg-door");
-    expect(ex.ctx.argv).toEqual([PATHS.bun, "run", PATHS.door.bundle, "label-links", "--deck", "deck-01", "--role", "child_a"]);
+    expect(ex.ctx.argv).toEqual(["bash", "-c", `set -a && . ${DOOR_ENV_FILE} && exec ${PATHS.bun} run ${PATHS.door.bundle} label-links --deck deck-01 --role child_a`]);
     expect(() => labelLinkArgs("deck-1", "child_a")).toThrow("deck id");
     expect(() => labelLinkArgs("deck-01", "uncle_bob")).toThrow("--role must be one of");
   });
