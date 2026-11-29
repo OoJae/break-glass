@@ -7,7 +7,7 @@ import { zstdCompressSync } from "node:zlib";
 import { SHELF_MANIFEST_PATH } from "../src/cli/door.ts";
 import { SHELF_EGRESS } from "../src/cli/shelf-pins.ts";
 import { buildShelf, shelfManifest, type ShelfSources } from "../src/cli/shelf-fetch.ts";
-import { RUN_ARGV, shelfBuild, SHELF_STATUS, STOP_ARGV } from "../src/cli/shelf.ts";
+import { EXIT_EGRESS_OPEN, RESTORE_TRIES, RUN_ARGV, shelfBuild, SHELF_STATUS, STOP_ARGV } from "../src/cli/shelf.ts";
 import { DOOR_EGRESS, networkPolicyMatches, V, type ExecResult } from "../src/shared/contracts.ts";
 import { execOk, fakeFleet, sprite, type FakeFleet } from "./fixtures/cli/fakes.ts";
 
@@ -90,6 +90,67 @@ describe("shelf build --prod: the egress window", () => {
     const r = await shelfBuild({ fleet: flaky, script: enc("SHELF"), sleep: async (ms) => void (t += ms), now: () => new Date(t), log: () => {}, pollMs: 1_000 });
     expect(r.ok).toBe(true);
     expect(stalls).toBeGreaterThan(1);
+  });
+
+  test("a DOOR_EGRESS restore that throws is tried 3 times, 2 s apart; still failing, the door stays stopped and the outcome says so", async () => {
+    const fleet = door(done);
+    const sleeps: number[] = [];
+    const stalls = { ...fleet, setPolicy: async (name: string, kind: "network" | "privileges", body: unknown) => {
+      if (networkPolicyMatches(body, DOOR_EGRESS)) {
+        await fleet.setPolicy(name, kind, { rules: [...SHELF_EGRESS] }); // the call is recorded; the policy stays the window
+        throw new Error("POST /v1/sprites/bg-door/policy/network: no answer within 3000 ms (2 attempts)");
+      }
+      return fleet.setPolicy(name, kind, body);
+    } };
+    const r = await shelfBuild({ fleet: stalls, script: enc("SHELF"), sleep: async (ms) => void sleeps.push(ms), now: () => NOW, log: () => {}, pollMs: 1_000 });
+    expect(r).toMatchObject({ ok: false, egressOpen: true, manifest: null });
+    expect(r.detail).toContain("DOOR_EGRESS NOT restored: bg-door egress is the shelf window (3 tries; last: POST /v1/sprites/bg-door/policy/network: no answer");
+    expect(fleet.calls.filter((c) => c.op === "policy_set").length).toBe(1 + RESTORE_TRIES);
+    expect(sleeps.filter((ms) => ms === 2_000).length).toBeGreaterThanOrEqual(RESTORE_TRIES - 1);
+    expect(fleet.calls.some((c) => c.op === "service_start")).toBe(false);
+    expect(EXIT_EGRESS_OPEN).toBe(3);
+  });
+
+  test("a restore that stalls twice and then reads back is fine, and the door comes back", async () => {
+    const fleet = door(done);
+    let stalls = 2;
+    const flaky = { ...fleet, setPolicy: async (name: string, kind: "network" | "privileges", body: unknown) => {
+      if (networkPolicyMatches(body, DOOR_EGRESS) && stalls-- > 0) throw new Error("no answer within 3000 ms (2 attempts)");
+      return fleet.setPolicy(name, kind, body);
+    } };
+    let t = NOW.getTime();
+    const r = await shelfBuild({ fleet: flaky, script: enc("SHELF"), sleep: async (ms) => void (t += ms), now: () => new Date(t), log: () => {}, pollMs: 1_000 });
+    expect(r).toMatchObject({ ok: true, egressOpen: false });
+    expect(networkOps(fleet).slice(-2)).toEqual(["set DOOR_EGRESS", "get"]);
+    expect(fleet.calls.at(-1)).toMatchObject({ op: "fs_read" });
+    expect(fleet.calls.filter((c) => c.op === "service_start").length).toBe(1);
+  });
+
+  test("a window an earlier build left open is closed before anything else; that build's stopped door is started again", async () => {
+    const fleet = door(done, { rules: [...SHELF_EGRESS] });
+    const stopped = fakeFleet({ sprites: [sprite("bg-door")], policies: { "bg-door": { network: { rules: [...SHELF_EGRESS] } } }, failOps: { service_stop: 1 }, failStatus: 409, exec: (_n, argv) => (argv === RUN_ARGV && done(stopped), execOk("")) });
+    for (const f of [fleet, stopped]) {
+      const r = await run(f);
+      expect(r).toMatchObject({ ok: true, egressOpen: false });
+      expect(networkOps(f)).toEqual(["get", "set DOOR_EGRESS", "get", "set SHELF_EGRESS", "get", "set DOOR_EGRESS", "get"]);
+      expect(f.calls.filter((c) => c.op === "service_start").length).toBe(1);
+    }
+  });
+
+  test("a door not running (409) or not defined (404) is left that way; a step after the stop that fails still starts a stopped door", async () => {
+    for (const status of [409, 404]) {
+      const f = fakeFleet({ sprites: [sprite("bg-door")], policies: { "bg-door": { network: { rules: [...DOOR_EGRESS] } } }, failOps: { service_stop: 1 }, failStatus: status, exec: (_n, argv) => (argv === RUN_ARGV && done(f), execOk("")) });
+      expect((await run(f)).ok).toBe(true);
+      expect(f.calls.some((c) => c.op === "service_start")).toBe(false);
+    }
+    const writeFails = fakeFleet({ sprites: [sprite("bg-door")], policies: { "bg-door": { network: { rules: [...DOOR_EGRESS] } } }, failOps: { fs_write: 1 }, exec: () => execOk("") });
+    const r = await run(writeFails);
+    expect(r).toMatchObject({ ok: false, egressOpen: false, detail: "fake fleet: fs_write bg-door → 500" });
+    expect(writeFails.calls.map((c) => `${c.op}${c.ctx.service ? ` ${c.ctx.service}` : ""}`)).toEqual(["policy_get", "service_stop door", "fs_write", "service_start door"]);
+    // a start that fails once is tried again
+    const startFails = fakeFleet({ sprites: [sprite("bg-door")], policies: { "bg-door": { network: { rules: [...DOOR_EGRESS] } } }, failOps: { service_start: 1 }, exec: (_n, argv) => (argv === RUN_ARGV && done(startFails), execOk("")) });
+    expect((await run(startFails)).ok).toBe(true);
+    expect(startFails.calls.filter((c) => c.op === "service_start").length).toBe(2);
   });
 
   test("no window is opened over an egress that is not DOOR_EGRESS", async () => {
