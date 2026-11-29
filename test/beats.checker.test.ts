@@ -47,6 +47,7 @@ import {
   type LessonsStored,
   type PageView,
   type PostmortemReady,
+  type ProofResult,
   type RoleId,
   type TemplateId,
   type TimelineEvent,
@@ -102,6 +103,8 @@ interface FakeOpts {
   namespace?: string;
   /** Close every event stream this long after the scan (once), as a proxy might. */
   dropStreamAtMs?: number;
+  /** The proof that comes back not ok. */
+  failingProof?: string;
 }
 
 function fakeDoor(opts: FakeOpts = {}) {
@@ -385,6 +388,15 @@ function fakeDoor(opts: FakeOpts = {}) {
         });
         return json({ q_id: "q01" }, 202);
       }
+      if (path === `/api/incidents/${ID}/proof`) {
+        const check = body.check as ProofResult["check"];
+        later(10, () => {
+          const result: ProofResult = { incident_id: ID, check, ok: check !== opts.failingProof, observed: check === opts.failingProof ? "resolved" : "REFUSED", rc: 0, ms: 120, transcript: "", at: iso() };
+          view.proofs.push(result);
+          send({ type: "proof", t: Date.now(), result });
+        });
+        return json({ ok: true }, 202);
+      }
       if (path === `/api/incidents/${ID}/resolve`) {
         later(5, resolve);
         return json({ ok: true }, 202);
@@ -511,7 +523,7 @@ const pageEv = (role: RoleId, template_id: TemplateId, sent_at: string, rx: numb
   rx,
 });
 const ctxFor = (extra: Partial<RunContext> = {}): RunContext => ({
-  setup: "B", mode: "demo", run: 1, backends: { ...DEV_PRESET }, incidentId: ID, token: null, startError: null, t0: 0, editAt: null, verdictAt: null, logisticsAt: null, logisticsQueryId: null, askAt: null, askQid: null, resolveAt: null, refused: {}, ...extra,
+  setup: "B", mode: "demo", run: 1, backends: { ...DEV_PRESET }, incidentId: ID, token: null, startError: null, t0: 0, editAt: null, verdictAt: null, logisticsAt: null, logisticsQueryId: null, askAt: null, askQid: null, proofsAsked: [], resolveAt: null, refused: {}, ...extra,
 });
 const clean = { issues: [] as string[], counts: { events: 1, responses: 0, transport: 0 }, gaps: [] };
 const glassRow = (state: ComputerRow["state"], born: number, gone: number | null, incident_id = ID): ComputerRow => ({
@@ -612,6 +624,7 @@ describe("against a fake door", () => {
     expect(r.access_before.detail).toContain('door 0 "laptop: not a Sprite"');
     expect(r.model_answer).toMatchObject({ required: false, status: "skip" });
     expect(r.lessons_superseded).toMatchObject({ required: false, status: "skip" });
+    expect(r.proofs).toMatchObject({ required: false, status: "pass", detail: 'dns_example ok ("REFUSED") · dns_registry ok ("REFUSED") · env_keys ok ("REFUSED") · gateway_list ok ("REFUSED")' });
     expect(out.timings).toMatchObject({ synthetic: true, incident_id: ID, glass: `bgx-glass-d-${ID}`, pass: true, setup: "B", mode: "demo", postmortem: { box_writes_total: 14, box_writes_outside_window: 0 }, lessons: { kept: 4, superseded: 0, namespace: "demo" }, stream_gaps: [] });
     expect(out.timings.banners).toEqual([{ at: expect.any(String), level: "warn", text: `incident ${ID}: desk courier slow` }]);
     expect(out.timings.ms.er_sheet_door).toBe(6400);
@@ -632,6 +645,14 @@ describe("against a fake door", () => {
     expect(r.model_answer).toMatchObject({ required: true, status: "pass", detail: expect.stringContaining("Box file 1234567891") });
     expect(r.plan_edit.detail).toContain("child_a edited plan.md");
     expect(r.outside_window.detail).not.toContain("fake Box");
+    expect(r.proofs.detail).toContain("box_delete_refused ok");
+    expect(r.proofs.detail).toContain("ollama_ps ok");
+  });
+
+  test("a proof that comes back not ok is shown, but the proofs are never required", async () => {
+    const out = await checkOnce(argsFor(start({ failingProof: "dns_registry" }).url), 1, fast);
+    expect(byId(out.results).proofs).toMatchObject({ required: false, status: "skip", detail: expect.stringContaining('dns_registry NOT ok ("resolved")') });
+    expect(out.timings.pass).toBe(true);
   });
 
   test("a second run requires lessons superseded, from the lessons event", async () => {

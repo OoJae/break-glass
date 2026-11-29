@@ -15,8 +15,8 @@
  *
  * Required beats: the access window (403 before, 200 during, 403 after) needs the Box connector, so it is required
  * when /health says box=gateway; Setup A also requires the door's own 403. The local-model answer is required when
- * the shelf is not off. "Lessons superseded" is required on the second run (--runs 2). Everything else is required
- * in every run. The postmortem and box_writes_outside_window come from the `postmortem` UI event (or
+ * the shelf is not off. "Lessons superseded" is required on the second run (--runs 2). The proof buttons of the
+ * 68-76 s shot are shown but never required. Everything else is required in every run. The postmortem and box_writes_outside_window come from the `postmortem` UI event (or
  * IncidentView.postmortem after a reload), kept and superseded from the `lessons` UI event.
  *
  * A /health that fails its schema, or backends that contradict --setup, fail the run before anything is driven. A
@@ -51,6 +51,7 @@ import {
   type Health,
   type IncidentView,
   type NeedKind,
+  type ProofCheck,
   type RoleId,
   type Side,
   type TemplateId,
@@ -454,6 +455,8 @@ export const modelReadyOf = (events: readonly Seen[], id: string): number | null
 export const postmortemOf = (events: readonly Seen[], id: string): Hit<"postmortem"> | null => ofType(events, "postmortem", id)[0] ?? null;
 /** The desk's lessons_stored for this incident's ops_lessons: the `lessons` UI event, or IncidentView.lessons backfilled. */
 export const lessonsOf = (events: readonly Seen[], id: string): Hit<"lessons"> | null => ofType(events, "lessons", id)[0] ?? null;
+export const proofOf = (events: readonly Seen[], id: string, check: ProofCheck): Hit<"proof"> | null =>
+  ofType(events, "proof", id).find((s) => s.ev.result.check === check) ?? null;
 const modeOf = (events: readonly Seen[], id: string) => ofType(events, "incident", id)[0]?.ev.incident.mode ?? null;
 
 /** When the ER sheet was first seen: glass status er_sheet, the er_sheet_written event, or a t_er_sheet_ms. */
@@ -515,6 +518,7 @@ export const BEAT_IDS = [
   "plan_edit",
   "logistics_memory",
   "model_answer",
+  "proofs",
   "postmortem",
   "lessons_kept",
   "lessons_superseded",
@@ -536,6 +540,7 @@ export const BEAT_LABELS: Readonly<Record<BeatId, string>> = {
   plan_edit: "plan edit pages the new #1 ≤ poll + 2 s",
   logistics_memory: "logistics answer from memory",
   model_answer: "local-model answer in Box",
+  proofs: "proof buttons inside the glass",
   postmortem: "postmortem written before the delete",
   lessons_kept: "lessons kept",
   lessons_superseded: "lessons superseded (second run)",
@@ -555,13 +560,14 @@ export interface BeatResult {
 }
 
 /** The checker's own requests. A refused one is named in the detail of the beat it drives. */
-export type Action = "ack" | "verdict" | "edit" | "logistics" | "ask" | "resolve";
+export type Action = "ack" | "verdict" | "edit" | "logistics" | "ask" | "proof" | "resolve";
 const ACTION_FOR: Partial<Record<BeatId, Action>> = {
   ack: "ack",
   ask_answered: "verdict",
   plan_edit: "edit",
   logistics_memory: "logistics",
   model_answer: "ask",
+  proofs: "proof",
   postmortem: "resolve",
   lessons_kept: "resolve",
   glass_gone: "resolve",
@@ -586,6 +592,8 @@ export interface RunContext {
   logisticsQueryId: string | null;
   askAt: number | null;
   askQid: string | null;
+  /** The proof buttons the checker pressed (demo mode), in order. */
+  proofsAsked: ProofCheck[];
   resolveAt: number | null;
   /** Requests the door refused, e.g. {edit: "409 busy"}. */
   refused: Partial<Record<Action, string>>;
@@ -600,6 +608,7 @@ export function requiredBeats(ctx: Pick<RunContext, "run" | "backends">): Readon
     access_during: boxLive,
     access_after: boxLive,
     model_answer: ctx.backends !== null && ctx.backends.shelf !== "off",
+    proofs: false,
     lessons_superseded: ctx.run >= 2,
   };
 }
@@ -722,6 +731,24 @@ function modelAnswerCheck(events: readonly Seen[], ctx: RunContext, id: string):
   return { ok, detail: `${a.q_id} ${a.ok ? "ok" : "failed"} in ${secs(a.ms)} · v${a.version ?? "-"} · ${where}` };
 }
 
+/**
+ * The proof buttons of the 68-76 s shot (docs/submission/shots.md) that apply to this take: the Box delete only with
+ * the gateway Box, and ollama_ps only with the shelf on, since the shot cuts or labels the others.
+ */
+export function shotProofs(b: Backends | null): ProofCheck[] {
+  const always: ProofCheck[] = ["dns_example", "dns_registry", "env_keys", "gateway_list"];
+  return [...always, ...(b?.box === "gateway" ? (["box_delete_refused"] as const) : []), ...(b !== null && b.shelf !== "off" ? (["ollama_ps"] as const) : [])];
+}
+
+/** Every pressed proof (or, when watching, every proof people ran) came back ok. */
+function proofsCheck(events: readonly Seen[], ctx: RunContext, id: string): Check {
+  const checks = ctx.proofsAsked.length ? ctx.proofsAsked : [...new Set(ofType(events, "proof", id).map((s) => s.ev.result.check))];
+  if (!checks.length) return { ok: false, detail: "no proof was run" };
+  const results = checks.map((c) => ({ c, r: proofOf(events, id, c)?.ev.result ?? null }));
+  const parts = results.map(({ c, r }) => (r ? `${c} ${r.ok ? "ok" : "NOT ok"} (${quote(r.observed)})` : `${c}: no result`));
+  return { ok: results.every(({ r }) => r?.ok === true), detail: parts.join(" · ") };
+}
+
 const sinceResolve = (rx: number, ctx: RunContext) => (ctx.resolveAt === null ? "seen" : `${secs(rx - ctx.resolveAt)} after Resolve`);
 const notResolved = (ctx: RunContext) => (ctx.resolveAt === null ? " (Resolve was not sent)" : "");
 
@@ -794,6 +821,7 @@ function checksFor(events: readonly Seen[], ctx: RunContext, id: string, rec: Pi
     plan_edit: planEditCheck(events, ctx, id),
     logistics_memory: logisticsCheck(events, ctx, id),
     model_answer: modelAnswerCheck(events, ctx, id),
+    proofs: proofsCheck(events, ctx, id),
     postmortem: postmortemCheck(events, ctx, id),
     lessons_kept: lessonsCheck(events, ctx, id, "kept"),
     lessons_superseded: lessonsCheck(events, ctx, id, "superseded"),
@@ -999,6 +1027,7 @@ export function doorApi(base: string, rec: Recorder, fetchImpl: typeof fetch = f
     edit: (id: string, token: string) => call<{ ok: true }>("POST", "/api/incidents/:id/edit", { id }, { token, edit_id: ADA_EDIT.edit_id }),
     logistics: (token: string, need: NeedKind, place: string) => call<{ query_id: string }>("POST", "/api/logistics", {}, { token, need, place, live: false }),
     ask: (id: string, token: string, question: string) => call<{ q_id: string }>("POST", "/api/incidents/:id/ask", { id }, { token, question }),
+    proof: (id: string, token: string, check: ProofCheck) => call<{ ok: true }>("POST", "/api/incidents/:id/proof", { id }, { token, check }),
     resolve: (id: string, token: string) => call<{ ok: true }>("POST", "/api/incidents/:id/resolve", { id }, { token }),
   };
 }
@@ -1025,6 +1054,7 @@ export const WAIT_MS = {
   logistics: 30_000,
   modelReady: 240_000,
   answer: 150_000,
+  proofs: 30_000,
   reRingAfterFirstPage: 90_000,
   postmortem: 90_000,
   lessons: 45_000,
@@ -1048,6 +1078,7 @@ function newContext(args: BeatArgs, run: number, backends: Backends | null): Run
     logisticsQueryId: null,
     askAt: null,
     askQid: null,
+    proofsAsked: [],
     resolveAt: null,
     refused: {},
   };
@@ -1099,6 +1130,9 @@ export async function driveDemo(api: DoorApi, rec: Recorder, args: BeatArgs, ctx
     ctx.logisticsQueryId = qid;
     await rec.until((e) => ofType(e, "logistics", id).find((s) => s.ev.answer.query_id === qid) ?? null, wait(WAIT_MS.logistics));
   }
+
+  for (const check of shotProofs(ctx.backends)) if (refuse(ctx, "proof", await api.proof(id, token, check))) ctx.proofsAsked.push(check);
+  await rec.until((e) => (ctx.proofsAsked.every((c) => proofOf(e, id, c)) ? true : null), wait(WAIT_MS.proofs));
 
   if (ctx.backends !== null && ctx.backends.shelf !== "off" && (await rec.until((e) => modelReadyOf(e, id), wait(WAIT_MS.modelReady))) !== null) {
     ctx.askAt = Date.now();
