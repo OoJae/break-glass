@@ -71,10 +71,14 @@ export function s(tag, attrs, ...children) {
   return node(tag, SVG_NS, attrs, children);
 }
 
-/** Links the pages may render: same-origin paths, fragments, http(s) and tel:. Anything else (javascript:, data:) is null. */
+/**
+ * Links the pages may render: same-origin paths, fragments, http(s) and tel:. Anything else (javascript:, data:) is
+ * null. A browser reads "\\" in a path as "/" and drops tabs and newlines, so "/\\host" and "/<tab>/host" would leave the
+ * origin: a path may not start with either slash twice, and no link may hold a tab or a newline (SEC-25).
+ */
 export function safeHref(href) {
   const v = String(href);
-  return /^(\/(?!\/)|#|https?:\/\/|tel:)/i.test(v) ? v : null;
+  return /^(\/(?![\/\\])|#|https?:\/\/|tel:)/i.test(v) && !/[\t\n\r]/.test(v) ? v : null;
 }
 
 function allowedAttr(name) {
@@ -211,7 +215,8 @@ export function age(iso, nowMs) {
 // ---- the access strip and computers (M1) ----------------------------------------------------------
 
 function windowText(w, tz) {
-  if (!w) return "Only a glass computer can open the binder, and none exists right now.";
+  // The page follows its own incident's glass only (the demo's, or the family view's), so it cannot say none exists (SEC-49).
+  if (!w) return "No glass computer is open for this page right now.";
   return `Access window: ${clock(w.from, tz)} → ${w.to ? clock(w.to, tz) : "now"} (${duration(w.seconds)})`;
 }
 

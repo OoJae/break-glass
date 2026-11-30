@@ -56,6 +56,9 @@ describe("escaping and the allow-lists", () => {
   test("safeHref allows same-origin paths, fragments, http(s) and tel:, nothing else", () => {
     for (const ok of ["/drill", "#t=abc", "https://app.box.com/file/1", "http://192.168.1.20:8080/drill", "tel:911"]) expect(safeHref(ok)).toBe(ok);
     for (const bad of ["javascript:alert(1)", "JaVaScRiPt:alert(1)", "data:text/html,x", "//evil.example/x", "vbscript:x"]) expect(safeHref(bad)).toBeNull();
+    // A browser resolves each of these off the origin: "\\" is "/" in a path, and tabs and newlines are dropped (SEC-25).
+    for (const bad of ["/\\evil.example/x", "/\\\\evil.example/x", "/\t/evil.example/x", "/\n/evil.example/x", "/\r\\evil.example/x", "https://app.box.com/\tx"]) expect({ bad, href: safeHref(bad) }).toEqual({ bad, href: null });
+    for (const ok of ["/drill#t=abc", "/a/x.y", "/i/tok?v=yes"]) expect(safeHref(ok)).toBe(ok);
     const a = mount(h("a", { href: "javascript:alert(1)" }, "x"), doc) as unknown as FakeElement;
     expect(a.hasAttribute("href")).toBe(false);
   });
@@ -133,8 +136,8 @@ describe("the M1 panels", () => {
     expect(glass.classList.contains("deleted")).toBe(true);
   });
 
-  test("access strip before any glass says nothing can open the binder", () => {
-    expect(mountAll(renderAccess({ rows: [], window: null })).textContent).toBe("Only a glass computer can open the binder, and none exists right now.");
+  test("access strip with no glass of its own says none is open for this page, not that none exists (SEC-49)", () => {
+    expect(mountAll(renderAccess({ rows: [], window: null })).textContent).toBe("No glass computer is open for this page right now.");
   });
 
   test("computers: probes give can_read and Box status; a born glass is not locked yet; costs are estimates", () => {
