@@ -44,11 +44,12 @@ grants. This file records what exists now, so builders don't re-derive it. Nothi
 
 ## GitHub
 
-- `origin` = `https://github.com/OoJae/break-glass` (**private**). `main` was pushed at 06:21 UTC.
-- GitHub Pages on a private repo needs a paid GitHub plan, so the static fallback (`site/`) goes live only when the repo
-  is made public before submission. Actions CI runs on private repos.
-- Commit metadata carries the user's personal email. Ask the user before the repo goes public, in case they want history
-  rewritten to their GitHub noreply address. Never do it unasked.
+- `origin` = `https://github.com/OoJae/break-glass`, **public** since 2026-11-30 (the user's word). `main` was first
+  pushed at 06:21 UTC on 2026-11-29.
+- The history was rewritten to the user's GitHub no-reply address before the repo went public (the user approved it).
+- GitHub Pages is on (2026-11-30 05:11 UTC, source "GitHub Actions", the user's OK): `.github/workflows/pages.yml`
+  publishes the static fallback `site/` at https://oojae.github.io/break-glass/, and its first run succeeded. The
+  laptop's network refuses every github.io host (pages.github.com too), so the page was not opened from here.
 
 ## Bun on the laptop
 
