@@ -239,6 +239,14 @@ describe("rows with no scope never leave ledger.db (SEC-01, I-27)", () => {
     const gw = `http://127.0.0.1:${gateway.port}`;
     const pub = await open("/events");
     const fam = await open(`/events?token=${INCIDENT_TOKEN}`);
+    // Every test file shares the process ledger (src/core/ledger.ts), and other files write public rows of their own,
+    // some for provider pushover (test/contracts.test.ts's public caller). Only what streams after this marker, and only
+    // the rows /api/ledger did not list before it, are this test's.
+    const mark = `sentinel before the calls ${crypto.randomUUID()}`;
+    ledger().record({ kind: "system", actor: "door", summary: mark, data: { public: {} } });
+    await waitFor(() => pub.raw().includes(mark) && fam.raw().includes(mark));
+    const ledgerRoute = async () => (await (await fetch(`${base}/api/ledger?limit=2000`)).json()) as Array<{ hash: string }>;
+    const listedBefore = new Set((await ledgerRoute()).map((row) => row.hash));
     const before = await pushoverCalls();
     try {
       const rows = await recorded(async () => {
@@ -259,11 +267,15 @@ describe("rows with no scope never leave ledger.db (SEC-01, I-27)", () => {
       await waitFor(() => pub.raw().includes("sentinel after the calls") && fam.raw().includes("sentinel after the calls"));
       for (const s of [pub, fam]) {
         expect(s.raw()).not.toContain(receipt);
-        expect(s.raw()).not.toContain("/1/messages.json");
-        expect(s.raw()).not.toContain('"provider":"pushover"');
+        const since = s.raw().slice(s.raw().indexOf(mark));
+        expect(since).toContain("sentinel after the calls");
+        expect(since).not.toContain("/1/messages.json");
+        expect(since).not.toContain('"provider":"pushover"');
       }
-      const listed = await (await fetch(`${base}/api/ledger?limit=2000`)).text();
-      expect(listed).not.toContain(receipt);
+      const listedAll = await ledgerRoute();
+      expect(JSON.stringify(listedAll)).not.toContain(receipt);
+      const listed = JSON.stringify(listedAll.filter((row) => !listedBefore.has(row.hash)));
+      expect(listed).toContain("sentinel after the calls");
       expect(listed).not.toContain('"provider":"pushover"');
       expect(await pushoverCalls()).toBe(before);
     } finally {

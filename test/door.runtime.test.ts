@@ -125,6 +125,8 @@ const moves = (events: Array<{ type: string; payload: Record<string, unknown>; a
 
 describe("pass 2: what the UI, the ledger and the desk see", () => {
   test("a drill: every §3.4 event reaches the timeline on incident:<id> only; the glass row goes born → locked → ready → dying → gone; ledger and desk rows", async () => {
+    // Every test file shares the process ledger, so the shape check below reads only the rows written from here on.
+    const firstRow = ledger().recent(1).at(-1)?.id ?? 0;
     const s = setup();
     const r = await s.post("/api/scan", { cap: TEST_CAPABILITY, pin: TEST_PIN, drill: true });
     const id = r.incident_id as string;
@@ -181,7 +183,9 @@ describe("pass 2: what the UI, the ledger and the desk see", () => {
     expect(births).toEqual(expect.arrayContaining(["create", "egress_set", "egress_readback", "push", "service", "first_status", "er_sheet", "delete", "confirm_404"]));
     const resolvedRow = ledger().recent(500, "incident").map((row) => (row.data as { family?: { incident_id: string; event: string } }).family).find((d) => d?.incident_id === id && d.event === "resolved");
     expect(resolvedRow).toMatchObject({ box_writes_outside_window: 0, provider_bytes_out: 0 });
-    for (const row of ledger().recent(500, "incident")) expect(validateLedgerData("incident", row.data)).toEqual([]);
+    const ownIncidentRows = ledger().recent(500, "incident").filter((row) => row.id > firstRow);
+    expect(ownIncidentRows.length).toBeGreaterThan(0);
+    for (const row of ownIncidentRows) expect({ id: row.id, issues: validateLedgerData("incident", row.data) }).toEqual({ id: row.id, issues: [] });
     expect(await s.deskIn()).toEqual(["session", "verdict", "ops_lessons"]);
     const view = await s.get(`/api/incidents/${id}?token=${token}`);
     expect(validate(API_SCHEMAS.IncidentView, view)).toEqual([]);
